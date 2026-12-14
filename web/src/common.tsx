@@ -11,6 +11,7 @@ const labels: Record<string, string> = {
   unexplained_image_duplication: 'Unexplained image duplication',
   cross_paper_image_reuse: 'Cross-paper image reuse',
   vector_or_data_duplication: 'Vector or data duplication',
+  synthetic_or_prng_data: 'Synthetic or PRNG data',
   impossible_statistics: 'Impossible statistics',
   miscalculation_or_reporting: 'Miscalculation or reporting error',
   wrong_target_reagent: 'Wrong-target reagent',
