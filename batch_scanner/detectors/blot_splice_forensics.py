@@ -1,0 +1,115 @@
+"""Native-resolution band registration, with independent background controls."""
+
+from itertools import combinations_with_replacement
+
+import cv2 as cv
+import numpy as np
+from tools.scanners import blot_band_clone_v2_scanner as film
+
+
+def seams(gray):
+    # A sharp edge alone is common at lane boundaries. Require a persistent
+    # signed step and a coincident change in background grain away from the edge.
+    h, w = gray.shape
+    if h < 20:
+        return
+    diff = np.diff(gray.astype("f"), axis=1)
+    profile = np.median(diff, axis=0)
+    noise = film.highpass(gray)
+    for k in np.flatnonzero(abs(profile) > max(12, 7 * np.median(abs(profile)))):
+        x = int(k + 1)
+        if min(x, w - x) < 14 or (np.sign(profile[k]) * diff[:, k] > 4).mean() < 0.82:
+            continue
+
+        def grain(block):
+            # Robust scale ignores sparse band edges.
+            return float(np.median(abs(block - np.median(block))) * 1.4826)
+
+        a, b = grain(noise[:, x - 13 : x - 3]), grain(noise[:, x + 3 : x + 13])
+        ratio = max(a, b) / max(0.5, min(a, b))
+        if min(a, b) > 0.6 and ratio >= 2.6:
+            yield {
+                "rule": "vertical_splice",
+                "x": x,
+                "step": float(profile[k]),
+                "noise": [a, b],
+                "variance_ratio": ratio**2,
+            }
+
+
+def corr(a, b):
+    if min(a.std(), b.std()) < 0.8:
+        return 0.0
+    return float(np.corrcoef(a, b)[0, 1])
+
+
+def scan(images):
+    strips = []
+    hits = []
+    for name, image in images.items():
+        for s in film.extract(image, path=name):
+            x, y, w, h = s.box
+            g = cv.cvtColor(image[y : y + h, x : x + w], cv.COLOR_BGR2GRAY)
+            if s.inverted:
+                g = 255 - g
+            for hit in seams(g):
+                hits.append(dict(hit, asset=name, box=s.box))
+            # Log intensity turns power-law gamma changes into linear scale.
+            detail = film.highpass(64 * np.log1p(g.astype("f")))
+            strips.append((s, g, detail))
+    for (a, g, u), (b, _, v) in combinations_with_replacement(strips, 2):
+        h, w = g.shape
+        for l, r, _ in a.peaks:
+            left, right = (
+                round(l * w / a.pixels.shape[1]),
+                round(r * w / a.pixels.shape[1]),
+            )
+            if min(right - left, h) < 12:
+                continue
+            # Background samples flank the band vertically, inside its lane.
+            profile = np.median(g[:, left:right], axis=1)
+            base = np.percentile(profile, 85)
+            ink = profile < base - 0.35 * (base - profile.min())
+            rows = np.flatnonzero(ink)
+            if not len(rows):
+                continue
+            top, bottom = max(1, int(rows[0]) - 6), min(h - 1, int(rows[-1]) + 7)
+            sample = u[top:bottom, left:right]
+            bg = (
+                ~cv.dilate(ink.astype("B")[:, None], np.ones((5, 1), "B"))
+                .ravel()
+                .astype(bool)
+            )[top:bottom]
+            if bg.sum() * sample.shape[1] < 50 or np.any(
+                np.array(v.shape) < sample.shape
+            ):
+                continue
+            for mode, template in [
+                ("normal", sample),
+                ("flip", sample[:, ::-1]),
+                ("180", sample[::-1, ::-1]),
+            ]:
+                scores = cv.matchTemplate(v, template, cv.TM_CCOEFF_NORMED)
+                if a is b:
+                    scores[:, :right] = -1
+                _, score, _, (x, y) = cv.minMaxLoc(scores)
+                if score < 0.85:
+                    continue
+                th, tw = template.shape
+                match = v[y : y + th, x : x + tw]
+                mask = bg[::-1] if mode == "180" else bg
+                speckle = corr(template[mask].ravel(), match[mask].ravel())
+                core = corr(template[~mask].ravel(), match[~mask].ravel())
+                if speckle >= 0.75 and core >= 0.85:
+                    hits.append(
+                        {
+                            "rule": "sub_band_clone",
+                            "mode": mode,
+                            "zncc": core,
+                            "speckle": speckle,
+                            "a": [a.path, a.box[0] + left, a.box[1] + top, tw, th],
+                            "b": [b.path, b.box[0] + x, b.box[1] + y, tw, th],
+                        }
+                    )
+                    break
+    return hits
