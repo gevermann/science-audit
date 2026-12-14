@@ -20,6 +20,42 @@ SUMMARY = re.compile(
 REP = re.compile(r"\b(?:raw|rep(?:licate)?|sample|r)\s*[-#]?\s*\d+\b", re.IGNORECASE)
 
 
+ID_HEADER = re.compile(
+    r"(?i)^(?:(?:sample|tumou?r|patient|subject|gene|specimen|participant|case)\s*(?:id|identifier|name)?|id)$"
+)
+NUMBERED = re.compile(r"#\s*\d+")
+MASTER = re.compile(r"(?i)\b(?:summary|master)\b")
+STRONG = {
+    "exact_midpoint",
+    "raw_replicate_formula",
+    "seeded_stream",
+    "duplicate_column",
+    "duplicate_replicate_row",
+}
+
+
+def normalized(value):
+    return re.sub(r"[\W_]+", " ", str(value).casefold()).strip()
+
+
+def same_samples(left, right):
+    # Compare IDs aligned to the actual numeric observations, including gaps.
+    matches = {a for a, b in zip(left, right) if a and a == b}
+    return len(matches) >= 0.7 * len(left)
+
+
+def precise_series(x, label):
+    # Numbered replicates often use significant figures. Values above ten
+    # may have just one decimal place in an otherwise precise series.
+    precise = np.count_nonzero(abs(x - x.round(1)) > 1e-8)
+    return precise >= 8 or (
+        NUMBERED.fullmatch(label)
+        and len(x) >= 10
+        and precise >= 4
+        and np.count_nonzero(abs(x - x.round()) > 1e-8) >= 8
+    )
+
+
 def r_draws(seed):
     # R MT initialization and INVERSION, as in the existing prng_v2 scanner.
     for _ in range(51):
@@ -122,20 +158,48 @@ def sheets(path):
 def scan(path):
     hits = []
     seen = defaultdict(list)
+    replicate_rows = {}
 
     def add(rule, **details):
-        hits.append(dict(rule=rule, asset=path.name, **details))
+        hits.append(
+            dict(
+                rule=rule,
+                asset=path.name,
+                module="source_data",
+                score=0.97 if rule in STRONG else 0.95,
+                **details,
+            )
+        )
 
     for sheet, rows, cached in sheets(path):
         labels = {}
+        id_column = None
+        ids = {}
+        master = bool(MASTER.search(normalized(sheet)))
         formulas = defaultdict(list)
         data = defaultdict(dict)
         count = 0
         last_cached = 0
+        previous = ()
+        block = None
         for r, raw in enumerate(rows, 1):
+            numbered = []
+            if r <= 10 and raw and isinstance(raw[0], str):
+                master |= bool(MASTER.search(normalized(raw[0])))
+            if id_column is None and r <= 20:
+                id_column = next(
+                    (
+                        j
+                        for j, v in enumerate(raw, 1)
+                        if isinstance(v, str) and ID_HEADER.fullmatch(normalized(v))
+                    ),
+                    None,
+                )
             for j, v in enumerate(raw, 1):
                 if v is None:
                     continue
+                if isinstance(v, str) and NUMBERED.fullmatch(v.strip()):
+                    numbered.append(j)
                 count += 1
                 if count > 15_000_000:
                     raise ValueError("sheet limit")
@@ -150,6 +214,12 @@ def scan(path):
                         saved = next(islice(cached, r - last_cached - 1, None))
                         last_cached = r
                     value = saved[j - 1]
+                if (
+                    j == (id_column or 1)
+                    and value is not None
+                    and (id_column or isinstance(value, (str, int)))
+                ):
+                    ids[r] = str(value).strip().casefold()
                 try:
                     num = float(value)
                 except (TypeError, ValueError):
@@ -164,6 +234,37 @@ def scan(path):
                 if math.isfinite(num):
                     data[j][r] = num
 
+            # A gene above the row label and #1, #2, ... across columns
+            # identify a horizontal block. Keep missing positions in the key.
+            if len(numbered) >= 8 and 1 < numbered[0] <= len(previous) + 1:
+                gene = previous[numbered[0] - 2]
+                block = (
+                    (gene.strip(), numbered)
+                    if isinstance(gene, str) and gene.strip()
+                    else None
+                )
+            elif block:
+                gene, columns = block
+                points = tuple((j, data[j][r]) for j in columns if r in data[j])
+                if not points:
+                    block = None
+                elif (
+                    len({v for _, v in points}) >= 8
+                    and sum(abs(v - round(v, 1)) > 1e-8 for _, v in points) >= 8
+                ):
+                    label = raw[columns[0] - 2]
+                    ref_row = [sheet, r, gene[:100], str(label or "")[:100]]
+                    other = replicate_rows.setdefault(points, ref_row)
+                    if normalized(other[2]) != normalized(ref_row[2]):
+                        add(
+                            "duplicate_replicate_row",
+                            a=other,
+                            b=ref_row,
+                            n=len(points),
+                            columns=[get_column_letter(j) for j, _ in points],
+                        )
+            previous = raw
+
         def ref(j, sheet=sheet, labels=labels):
             return [sheet, get_column_letter(j), labels.get(j, "")]
 
@@ -177,7 +278,7 @@ def scan(path):
                 )
         for j, col in sorted(data.items()):
             label = labels.get(j, "")
-            if SUMMARY.search(label):
+            if j == id_column or SUMMARY.search(label):
                 continue
             x = np.array(list(col.values()))
             if len(x) >= 8 and len(np.unique(x)) >= 8:
@@ -192,13 +293,11 @@ def scan(path):
                         )
                 # Index by the shape of eight spaced measurements, then verify
                 # the complete series. Exclude linear ramps and integer axes.
-                if (
-                    np.sum(abs(x - x.round(1)) > 1e-8) >= 8
-                    and np.std(np.diff(x)) > 1e-7
-                ):
+                if precise_series(x, label) and np.std(np.diff(x)) > 1e-7:
                     z = x[np.linspace(0, len(x) - 1, 8, dtype=int)] - x[0]
                     key = (len(x), tuple(np.round(z / (abs(z).max() or 1), 7)))
-                    for other, y in seen[key]:
+                    samples = tuple(ids.get(row) for row in col)
+                    for other, y, other_samples, other_master in seen[key]:
                         if other[0] == sheet and (
                             not label or not other[2] or label == other[2]
                         ):
@@ -211,6 +310,20 @@ def scan(path):
                                 if abs(delta) < 1e-10
                                 else "additive_offset"
                             )
+                            if (
+                                rule == "duplicate_column"
+                                and other[0] != sheet
+                                and (
+                                    master
+                                    or other_master
+                                    or (
+                                        label
+                                        and normalized(label) == normalized(other[2])
+                                    )
+                                )
+                                and same_samples(samples, other_samples)
+                            ):
+                                continue
                             add(rule, a=other, b=ref(j), n=len(x), delta=delta)
                         elif np.allclose(x, y * factor, rtol=1e-12, atol=1e-10):
                             add(
@@ -220,7 +333,7 @@ def scan(path):
                                 n=len(x),
                                 factor=factor,
                             )
-                    seen[key].append((ref(j), x))
+                    seen[key].append((ref(j), x, samples, master))
             if j < 3 or any(SUMMARY.search(labels.get(k, "")) for k in (j - 2, j - 1)):
                 continue
             a, b = data.get(j - 2, {}), data.get(j - 1, {})

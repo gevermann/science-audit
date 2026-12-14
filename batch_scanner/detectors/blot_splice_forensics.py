@@ -37,10 +37,39 @@ def seams(gray):
             }
 
 
-def corr(a, b):
-    if min(a.std(), b.std()) < 0.8:
+def corr(a, b, min_std=0.8):
+    if min(a.std(), b.std()) < min_std:
         return 0.0
     return float(np.corrcoef(a, b)[0, 1])
+
+
+def grain(detail):
+    # Remove horizontal band contours, even where their tails reach the flanks.
+    return detail - cv.GaussianBlur(detail, (7, 1), 1.25)
+
+
+def pair_score(template, match, mask):
+    background = corr(
+        grain(template)[mask].ravel(), grain(match)[mask].ravel(), min_std=0.5
+    )
+    core = corr(template[~mask].ravel(), match[~mask].ravel())
+    return (core + background) / 2, core, background
+
+
+def controls(strip, detail, template, mask, excluded):
+    """Register against each other lane with the same orientation and scoring."""
+    th, tw = template.shape
+    for _, _, center in strip.peaks:
+        col = round(center * detail.shape[1] / strip.pixels.shape[1] - tw / 2)
+        if any(abs(col - x) < tw for x in excluded):
+            continue
+        start = max(0, col - 3)
+        lane = detail[:, start : col + tw + 3]
+        if lane.shape[1] < tw:
+            continue
+        scores = cv.matchTemplate(lane, template, cv.TM_CCOEFF_NORMED)
+        _, _, _, (x, y) = cv.minMaxLoc(scores)
+        yield pair_score(template, lane[y : y + th, x : x + tw], mask)[0]
 
 
 def scan(images):
@@ -98,15 +127,23 @@ def scan(images):
                 th, tw = template.shape
                 match = v[y : y + th, x : x + tw]
                 mask = bg[::-1] if mode == "180" else bg
-                speckle = corr(template[mask].ravel(), match[mask].ravel())
-                core = corr(template[~mask].ravel(), match[~mask].ravel())
-                if speckle >= 0.75 and core >= 0.85:
+                combined, core, speckle = pair_score(template, match, mask)
+                if speckle < 0.55 or core < 0.85:
+                    continue
+                if a is b:
+                    nulls = list(controls(a, u, template, mask, (left, x)))
+                else:
+                    nulls = list(controls(a, u, template, mask, (left,)))
+                    nulls.extend(controls(b, v, template, mask, (x,)))
+                if nulls and combined > max(nulls) + 0.25:
                     hits.append(
                         {
                             "rule": "sub_band_clone",
                             "mode": mode,
                             "zncc": core,
                             "speckle": speckle,
+                            "combined": combined,
+                            "null_max": max(nulls),
                             "a": [a.path, a.box[0] + left, a.box[1] + top, tw, th],
                             "b": [b.path, b.box[0] + x, b.box[1] + y, tw, th],
                         }

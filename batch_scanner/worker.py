@@ -93,7 +93,7 @@ def finish(db, paper, hits, error):
                 fingerprint = hashlib.sha256(
                     json.dumps(hit, sort_keys=True).encode()
                 ).hexdigest()
-                name = "batch_v1/" + hit["rule"]
+                name = "batch_v2/" + hit["rule"]
                 if db.execute(
                     """SELECT id FROM scanner_hits WHERE paper_id=%s AND scanner_name=%s
                       AND evidence_json->>'fingerprint'=%s""",
@@ -108,11 +108,12 @@ def finish(db, paper, hits, error):
                 )
                 db.execute(
                     """INSERT INTO scanner_hits (id,paper_id,scanner_name,score,status,summary,evidence_json)
-                 VALUES (%s,%s,%s,0.95,'new',%s,%s)""",
+                 VALUES (%s,%s,%s,%s,'new',%s,%s)""",
                     (
                         next_id,
                         paper["pmcid"],
                         name,
+                        hit.get("score", 0.95),
                         "Review " + hit["rule"].replace("_", " "),
                         Jsonb(evidence),
                     ),

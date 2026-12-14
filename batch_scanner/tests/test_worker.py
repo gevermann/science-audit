@@ -54,15 +54,22 @@ def test_roundtrip():
         (paper,) = worker.claim(db, "test", 1, "S_only")
         assert paper["pmcid"] == "PMC3"
         assert not worker.claim(db, "test", 1, "nih_author_manuscript")
-        hit = {"rule": "fixture", "asset": "f"}
+        hit = {"rule": "fixture", "asset": "f", "score": 0.97}
         assert worker.finish(db, paper, [hit], None) == ("flagged", [1])
         with pytest.raises(RuntimeError, match="lost claim"):
             worker.finish(db, paper, [hit], None)
         x, y = worker.claim(db, "test", 10, "all")
         assert worker.finish(db, x, [], None) == ("scanned_clean", [])
         assert worker.finish(db, y, [], "invalid") == ("failed", [])
-        assert db.execute("select id,status from scanner_hits").fetchall() == [
-            {"id": 1, "status": "new"}
+        assert db.execute(
+            "select id,status,scanner_name,score::float from scanner_hits"
+        ).fetchall() == [
+            {
+                "id": 1,
+                "status": "new",
+                "scanner_name": "batch_v2/fixture",
+                "score": pytest.approx(0.97),
+            }
         ]
         db.execute(
             "update grade_s_candidates set scan_status='pending' where pmcid='PMC3'"

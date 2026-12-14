@@ -17,6 +17,68 @@ def views(image):
                 yield name, cv.cvtColor(plane, cv.COLOR_GRAY2BGR)
 
 
+def text_panel(image):
+    gray = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
+    if (gray > 225).mean() < 0.50 or (gray < 105).mean() < 0.005:
+        return False
+    ink = (gray < 160).astype("B")
+    stats = cv.connectedComponentsWithStats(ink)[2][1:]
+    # Count similarly sized characters and blank rows between lines. A tinted
+    # background and antialiasing can leave very few pure black/white pixels.
+    glyphs = stats[
+        (stats[:, 4] >= 4) & (stats[:, 3] >= 3) & (stats[:, 2] <= 2 * stats[:, 3])
+    ]
+    if len(glyphs) < 6:
+        return False
+    height = np.median(glyphs[:, 3])
+    regular = glyphs[abs(glyphs[:, 3] - height) <= 0.45 * height]
+    blank = ink.mean(axis=1) < 0.02
+    return (
+        len(regular) >= 6
+        and regular[:, 4].sum() >= 0.35 * ink.sum()
+        and (blank.mean() >= 0.12 or ((gray < 75) | (gray > 225)).mean() > 0.88)
+    )
+
+
+def channel_merge(a, b, left, right, hit):
+    if a.path != b.path or hit["mirror"]:
+        return False
+    x, y, w, h = a.box
+    u, v, s, t = b.box
+    if abs(w - s) > max(2, w * 0.03) or abs(h - t) > max(2, h * 0.03):
+        return False
+    if not (
+        (abs(x - u) <= 0.05 * w and 0.95 * h <= abs(y - v) <= 1.3 * h)
+        or (abs(y - v) <= 0.05 * h and 0.95 * w <= abs(x - u) <= 1.3 * w)
+    ):
+        return False
+    matrix = np.array(hit["matrix"])
+    corners = np.float32([[[0, 0], [s, 0], [0, t], [s, t]]])
+    shift = cv.perspectiveTransform(corners, matrix) - corners
+    if np.max(abs(shift)) > 3.5 or np.max(abs(shift.mean(axis=1))) > 2.5:
+        return False
+
+    aligned = cv.warpPerspective(right, matrix, (w, h))
+    left, right = (im[5:-5, 5:-5].astype("f") for im in (left, aligned))
+    if max(left.mean(), right.mean()) > 110:
+        return False
+
+    # Subtract achromatic content (including white annotations). A channel
+    # absent in one field must contribute independent signal in the merge.
+    def color(im):
+        return (im - im.min(axis=2, keepdims=True)).std(axis=(0, 1))
+
+    for single, merge in ((left, right), (right, left)):
+        low, high = color(single), color(merge)
+        if low.max() < 12 or not np.any((low < 0.20 * low.max()) & (high > 12)):
+            continue
+        for c in np.flatnonzero(low >= 0.6 * low.max()):
+            x, y = single[:, :, c], merge[:, :, c]
+            if y.std() >= 10 and np.corrcoef(x.ravel(), y.ravel())[0, 1] >= 0.90:
+                return True
+    return False
+
+
 def compare(a, b, ia, ib):
     if min(len(a.xy), len(b.xy)) < 18:
         return
@@ -71,6 +133,8 @@ def scan(images):
     for name, im in images.items():
         for p in sift.segment(im, name):
             tile = sift.crop(im, p.box)
+            if text_panel(tile):
+                continue
             channels = [
                 (channel, img, p if img is tile else sift.describe(img))
                 for channel, img in views(tile)
@@ -85,6 +149,8 @@ def scan(images):
             for cb, ub, fb in right:
                 hit = compare(fa, fb, ua, ub)
                 if hit:
+                    if channel_merge(a, b, left[0][1], right[0][1], hit):
+                        break
                     hits.append(
                         dict(rule="sift_overlap", channels=[ca, cb], **pos, **hit)
                     )

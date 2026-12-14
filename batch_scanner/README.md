@@ -9,7 +9,9 @@ Use a unique job ID per execution or let Cloud Run supply it. A platform retry
 gets a fresh per-task budget. Inspect queue counts even after a successful job,
 since individual paper failures are recorded and processing continues.
 
-From the repository root, build and deploy using the configured GCP account.
+From the repository root, build and update the existing job using the configured
+GCP account. Deployment changes only the image. Cloud Build runs an offline scan
+with a temporary reference before publishing. Execution is a separate operation.
 
 ```bash
 bash infra/deploy_batch_scanner.sh
@@ -30,9 +32,33 @@ The binary test uses a temporary reference. Set `BATCH_TEST_SQL=1` with a
 configured database connection to include the temporary-table integration test.
 
 ```bash
-cargo build --release -p science-audit-scanners
-PATH="$PWD/target/release:$PATH" PYTHONPATH=.:python OPENBLAS_NUM_THREADS=1 python -m pytest -q batch_scanner/tests
+stage="$PWD/data_tmp/batch_scanner_v2_test/stage"
+bash infra/stage_batch_scanner.sh "$stage"
+cargo build --manifest-path "$stage/Cargo.toml"
+cargo test --manifest-path "$stage/Cargo.toml"
+export PATH="$stage/target/debug:$PATH" PYTHONPATH=.:python OPENBLAS_NUM_THREADS=1
+python -m batch_scanner.smoke
+python -m pytest -q batch_scanner/tests
 ```
+
+Use the staged binary for batch tests. The staging script applies
+`infra/batch_scanner.patch` to a private copy of the shared scanner crate. It
+adds signed interval parsing and tracks page-local paint operations for each
+dot cloud and trace. Changes to the shared crate may require refreshing the patch.
+
+## Batch v2
+
+Results use the `batch_v2/` prefix. Exact midpoint, raw replicate formula,
+seeded stream, duplicate column and duplicate replicate row leads rank at 0.97. Other rules default to
+0.95. Across sheets, an identical metric or summary reference needs matching
+IDs on at least 70% of observations to suppress a duplicate.
+
+The image checks exclude text-like panels and adjacent fluorescence views with
+a shared channel at near-identity alignment. Blot clones need a flanking grain
+correlation of at least 0.55 and a combined score more than 0.25 above the best
+other lane. A strip without a usable control cannot establish that margin.
+Independent PDF drawings can legitimately repeat, for example when two plots
+show the same trial control arm. Check the study design before promotion.
 
 ## Interpretation and limits
 
@@ -43,7 +69,7 @@ PATH="$PWD/target/release:$PATH" PYTHONPATH=.:python OPENBLAS_NUM_THREADS=1 pyth
   contain only XML. Logs include counts for PDFs, XML, raster files, and books.
   Image engines operate on standalone rasters. PDF analysis uses vector objects
   and text tables. There is no OCR.
-* Workbooks are checked column by column. Seed checks cover the first eight
+* Workbooks are checked by column and across numbered replicate rows with distinct gene labels. Seed checks cover the first eight
   unscaled, unrounded draws. Clinical checks require explicit headers and
   sufficient denominators. The corpus image scanners contribute their existing
   panel segmentation and geometric checks.

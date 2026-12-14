@@ -1,4 +1,4 @@
-"""Run with PYTHONPATH=.:python and the release science-audit-scanners on PATH."""
+"""Run with PYTHONPATH=.:python and the staged batch science-audit-scanners on PATH."""
 
 import csv
 
@@ -49,7 +49,9 @@ def test_workbooks(tmp_path):
     for i, (a, b) in enumerate(rows, 2):
         t.append([a, a + 0.25, a * 3, f"=B{i}+C{i}"])
     book.save(path)
-    assert rules(source.scan(path)) == {
+    hits = source.scan(path)
+    assert all(h["score"] >= 0.96 for h in hits if h["rule"] in source.STRONG)
+    assert rules(hits) == {
         "exact_midpoint",
         "raw_replicate_formula",
         "duplicate_column",
@@ -76,7 +78,8 @@ def test_stream(tmp_path, stream):
         w = csv.writer(f)
         w.writerow(["Raw"])
         w.writerows(stream[:, None])
-    assert rules(source.scan(path)) == {"seeded_stream"}
+    (hit,) = source.scan(path)
+    assert hit["rule"] == "seeded_stream" and hit["score"] >= 0.96
 
 
 def test_generator_known_values():
@@ -210,3 +213,250 @@ def test_pdf(tmp_path):
                 page.insert_text((x, 120 + j * 30), v)
         pdf.save(path)
     assert rules(diag.scan(path)) == {"sensitivity_full_cohort_wald"}
+
+
+def binary_rules(tmp_path, monkeypatch):
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">transcript\nACGT\n")
+    monkeypatch.setenv("GENCODE", str(ref))
+    return rules(worker.rust(tmp_path))
+
+
+def interval_rules(tmp_path, monkeypatch, value, header="OR (95% CI)"):
+    # Repeat so even medium-tier parsing errors reach the worker's high tier.
+    row = f"<tr><td>{value}</td></tr>"
+    (tmp_path / "a.xml").write_text(
+        f"<article><table><tr><th>{header}</th></tr>{row}{row}</table></article>"
+    )
+    return binary_rules(tmp_path, monkeypatch)
+
+
+def test_ci_unicode_minus(tmp_path, monkeypatch):
+    assert not interval_rules(tmp_path, monkeypatch, "−0.5 (–12.0 to 10.2)")
+    assert diag.estimate("−0.5 (–12.0 to 10.2)") == ["-0.5", "-12.0", "10.2"]
+
+
+def test_ci_thousands(tmp_path, monkeypatch):
+    for value in ("1,196 (76.0)", "1,053 (67.0)", "1,196 [1,053, 1,205]"):
+        assert not interval_rules(tmp_path, monkeypatch, value)
+    assert diag.estimate(value) == ["1196", "1053", "1205"]
+
+
+def test_ci_construct_id(tmp_path, monkeypatch):
+    value = "CD19–137-ζ (previously known as CTL019)"
+    assert not interval_rules(tmp_path, monkeypatch, value)
+    assert diag.metric(value) is None
+
+
+def test_ci_count_percentage(tmp_path, monkeypatch):
+    assert not interval_rules(tmp_path, monkeypatch, "189,342 (52.5%)")
+    assert diag.metric("189,342 (52.5%)") is None
+
+
+def test_ci_cohort_header(tmp_path, monkeypatch):
+    assert not interval_rules(
+        tmp_path, monkeypatch, "0.7 (1.2–1.8)", "No Ischemia or LGE"
+    )
+
+
+def test_ci_equal_bounds(tmp_path, monkeypatch):
+    assert not interval_rules(tmp_path, monkeypatch, "0.7 (1.20–1.2)")
+
+
+@pytest.mark.parametrize(
+    "value, rule",
+    [
+        ("0.72 [1.20, 1.80]", "effect_outside_ci"),
+        ("−0.5 (−0.8–−1.2)", "reversed_ci"),
+        ("1,196 [1,200, 1,300]", "effect_outside_ci"),
+    ],
+)
+def test_ci_keeps_real_errors(tmp_path, monkeypatch, value, rule):
+    assert interval_rules(tmp_path, monkeypatch, value) == {rule}
+
+
+def sample_book(tmp_path, matches, title, metric):
+    book = openpyxl.Workbook()
+    a = book.active
+    b = book.create_sheet(title)
+    a.append(["Tumor ID", "ABSOLUTE_calls"])
+    b.append(["Patient ID", metric])
+    for i, x in enumerate(np.random.default_rng(75295).normal(size=10)):
+        a.append([f"TCGA-{i}", x])
+        b.append([f"TCGA-{i}" if i < matches else f"OTHER-{i}", x])
+    path = tmp_path / "source.xlsx"
+    book.save(path)
+    return source.scan(path)
+
+
+def test_matching_ids_and_metric(tmp_path):
+    assert not sample_book(tmp_path, 7, "Clinical", "absolute calls ")
+
+
+def test_master_sheet_references(tmp_path):
+    assert not sample_book(tmp_path, 10, "Master table", "Ploidy")
+
+
+def test_distinct_ids_or_metric(tmp_path):
+    for count, label in [(6, "absolute calls"), (10, "Unrelated")]:
+        assert rules(sample_book(tmp_path, count, "Clinical", label)) == {
+            "duplicate_column"
+        }
+
+
+def test_same_sheet_different_genes(tmp_path):
+    path = tmp_path / "data.csv"
+    with path.open("w") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Sample ID", "Kidney Cxcl9", "Brain Isg15"])
+        for i, x in enumerate(np.random.default_rng(61087).normal(size=10)):
+            writer.writerow([i, x, x])
+    (hit,) = source.scan(path)
+    assert hit["rule"] == "duplicate_column" and hit["score"] >= 0.96
+
+
+def test_survival_table():
+    table = np.full((200, 280, 3), 255, "B")
+    for i in range(10):
+        cv.putText(
+            table,
+            f"{118 - i}   {91 - i}   {59 - i}   {33 - i}   {24 - i}",
+            (4, 17 + 19 * i),
+            cv.FONT_HERSHEY_SIMPLEX,
+            0.48,
+            (0, 0, 0),
+            1,
+            cv.LINE_AA,
+        )
+    assert visual.text_panel(table)
+    assert not visual.scan({"a": table, "b": table.copy()})
+
+
+def confocal(shift=0, channels="B"):
+    field = 255 - cv.cvtColor(tissue(), cv.COLOR_BGR2GRAY)
+    added = 255 - cv.cvtColor(tissue(456), cv.COLOR_BGR2GRAY)
+    single = cv.merge([field if c in channels else np.zeros_like(field) for c in "BGR"])
+    merge = cv.merge(
+        [np.roll(field, shift, axis=1) if c in channels else added for c in "BGR"]
+    )
+    return np.hstack((single, np.full((320, 18, 3), 255, "B"), merge))
+
+
+@pytest.mark.parametrize("channels", ["B", "G", "R", "BG", "BR"])
+def test_adjacent_confocal_merge(channels):
+    image = confocal(channels=channels)
+    assert len(list(visual.sift.segment(image))) == 2
+    assert not visual.scan({"a": image})
+    assert "sift_overlap" in rules(
+        visual.scan({"a": image[:, :320], "b": image[:, -320:]})
+    )
+
+
+def test_same_channel_copy_in_adjacent_panels():
+    image = confocal()
+    image[:, -320:] = image[:, :320]
+    assert "sift_overlap" in rules(visual.scan({"a": image}))
+
+
+def test_shifted_confocal_kept():
+    assert "sift_overlap" in rules(visual.scan({"a": confocal(15)}))
+
+
+def test_overlapping_pdf_dot_frames(tmp_path, monkeypatch):
+    with diag.pymupdf.open() as pdf:
+        page = pdf.new_page()
+        for r in [(20, 30, 150, 140), (25, 25, 145, 145)]:
+            page.draw_rect(r)
+        for i in range(106):
+            page.draw_circle((34 + i, 40 + (i * 17) % 91), 1, fill=(0, 0, 0))
+        pdf.save(tmp_path / "dots.pdf")
+    assert "dots_clone" not in binary_rules(tmp_path, monkeypatch)
+
+
+def traces(tmp_path, monkeypatch, offset, shared):
+    with diag.pymupdf.open() as pdf:
+        page = pdf.new_page()
+        shape = page.new_shape()
+        for x in (20, 20 + offset):
+            shape.draw_polyline([(x + i * 4, 50 + (i * 17) % 53) for i in range(32)])
+            if not shared:
+                shape.finish(closePath=False)
+        if shared:
+            shape.finish(closePath=False)
+        shape.commit()
+        pdf.save(tmp_path / "traces.pdf")
+    return binary_rules(tmp_path, monkeypatch)
+
+
+def test_shared_pdf_drawing_index(tmp_path, monkeypatch):
+    assert "trace_clone" not in traces(tmp_path, monkeypatch, 180, True)
+
+
+def test_overlapping_pdf_trace_boxes(tmp_path, monkeypatch):
+    assert "trace_clone" not in traces(tmp_path, monkeypatch, 20, False)
+
+
+def test_independent_pdf_traces(tmp_path, monkeypatch):
+    assert "trace_clone" in traces(tmp_path, monkeypatch, 180, False)
+
+
+def test_smooth_neighboring_bands():
+    y, x = np.indices((40, 240))
+    a = np.random.default_rng(4).normal(195, 1.5, x.shape)
+    for k in (30, 90, 150, 210):
+        a -= 125 * np.exp(-(((x - k) / 17) ** 4 + ((y - 20) / 4) ** 2))
+    im = cv.cvtColor(a.astype("B"), cv.COLOR_GRAY2BGR)
+    assert len(blot.film.extract(im)[0].peaks) == 4
+    assert "sub_band_clone" not in rules(blot.scan({"a": im}))
+
+
+def test_blot_repeated_lane_null():
+    im = np.tile(gel(45)[:, :60], (1, 4, 1))
+    assert len(blot.film.extract(im)[0].peaks) == 4
+    assert "sub_band_clone" not in rules(blot.scan({"a": im}))
+
+
+def test_six_row_midpoint_boundary(tmp_path):
+    path = tmp_path / "replicates.csv"
+    with path.open("w") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["Rep 1", "Rep 2", "Rep 3"])
+        for a, b in np.random.default_rng(9123).normal(size=(6, 2)):
+            writer.writerow([a, b, (a + b) / 2 + 0.00009])
+    (hit,) = source.scan(path)
+    assert hit["rule"] == "exact_midpoint" and hit["score"] >= 0.96
+
+
+def test_horizontal_replicate_blocks(tmp_path):
+    path = tmp_path / "assays.xlsx"
+    book = openpyxl.Workbook()
+    values = np.random.default_rng(712345).normal(size=(2, 12))
+    for i, gene in enumerate(("Cxcl9", "Isg15")):
+        sheet = book.active if not i else book.create_sheet()
+        sheet.append([gene, "Control"])
+        sheet.append([None] + [f"#{j % 4 + 1}" for j in range(12)])
+        for j, row in enumerate(values):
+            cells = row.tolist()
+            if not j:
+                cells[3] = None if i else "outlier"
+            sheet.append([f"Age {j}", *cells])
+    book.save(path)
+    hits = source.scan(path)
+    assert [
+        h["n"]
+        for h in hits
+        if h["rule"] == "duplicate_replicate_row" and h["score"] >= 0.96
+    ] == [11, 12]
+
+
+def test_numbered_replicates_mixed_precision(tmp_path):
+    path = tmp_path / "assays.csv"
+    with path.open("w") as f:
+        writer = csv.writer(f)
+        for block in ([12.2, 35, 13.1, 24.7, 10.5, 12.7], [4.51, 1.42, 4.75, 7.61]):
+            writer.writerow(["Gene", "#1", "#3"])
+            for i, x in enumerate(block):
+                writer.writerow([f"Gene {i}", x, x])
+            writer.writerow([])
+    (hit,) = source.scan(path)
+    assert hit["rule"] == "duplicate_column" and hit["score"] >= 0.96

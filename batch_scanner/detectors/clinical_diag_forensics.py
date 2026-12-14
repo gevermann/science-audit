@@ -7,7 +7,28 @@ import pymupdf
 from defusedxml import ElementTree as ET
 
 METRICS = ("sensitivity", "specificity", "ppv", "npv")
-NUMBER = r"\d+(?:\.\d+)?"
+NUMBER = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)"
+DASHES = str.maketrans({c: "-" for c in "−–—‐"})
+GROUPED = re.compile(r"\b\d{1,3}(?:,\d{3})+\b")
+ESTIMATE = re.compile(
+    rf"({NUMBER})\s*%?\s*(?:([\[(])\s*({NUMBER})\s*%?\s*(?:-|,|to)\s*({NUMBER})\s*%?\s*([\])]))?",
+    re.IGNORECASE,
+)
+
+
+def numeric_text(text):
+    return GROUPED.sub(lambda m: m[0].replace(",", ""), text.translate(DASHES)).strip()
+
+
+def estimate(text):
+    m = ESTIMATE.fullmatch(numeric_text(text))
+    if not m:
+        return []
+    if not m[2]:
+        return [m[1]]
+    if (m[2], m[5]) not in (("(", ")"), ("[", "]")) or float(m[3]) == float(m[4]):
+        return []
+    return [m[1], m[3], m[4]]
 
 
 def ci(p, n, method):
@@ -20,12 +41,18 @@ def ci(p, n, method):
     return center - d, center + d
 
 
-def metric(value):
-    text = re.sub(
-        r"95\s*%\s*(?:ci|confidence interval)", "", value, flags=re.IGNORECASE
+def without_level(value):
+    return re.sub(
+        r"95\s*%\s*(?:ci|confidence interval)\s*[:,]?",
+        "",
+        numeric_text(value),
+        flags=re.IGNORECASE,
     )
-    text = re.sub(r"\d+\s*/\s*\d+", "", text)
-    nums = re.findall(NUMBER, text)
+
+
+def metric(value):
+    text = re.sub(r"\d+\s*/\s*\d+", "", without_level(value))
+    nums = estimate(text)
     if len(nums) not in (1, 3):
         return
     scale = 100 if "%" in text or float(nums[0]) > 1 else 1
@@ -41,7 +68,7 @@ def check(row):
         return
 
     def integer(k):
-        s = row.get(k, "").replace(",", "")
+        s = numeric_text(row.get(k, ""))
         return int(s) if s.isdigit() and len(s) < 10 else None
 
     n = integer("n")
@@ -57,7 +84,7 @@ def check(row):
     for k, (values, tol) in rates.items():
         p = values[0]
         den = integer(k + " n")
-        ratio = re.search(r"(\d+)\s*/\s*(\d+)", row[k])
+        ratio = re.search(r"(\d+)\s*/\s*(\d+)", numeric_text(row[k]))
         if ratio and int(ratio[2]) and abs(int(ratio[1]) / int(ratio[2]) - p) <= tol[0]:
             den = int(ratio[2])
         if n and cases and 0 < cases < n:
@@ -105,8 +132,10 @@ def check(row):
         ):
             yield "infeasible_confusion_matrix"
     # Only use explicit case quantiles, test direction and cutoff.
-    quantiles = list(map(float, re.findall(NUMBER, row.get("case iqr", ""))))
-    cutoff = re.fullmatch(r"(>=|≤|≥|<=|>|<)\s*(" + NUMBER + ")", row.get("cutoff", ""))
+    quantiles = list(map(float, estimate(row.get("case iqr", ""))))
+    cutoff = re.fullmatch(
+        r"(>=|≤|≥|<=|>|<)\s*(" + NUMBER + ")", numeric_text(row.get("cutoff", ""))
+    )
     if (
         cutoff
         and "sensitivity" in rates

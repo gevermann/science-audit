@@ -6,6 +6,8 @@ from pathlib import Path
 
 from defusedxml import ElementTree as ET
 
+from .detectors.clinical_diag_forensics import estimate, without_level
+
 BLOT = r"\b(?:western|immuno[- ]?blot\w*|blot\w*|SDS[- ]PAGE|lysates?|loading control|GAPDH|actin)\b"
 CUES = {
     "sub_band_clone": BLOT,
@@ -49,13 +51,11 @@ def supported(hit, labels):
     if rule in ("effect_outside_ci", "reversed_ci"):
         e = hit["evidence"]
         value = e["cells"][e["detail"]["column"] - 1]
-        # Fractions and numbered prose in guideline tables are not intervals.
-        if "/" in value or len(value) > 90:
+        if len(value) > 90:
             return False
-        return bool(
-            re.search(r"\d\s*(?:[-–—,]|to)\s*\d", value, re.IGNORECASE)
-            or re.fullmatch(r"\s*\d+(?:\.\d+)?\s*", value)
-        )
+        tokens = estimate(without_level(value))
+        # The binary validates the separate CI headers for split columns.
+        return len(tokens) == 3 or (len(tokens) == 1 and "ci" in e["detail"])
     if hit.get("module") == "pdf":
         if rule == "shared_form":
             return False  # A reused PDF resource can be a logo.
