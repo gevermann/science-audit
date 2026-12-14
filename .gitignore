@@ -1,0 +1,33 @@
+# Secrets & local env
+.env
+.env.*
+.pg_pass_tmp
+*.pem
+*.key
+service-account*.json
+
+# Raw corpus & SQLite DB (stored in GCS / Cloud SQL)
+data/
+audit.db
+audit.db-*
+site/
+corpus_local/
+
+# Rust
+target/
+
+# Node / Web
+node_modules/
+web/dist/
+web/.vite/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# OS / Editor
+.DS_Store
+*.swp
