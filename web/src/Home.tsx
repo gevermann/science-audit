@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Search,
   Eye,
+  Globe,
   Landmark,
   Quote,
   Target,
@@ -11,6 +12,7 @@ import {
   ChartNoAxesCombined,
   FileWarning,
 } from 'lucide-react'
+import { ImpactPreview } from './components/ImpactBadge'
 import { useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useRpc, type Overview, type Result, type Filters, type Facet, type Item } from './api'
@@ -104,6 +106,7 @@ function Spotlight({ items }: { items: Item[] }) {
             <h3>
               <Link to={'/finding/' + f.id}>{title(f)}</Link>
             </h3>
+            <ImpactPreview paper={f} />
           </article>
         ))}
       </div>
@@ -140,7 +143,7 @@ function Select({
   )
 }
 
-function Feed() {
+function Feed({ overview }: { overview?: Overview }) {
   const [params, setParams] = useSearchParams()
   const get = (key: string) => params.get(key) || ''
   const on = (key: string) => get(key) === '1'
@@ -149,9 +152,10 @@ function Feed() {
   const request: Filters = {
     page: Math.max(1, Math.min(1e7, parseInt(get('page'), 10) || 1)),
     q: get('q'),
-    sort: sort === 'newest' || sort === 'citations' ? sort : 'impact',
+    sort: sort === 'newest' || sort === 'citations' || sort === 'real_world_impact' ? sort : 'impact',
     include_author_diagnostics: on('all'),
     exclude_legacy_cell_lines: !on('legacy'),
+    impact_grades: on('impact') ? ['S', 'A'] : undefined,
     only_novel: on('novel'),
     only_with_visuals: on('visuals'),
     only_outcome_changing: on('outcome'),
@@ -177,6 +181,7 @@ function Feed() {
   const toggle = (key: string) => change(key, on(key) ? '' : '1')
   const pills = [
     ['outcome', 'Outcome-changing (critical)', Target],
+    ['impact', 'Grade S & A Impact', Globe],
     ['novel', 'Not on PubPeer', Orbit],
     ['visuals', 'Has visual proof', Eye],
     ['flagship', 'Flagship venues', Landmark],
@@ -239,6 +244,9 @@ function Feed() {
           <button key={key} aria-pressed={on(key)} onClick={() => toggle(key)}>
             <Icon size={15} />
             {name}
+            {key === 'impact' && overview && (
+              <span className="text-xs">({number(overview.grade_s_a_papers)} papers)</span>
+            )}
           </button>
         ))}
         {params.size > 0 && (
@@ -274,7 +282,8 @@ function Feed() {
         <label className="select">
           Sort
           <select value={request.sort} onChange={(e) => change('sort', e.target.value)}>
-            <option value="impact">Highest impact</option>
+            <option value="impact">Severity &amp; impact</option>
+            <option value="real_world_impact">Real-World Impact</option>
             <option value="citations">Most cited</option>
             <option value="newest">Newest</option>
           </select>
@@ -334,7 +343,7 @@ export function Home({ overview }: { overview: Result<Overview> }) {
       <Hero overview={overview} />
       {overview.error && <Status error={overview.error} />}
       {overview.data && <Spotlight items={overview.data.featured_findings} />}
-      <Feed />
+      <Feed overview={overview.data} />
     </>
   )
 }

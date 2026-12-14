@@ -9,6 +9,7 @@ SELECT
     count(*) FILTER (WHERE effective_severity = 'critical') AS confirmed_critical,
     count(*) FILTER (WHERE effective_severity = 'high') AS confirmed_high,
     count(*) FILTER (WHERE effective_severity IN ('medium','low')) AS confirmed_medium_low,
+    count(DISTINCT paper_id) FILTER (WHERE headline AND impact_grade IN ('S', 'A')) AS grade_s_a_papers,
     count(DISTINCT paper_id) FILTER (WHERE headline AND is_novel_discovery) AS novel_high_crit_papers,
     count(DISTINCT paper_id) FILTER (WHERE headline AND venue_tier = 'flagship') AS flagship_high_crit_papers,
     count(DISTINCT paper_id) FILTER (WHERE headline AND (venue_tier = 'flagship' OR citations >= 200))

@@ -71,8 +71,44 @@ struct Novelty {
     unchecked_papers: i64,
 }
 
+#[derive(Deserialize, Serialize)]
+struct Grade {
+    grade: String,
+    papers: i64,
+    critical_count: i64,
+    high_count: i64,
+    total_citations: i64,
+    avg_clinical: Option<f64>,
+    avg_industry: Option<f64>,
+    avg_academic: Option<f64>,
+    avg_public: Option<f64>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ImpactPaper {
+    pmcid: String,
+    title: String,
+    journal_canonical: String,
+    year: Option<i32>,
+    citations: i32,
+    impact_grade: Option<String>,
+    impact_score: Option<f64>,
+    impact_clinical: Option<i16>,
+    impact_industry: Option<i16>,
+    impact_academic: Option<i16>,
+    impact_public: Option<i16>,
+    impact_summary: Option<String>,
+    critical_count: i64,
+    high_count: i64,
+    is_novel_discovery: Option<bool>,
+}
+
 #[derive(FromRow, Serialize)]
 pub struct Concentration {
+    #[sqlx(json)]
+    by_impact_grade: Vec<Grade>,
+    #[sqlx(json)]
+    top_real_world_impact_papers: Vec<ImpactPaper>,
     #[sqlx(json)]
     by_field: Vec<Field>,
     #[sqlx(json)]

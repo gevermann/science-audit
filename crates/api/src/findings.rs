@@ -9,11 +9,15 @@ use sqlx::{FromRow, PgPool, Postgres, QueryBuilder};
 const ITEMS: &str = "SELECT f.id, f.paper_id, p.title AS paper_title, p.doi AS paper_doi,
     p.journal_canonical, p.venue_tier, p.field_canonical, p.year, p.citations,
     p.is_on_pubpeer, p.pubpeer_url, p.pubpeer_comment_count, p.is_retracted, p.is_novel_discovery,
+    p.impact_clinical, p.impact_industry, p.impact_academic, p.impact_public,
+    p.impact_score, p.impact_grade, p.impact_summary, p.impact_evidence, p.impact_graded_at,
     f.category_canonical, f.issue_type, f.conclusion_impact, f.effective_severity,
     f.effective_verdict, f.title, f.summary, f.lay_title, f.lay_summary, f.lay_what_happened,
     f.lay_why_it_matters, f.visual_proofs, f.has_visual_proof, f.created_at";
 const JOIN: &str = " FROM findings f JOIN papers p ON f.paper_id = p.pmcid";
-const IMPACT: &str = " ORDER BY CASE f.effective_severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2
+const IMPACT: &str =
+    " ORDER BY (f.effective_severity = 'critical') DESC, COALESCE(p.impact_score, 0) DESC,
+    CASE f.effective_severity WHEN 'high' THEN 2
     WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END, f.has_visual_proof DESC,
     p.is_novel_discovery DESC, CASE p.venue_tier WHEN 'flagship' THEN 1 WHEN 'leading_specialty'
     THEN 2 WHEN 'standard' THEN 3 ELSE 4 END, p.citations DESC, f.id DESC";
@@ -33,6 +37,7 @@ struct Counts {
     confirmed_critical: i64,
     confirmed_high: i64,
     confirmed_medium_low: i64,
+    grade_s_a_papers: i64,
     novel_high_crit_papers: i64,
     flagship_high_crit_papers: i64,
     flagship_or_high_cite_papers: i64,
@@ -54,11 +59,15 @@ pub async fn overview(State(pool): State<PgPool>) -> Rpc<Overview> {
     let counts = sqlx::query_as::<_, Counts>(include_str!("overview.sql"))
         .fetch_one(&pool)
         .await?;
-    let featured_findings = sqlx::query_as(&format!("{ITEMS}{JOIN}
+    let featured_findings = sqlx::query_as(&format!(
+        "{ITEMS}{JOIN}
         WHERE f.effective_verdict = 'confirmed' AND f.effective_severity = 'critical'
         AND f.issue_type <> 'legacy_cell_line'
-        ORDER BY f.has_visual_proof DESC, p.is_novel_discovery DESC, p.citations DESC, f.id DESC LIMIT 6"))
-        .fetch_all(&pool).await?;
+        ORDER BY f.has_visual_proof DESC, p.impact_score DESC NULLS LAST,
+            p.is_novel_discovery DESC, p.citations DESC, f.id DESC LIMIT 6"
+    ))
+    .fetch_all(&pool)
+    .await?;
     Ok(Json(Overview {
         counts,
         featured_findings,
@@ -70,6 +79,7 @@ pub async fn overview(State(pool): State<PgPool>) -> Rpc<Overview> {
 enum Sort {
     #[default]
     Impact,
+    RealWorldImpact,
     Citations,
     Newest,
 }
@@ -81,6 +91,7 @@ pub struct Filters {
     page_size: Option<i64>,
     q: Option<String>,
     severities: Option<Vec<String>>,
+    impact_grades: Option<Vec<String>>,
     include_author_diagnostics: bool,
     only_novel: bool,
     only_with_visuals: bool,
@@ -146,6 +157,10 @@ impl Filters {
             query.push(" AND p.citations >= ").push_bind(n);
         }
         for (column, values) in [
+            (
+                "p.impact_grade",
+                self.impact_grades.as_deref().unwrap_or_default(),
+            ),
             ("p.venue_tier", &self.venue_tiers),
             ("p.field_canonical", &self.fields),
             ("p.journal_canonical", &self.journals),
@@ -194,6 +209,9 @@ pub async fn list(State(pool): State<PgPool>, Json(mut filters): Json<Filters>) 
         .await?;
     let order = match filters.sort {
         Sort::Impact => IMPACT,
+        Sort::RealWorldImpact => {
+            " ORDER BY p.impact_score DESC NULLS LAST, p.citations DESC, f.id DESC"
+        }
         Sort::Citations => " ORDER BY p.citations DESC, f.id DESC",
         Sort::Newest => " ORDER BY f.created_at DESC, f.id DESC",
     };
@@ -377,6 +395,29 @@ mod tests {
             serde_json::to_value(response).unwrap(),
             json!({"items":[],"total":0,"page":1,"page_size":20,"total_pages":0})
         );
+    }
+
+    #[test]
+    fn grade_filter_applies_to_both_queries() {
+        let filters: Filters =
+            serde_json::from_value(json!({"impact_grades":["S","A"], "sort":"real_world_impact"}))
+                .unwrap();
+        assert!(matches!(filters.sort, Sort::RealWorldImpact));
+        let levels = severities(None, false).unwrap();
+        for select in ["SELECT count(*)", ITEMS] {
+            assert!(
+                filters
+                    .query(select, &levels)
+                    .sql()
+                    .contains("p.impact_grade = ANY($2)")
+            );
+            assert!(
+                !Filters::default()
+                    .query(select, &levels)
+                    .sql()
+                    .contains("p.impact_grade = ANY")
+            );
+        }
     }
 
     #[test]

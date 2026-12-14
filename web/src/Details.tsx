@@ -1,3 +1,4 @@
+import { ImpactCard } from './components/ImpactBadge'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowUpRight, Copy } from 'lucide-react'
@@ -120,6 +121,7 @@ export function FindingDetail() {
           </p>
         </section>
       </div>
+      <ImpactCard paper={paper} />
       {f.visual_proofs.length > 0 && (
         <section className="gallery">
           <h2>Visual evidence</h2>
@@ -177,6 +179,7 @@ export function PaperDetail() {
     <div className="inner reading">
       <Back />
       <PaperContext paper={data.paper} dossier />
+      <ImpactCard paper={data.paper} />
       <h2>Critical &amp; high findings</h2>
       <Related
         headline={data.headline_findings}
@@ -226,6 +229,13 @@ export function Methodology() {
           legacy cell-line warnings are hidden from the default feed.
         </dd>
       </dl>
+      <h2>How to read impact grades</h2>
+      <p>
+        Grades run from S (highest) through A, B, C and D. They describe a paper’s reach in patient
+        care, industry, academic research and public life. Each area is scored out of 10. A dash
+        means no score is available. A citation or a trial reference alone cannot establish that
+        a discrepancy changed a decision or caused harm.
+      </p>
       <h2>What the numbers mean</h2>
       <p>
         Each finding describes one discrepancy. A paper can have several. The concentration charts count

@@ -1,6 +1,7 @@
 import { ArrowUpRight, ZoomIn, X, Minus, Plus, Expand } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { ImpactPreview } from './components/ImpactBadge'
 import type { Item, Proof } from './api'
 
 export const number = (n: number) => n.toLocaleString('en-US')
@@ -117,7 +118,7 @@ export function Badges({ item: f }: { item: Item }) {
 export function Card({ item: f }: { item: Item }) {
   return (
     <article className="record">
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <Badges item={f} />
         <h3>
           <Link to={'/finding/' + f.id}>
@@ -125,6 +126,7 @@ export function Card({ item: f }: { item: Item }) {
           </Link>
         </h3>
         <p className="line-clamp-2">{summary(f)}</p>
+        <ImpactPreview paper={f} />
         <div className="meta">
           <Link to={'/paper/' + f.paper_id}>{f.journal_canonical || f.paper_id}</Link>
           <Tier value={f.venue_tier} />

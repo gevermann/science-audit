@@ -1,3 +1,4 @@
+import { ImpactBadge, ImpactMeters, ImpactScore } from './components/ImpactBadge'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowUpRight } from 'lucide-react'
@@ -33,6 +34,68 @@ function Breakdown({
   )
 }
 
+function ImpactOverview({ data }: { data: Analytics }) {
+  const grades = data.by_impact_grade
+  const max = Math.max(1, ...grades.map((g) => g.papers))
+  const leaders = data.top_real_world_impact_papers.filter((p) => p.impact_score != null)
+  const rows = leaders.map((paper, index) => (
+    <Link className="impact-leader" key={paper.pmcid} to={'/paper/' + paper.pmcid}>
+      <span className="font-mono text-sm">{String(index + 1).padStart(2, '0')}</span>
+      <div>
+        <strong>{paper.title || paper.pmcid} <ArrowUpRight size={14} className="inline" /></strong>
+        <p className="sub">
+          {[paper.journal_canonical, paper.year, number(paper.citations) + ' citations']
+            .filter(Boolean).join(' · ')}
+          {' · '}{paper.critical_count} critical · {paper.high_count} high
+        </p>
+      </div>
+      <ImpactScore paper={paper} />
+    </Link>
+  ))
+  return (
+    <section className="chart">
+      <h2>Real-World Impact × Verified Errors</h2>
+      <p className="sub">
+        Each paper counts once. Grades measure the paper’s reach, from S (highest) to D.
+        The four scores are averages out of 10. A dash means there’s no score available.
+      </p>
+      <div className="impact-distribution">
+        {grades.map((g) => (
+          <div className="impact-row" key={g.grade}>
+            <div className="flex items-center gap-3">
+              <div className="w-20">
+                {g.grade === 'Ungraded' ? <span className="sub">Ungraded</span> : <ImpactBadge grade={g.grade} />}
+              </div>
+              <div className="track" aria-hidden="true">
+                <i style={{ width: (100 * g.papers) / max + '%' }} />
+              </div>
+              <span className="text-sm tabular-nums">{number(g.papers)} {g.papers === 1 ? 'paper' : 'papers'}</span>
+            </div>
+            <ImpactMeters
+              average
+              paper={{
+                impact_clinical: g.avg_clinical,
+                impact_industry: g.avg_industry,
+                impact_academic: g.avg_academic,
+                impact_public: g.avg_public,
+              }}
+            />
+          </div>
+        ))}
+      </div>
+      <h3>Highest Real-World Impact Audited Papers</h3>
+      <p className="sub">Papers with a confirmed critical or high finding, ranked by impact score.</p>
+      {rows.length ? rows.slice(0, 4) : <p className="mt-4">No scored papers in this selection yet.</p>}
+      {rows.length > 4 && (
+        <details>
+          <summary>Show {rows.length - 4} more papers</summary>
+          {rows.slice(4)}
+        </details>
+      )}
+    </section>
+  )
+}
+
 function Charts({ data: d, all }: { data: Analytics; all: boolean }) {
   const max = Math.max(1, ...d.by_field.map((r) => r.high_count + r.critical_count + r.diagnostic_count))
   const link = (key: string, v: string) =>
@@ -50,6 +113,7 @@ function Charts({ data: d, all }: { data: Analytics; all: boolean }) {
   if (!d.by_field.length) return <div className="status">No confirmed findings in this selection.</div>
   return (
     <>
+      <ImpactOverview data={d} />
       <section className="chart">
         <h2>By scientific field</h2>
         <div className="legend">

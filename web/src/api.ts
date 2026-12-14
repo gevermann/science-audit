@@ -4,7 +4,19 @@ export interface Proof {
   url: string
   caption: string
 }
-interface Publication {
+export type ImpactGrade = 'S' | 'A' | 'B' | 'C' | 'D'
+export interface Impact {
+  impact_grade: ImpactGrade | null
+  impact_score: number | null
+  impact_clinical: number | null
+  impact_industry: number | null
+  impact_academic: number | null
+  impact_public: number | null
+  impact_summary: string | null
+}
+interface Publication extends Impact {
+  impact_evidence: unknown
+  impact_graded_at: string | null
   journal_canonical: string
   field_canonical: string
   venue_tier: string
@@ -59,6 +71,7 @@ export interface Overview {
   confirmed_critical: number
   confirmed_high: number
   confirmed_medium_low: number
+  grade_s_a_papers: number
   novel_high_crit_papers: number
   flagship_high_crit_papers: number
   flagship_or_high_cite_papers: number
@@ -76,6 +89,19 @@ interface Counts {
   total_citations: number
 }
 export interface Analytics {
+  by_impact_grade: (Counts & {
+    grade: ImpactGrade | 'Ungraded'
+    avg_clinical: number | null
+    avg_industry: number | null
+    avg_academic: number | null
+    avg_public: number | null
+  })[]
+  top_real_world_impact_papers: (Impact & Pick<Paper,
+    'pmcid' | 'title' | 'journal_canonical' | 'year' | 'citations' | 'is_novel_discovery'
+  > & {
+    critical_count: number
+    high_count: number
+  })[]
   by_field: (Counts & { field: string; novel_papers: number; diagnostic_count: number })[]
   by_journal: (Counts & { journal: string; venue_tier: string })[]
   by_issue_type: { issue_type: string; findings: number; papers: number; with_visuals: number }[]
@@ -94,7 +120,8 @@ export interface Analytics {
 export interface Filters {
   page: number
   q: string
-  sort: 'impact' | 'citations' | 'newest'
+  sort: 'impact' | 'real_world_impact' | 'citations' | 'newest'
+  impact_grades?: ImpactGrade[]
   include_author_diagnostics: boolean
   exclude_legacy_cell_lines: boolean
   only_novel: boolean
