@@ -6,6 +6,7 @@
 **/*.key
 service-account*.json
 data/
+data_tmp/
 python/
 target/
 **/target/
