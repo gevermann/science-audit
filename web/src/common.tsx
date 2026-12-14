@@ -1,0 +1,175 @@
+import { ArrowUpRight, ZoomIn, X, Minus, Plus, Expand } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import type { Item, Proof } from './api'
+
+export const number = (n: number) => n.toLocaleString('en-US')
+export const title = (f: Item) => f.lay_title || f.title
+export const summary = (f: Item) => f.lay_summary || f.summary
+const labels: Record<string, string> = {
+  unexplained_image_duplication: 'Unexplained image duplication',
+  cross_paper_image_reuse: 'Cross-paper image reuse',
+  vector_or_data_duplication: 'Vector or data duplication',
+  impossible_statistics: 'Impossible statistics',
+  miscalculation_or_reporting: 'Miscalculation or reporting error',
+  wrong_target_reagent: 'Wrong-target reagent',
+  retracted_source_dependency: 'Retracted source',
+  legacy_cell_line: 'Legacy cell line',
+  changes_or_invalidates_outcome: 'Changes outcome',
+  undermines_key_figure: 'Undermines a key figure',
+  methodological_concern: 'Methodological concern',
+  minor_reporting_error: 'Minor reporting error',
+  unknown: 'Impact unknown',
+  preprint_or_other: 'Preprint or other',
+}
+export function label(value: string) {
+  return labels[value] || value.replaceAll('_', ' ').replace(/^./, (s) => s.toUpperCase())
+}
+
+export function Status({ error }: { error?: string }) {
+  return (
+    <div className="status" role="status">
+      {error || 'Loading…'}{' '}
+      {error && (
+        <button className="underline" onClick={() => location.reload()}>
+          Reload
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function ProofImage({ proof, full = false }: { proof: Proof; full?: boolean }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [zoom, setZoom] = useState(1)
+  const [failed, setFailed] = useState(false)
+  const caption = proof.caption || 'Visual comparison from the audit'
+  if (failed) return <p className="status">Image unavailable</p>
+  return (
+    <>
+      <button
+        className={'proof ' + (full ? 'large' : '')}
+        onClick={() => dialog.current?.showModal()}
+        aria-label={'Enlarge image. ' + caption}
+      >
+        <img loading="lazy" src={proof.url} alt={caption} onError={() => setFailed(true)} />
+        <span>
+          <ZoomIn size={16} />
+        </span>
+      </button>
+      <dialog ref={dialog} aria-label="Inspect visual evidence" onClose={() => setZoom(1)}>
+        <div className="lightbar">
+          <button aria-label="Zoom out" disabled={zoom === 1} onClick={() => setZoom(zoom - 0.5)}>
+            <Minus />
+          </button>
+          <span>{zoom * 100}%</span>
+          <button aria-label="Zoom in" disabled={zoom >= 5} onClick={() => setZoom(zoom + 0.5)}>
+            <Plus />
+          </button>
+          <button aria-label="Fit image" onClick={() => setZoom(1)}>
+            <Expand />
+          </button>
+          <button className="ml-auto" aria-label="Close" onClick={() => dialog.current?.close()}>
+            <X />
+          </button>
+        </div>
+        <div className="viewport">
+          <img
+            style={{ width: zoom * 100 + '%', height: zoom * 100 + '%' }}
+            src={proof.url}
+            alt={caption}
+            loading="lazy"
+          />
+        </div>
+        <p>{caption}</p>
+      </dialog>
+    </>
+  )
+}
+
+export function Tier({ value }: { value: string }) {
+  return <span className={'tag ' + value}>{label(value)}</span>
+}
+
+export function Badges({ item: f }: { item: Item }) {
+  const count = f.pubpeer_comment_count
+  return (
+    <div className="badges">
+      {f.effective_verdict !== 'confirmed' && (
+        <span className="tag dark">{label(f.effective_verdict)}</span>
+      )}
+      <span className={'tag ' + f.effective_severity}>{label(f.effective_severity)}</span>
+      <span className="tag">{label(f.conclusion_impact)}</span>
+      <span className="tag">{label(f.issue_type)}</span>
+      {f.is_retracted ? (
+        <span className="tag critical">Retracted</span>
+      ) : f.is_novel_discovery ? (
+        <span className="tag novel">Not on PubPeer</span>
+      ) : f.is_on_pubpeer ? (
+        <span className="tag">
+          On PubPeer{count != null && ' (' + number(count) + (count === 1 ? ' comment)' : ' comments)')}
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+export function Card({ item: f }: { item: Item }) {
+  return (
+    <article className="record">
+      <div className="min-w-0">
+        <Badges item={f} />
+        <h3>
+          <Link to={'/finding/' + f.id}>
+            {title(f)} <ArrowUpRight size={20} />
+          </Link>
+        </h3>
+        <p className="line-clamp-2">{summary(f)}</p>
+        <div className="meta">
+          <Link to={'/paper/' + f.paper_id}>{f.journal_canonical || f.paper_id}</Link>
+          <Tier value={f.venue_tier} />
+          {f.year && <span>{f.year}</span>}
+          <span>{number(f.citations)} citations</span>
+        </div>
+      </div>
+      {f.visual_proofs[0] && <ProofImage proof={f.visual_proofs[0]} />}
+    </article>
+  )
+}
+
+export function Related({
+  headline,
+  diagnostics,
+  other,
+}: {
+  headline: Item[]
+  diagnostics: Item[]
+  other: Item[]
+}) {
+  return (
+    <>
+      {headline.map((f) => (
+        <Card item={f} key={f.id} />
+      ))}
+      {diagnostics.length > 0 && (
+        <details>
+          <summary>Author diagnostics ({diagnostics.length})</summary>
+          {diagnostics.map((f) => (
+            <Card item={f} key={f.id} />
+          ))}
+        </details>
+      )}
+      {other.length > 0 && (
+        <details>
+          <summary>Inconsequential findings ({other.length})</summary>
+          {other.map((f) => (
+            <Card item={f} key={f.id} />
+          ))}
+        </details>
+      )}
+      {!headline.length && !diagnostics.length && !other.length && (
+        <p className="status">No other findings on this paper.</p>
+      )}
+    </>
+  )
+}

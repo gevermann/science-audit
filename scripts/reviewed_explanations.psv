@@ -1,0 +1,213 @@
+16|The two groups started out different|The online and laboratory groups had different mood scores before the experiment, although the text describes them as similar.
+27|Leaving out measurements changes the result|Including observations left out of the main calculation changes which differences pass the study's statistical cutoff.
+29|The stated test does not support the interaction|The figure says the effect of one factor depends on another. Repeating the stated test does not establish that connection.
+34|The tumor numbers do not fit together|The ratios printed for tumors cannot be reconciled with the reported average concentrations and their spread.
+35|Two concentration records move in step|The same three gaps between a control and a treatment recur at all 11 measurement times.
+37|Part of the measured exposure exceeds the total|For eight comparisons, adding up just part of the drug exposure gives more than the stated total under the usual calculation.
+39|Two different doses describe the same experiment|The protocols give 18 milligrams per kilogram for the high dose. The tables and figures give 30.
+40|The table and conclusion disagree about drug exposure|Two measures are marked as statistically significant at the usual dose, in conflict with the written conclusion.
+51|All 400 readings match computer-generated numbers|Two groups of readings presented as measurements follow a reproducible computer-generated sequence, value by value.
+52|All 100 surface scores match computer-generated numbers|The scores attributed to microscope images match a sequence produced by a random-number generator with a fixed starting value.
+53|A computer sequence reproduces all 2,016 distances|A repeatable computer-generated sequence, after a mathematical conversion, matches every distance in the reported group in order.
+55|The published software leaves out a key step|The reported acceptance rate depends on 125 repeats per challenge. The released code does not perform them.
+65|The combined cholesterol results do not add up|The reported spread of cholesterol levels for everyone together cannot come from the two groups as described.
+68|A calculated health measure exceeds its possible range|The week-eight estimate of insulin resistance is too high for the reported blood sugar and insulin measurements.
+69|Two accounts of the main fat-loss result disagree|The overall fat-mass figures do not agree with the same results broken down by sex.
+93|A measurement series combines pieces of two others|Parts of two recordings from different mixing times appear shifted and joined in a third recording.
+94|Two treatment curves repeat the same readings|Every nonzero signal at the stated power repeats under different carbon dioxide treatments.
+95|The calculation points the other way for bleeding|The way bleeding was measured reverses the sign of the comparison used to argue that combining treatments helped.
+96|Correcting the percentages changes which material leads|The parts add to 103% and 97%. Bringing them to 100% changes the ranking for water uptake.
+133|Three strength comparisons miss the stated cutoff|Only one of four follow-up comparisons meets the study's threshold when calculated with the test it names.
+134|The strength tests and measurements disagree|The reported test results cannot all come from the listed average strength measurements and their spread.
+161|One material fingerprint switches between two others|A trace meant to show binding matches parts of two other traces in turn, with a sudden switch between them.
+162|A signal attributed to arsenic appears in another sample|The shape used as evidence of arsenic binding matches a band from a different sample at a different position.
+163|Several parts of a chemical fingerprint repeat|Parts of the trace attributed to dye binding match shifted sections of measurements from other materials.
+164|Different preparation stages share long stretches of data|Long runs of the same readings appear under distinct stages of making the material.
+165|One multiplication recreates an entire magnetic reading|Multiplying a different material's measurements by 1.349 reproduces all 164 values in the final series.
+167|The strongest signals appear in different places|The main figure and supporting data put the strongest peaks of the material's fingerprint at very different angles.
+168|The reported removal exceeds the arsenic available|The results include amounts removed that exceed what was present. The reported variation is incompatible with the claim of complete removal.
+169|The calculation does not match the gas measurements|The values used to estimate surface area disagree with the underlying gas measurements at every shared pressure.
+173|A durability test repeats the starting material's pattern|Three consecutive blocks in a measurement after 60 hours match a control measured before testing, down to small fluctuations.
+175|Two different controls stay in a fixed ratio|The electrical readings for one control remain 1.05 times the readings for another across the comparison.
+178|Two efficiency figures disagree|At the same voltage, the source file gives about 81% transfer efficiency for the optimized electrode. The text gives 95.5%.
+182|The hydrogen total differs from the source file|The three-hour result is about 359 in the published data and 386 in the text.
+187|Three materials share one measurement pattern|After changes in scale and starting level, all 4,221 readings match across three differently labeled curves.
+188|Two materials share a chemical fingerprint|The full infrared pattern for one composition repeats under a different composition label.
+189|A durability test matches a different material|The infrared trace after five cycles matches the trace assigned to another composition, compromising the test of whether the original material stayed intact.
+190|One X-ray pattern contains pieces of two others|Two other material labels account for 2,209 of 2,351 readings in the reported sample, including its strongest peak.
+192|Two electrical measurements follow the same path|Shifting and rescaling parts of one curve reproduces the curve shown for a different material.
+195|The same time series gives two different rates|The reported breakdown rate doubles between two figures even though the readings over time are identical.
+201|The remission counts cannot give the reported probability|The numbers in remission after two weeks do not yield the published test result using the named method.
+228|Starting measurements recur as treatment results|Twenty-two of 25 summaries for the control group before treatment recur in another group after two weeks.
+229|Two accounts give different death counts|The trial flowchart and the written results disagree on how many people died during treatment.
+241|Two sets of measurements move together|One group's changes closely follow another's after rescaling, making the result sensitive to how those readings are counted.
+291|Different groups have the same 48 scores|Every measure of how well the model fits repeats across separate group analyses.
+345|Two versions of the data give different answers|The supporting file gives conflicting pain and disability scores. Switching between them changes the estimated benefit.
+361|Seventeen rows give conflicting test results|The reported chances that positive and negative results are correct do not fit the other measures in any of the 17 rows.
+362|The test score is too high for its own graph|The reported overall score for telling patients apart exceeds the maximum compatible with a point on the same test curve.
+365|Two seizure recordings share thousands of readings|A stretch of 5,702 signal measurements repeats under different mouse and seizure labels.
+372|The screening figures disagree|The reported chances of correct predictions and the uncertainty around false alarms do not fit the stated cervical screening results.
+374|The screening results do not match the test counts|The chances of a correct positive or negative result cannot be reproduced from the reported predictions for two bowel conditions.
+388|All three validation checks give conflicting results|At three decision thresholds, the stated chances of a correct prediction do not fit the other test figures.
+403|The printed test details do not identify the stated targets|For two central measurements, the listed genetic test materials do not match the targets as described.
+414|The claimed scan accuracy does not fit the error rates|The success rate for individual scan images cannot be obtained from the reported detection and false-alarm rates together.
+420|Two tables appear to use different scales|The same cutoff is used to compare infection scores that appear to have been calculated on different scales.
+421|The low-risk prediction depends on how the score is set|Changing how scores are translated into risk changes who counts as low risk and how reassuring a negative result is.
+438|The heart measurements do not reproduce the reported change|The usual calculation from the listed heart diameters gives a different estimate of how much the heart muscle shortens.
+441|All seven markers move in the opposite direction|The deposited measurements point the opposite way from the figure for every gene in a validation test.
+451|Two test results fall below the possible minimum|Even the most favorable pairing of the reported measurements cannot produce two of the test numbers.
+452|Eight test results and probabilities disagree|For eight comparisons, the stated test values give different probabilities from the ones printed beside them.
+457|Seven reported differences miss the study's cutoff|Repeating the specified test does not support seven differences that the study marks as significant.
+465|The kidney screening numbers do not fit together|At two cutoffs the reported results conflict, including an overstated chance of being free of injury after a negative test.
+470|Two versions of a screening test are hard to compare|Reported results for the small and large sets of markers do not fit their respective test curves.
+478|Two interventions share all 12 measurements|The same blood vessel measurements appear in two comparisons attributed to different interventions.
+495|A death prediction percentage may be reversed|The reported share of positive predictions that were correct appears to be the share that were incorrect.
+500|The reported chances of a correct prediction do not add up|The listed test results do not reproduce the chances of correct predictions under two different definitions.
+511|One treatment curve is a scaled copy of the control|Multiplying the control readings by 2.8 reproduces the combination curve in both the data file and the figure.
+534|Weight records repeat across different treatments|Rescaling body weights from a combination treatment recreates weight changes shown for repeated dosing.
+553|Liver test results imply different patient groups|The reported prediction figures do not fit a common share of patients with the condition across the models.
+583|Six materials follow nearly the same time pattern|The curves for six materials, including controls, closely follow one underlying series after rescaling.
+587|Two doses share thousands of readings|The source file repeats 6,008 light measurements under different doses. The early peaks also match in the figure.
+602|The biopsy success rate may use a different grouping|The overall accuracy fits a grouping by tumor location more closely than the stated grouping by biopsy technique.
+611|The starting scores vary more than the study allows|The reported spread in depression scores conflicts with who could enter the study and the stated absence of cases.
+616|The reported drug association is too precise|The available observations cannot support the reported strength of statistical evidence under the stated model.
+659|Two different cell experiments share rows of results|Adding fixed amounts to survival measurements from one cell type reproduces results labeled as another cell type under laser treatment.
+688|A claim that a test misses no cases conflicts with the graph|At the stated cutoff, the test curve contradicts the claim that a negative result rules out every case in the group.
+701|Different animal groups imply the same counts|Measurements for mice and hamsters give matching sequences of underlying counts under distinct treatment labels.
+722|Reported risks use a different comparison|The numbers labeled as changes in risk over time instead match calculations that group people by whether the event happened.
+728|Blood pressure differences miss the specified cutoff|The stated statistical test does not support the reported significance of the differences after treatment.
+764|The patient counts differ between two tables|Two breakdowns of the same 84 cancers give conflicting group sizes and totals.
+776|A third reading is always the midpoint|Across 18 groups, the third reported measurement closely follows the average of the first two.
+778|One main heart result points the opposite way|Combining the reported groups changes the direction of the twelve-month heart muscle comparison.
+787|The trial did not establish that treatment was close enough|The range of plausible differences extends beyond the study's allowed margin for declaring the treatment no worse than its comparator.
+797|Two prediction results cannot use the same observations|The six-month prediction figures and the combined performance score do not fit the same reported reference data.
+804|Risk predictions conflict with where events occurred|At both cutoffs, the reported results conflict with the number of events in the highest-risk quarter of patients.
+805|The released scores do not reproduce the main graph|Recalculating from the published scores gives different results for the graph and the decision thresholds.
+809|The data show identical readings where a rise was reported|The deposited baseline and seizure measurements match even though the study reports an increase.
+810|Two brain targets share all 70 measurements|The data file repeats the same 70 values for brain targets shown with different connection patterns.
+818|The test and the text disagree on hip positioning|The listed measurements indicate a difference in implant angle where the paper reports none.
+829|The average sick leave exceeds the possible maximum|The reported absence counts cannot support as many sick days per person as the stated control average.
+831|The text says no cases but the table lists 13|The report says nobody had a slow heartbeat during surgery. The table records it in 13 people.
+835|Four sets of three readings have exact midpoints|In each group the third value is halfway between the other two. The reported test result depends on how these values are counted.
+846|The analysis does not establish two separate predictors|The printed model cannot show that both ratios independently predict death as claimed.
+867|Two tumor models share scaled growth records|Across five sets of measurements, multiplying one model's tumor volumes by 1.10 gives the other model's values.
+868|Two types of measurements follow the same numbers|Two series measuring uptake predict two different chemical readings across all 17 observations.
+869|Different animal groups stay exactly four grams apart|Weights in two control groups differ by exactly four grams in 57 of 58 matched entries.
+876|A drug measurement appears twice in a table|One column repeats the maximum concentration where a different measure is expected. Other entries fit a shift in the columns.
+895|The released measurements do not reproduce the paired test|Using the 45 rows in their supplied order gives a different comparison of nerve signal counts.
+897|Withdrawn studies contribute to the death-rate estimate|Six reports that were later retracted supply 11 comparisons. Removing them changes the estimate without reversing its direction.
+900|All studies behind one estimate were withdrawn|All four reports supplying the bone-density comparison were later retracted. Removing them leaves no data for that estimate.
+901|The hip result relies on a hand measurement|A result discussed as hip bone density comes from a measurement of a hand bone.
+907|Treatment recommendations cite already withdrawn trials|Two recommendations with the strongest rating cite studies retracted before the guidance was approved.
+924|The same patients are assigned to different groups|The supporting table and the article give different group assignments for the same 84 people.
+925|The uncertainty range and the reported test disagree|The printed range includes no difference even though the test is marked significant. The outcome labels also differ.
+946|Two experimental conditions share 221 pairs of numbers|Measurements of distance and speed recur together under different antibody and treatment labels.
+965|Different intestinal regions share a measurement pattern|After rescaling, the ordered readings for different regions of the intestine match.
+1043|One age group's results can be rebuilt from another's|All ten short-term distributions in adults can be reconstructed from longer-term measurements in older animals.
+1044|The answer depends on what counts as one observation|The comparison changes when measurements are grouped by mouse instead of treating readings separately.
+1045|Animal measurements form exact patterns around the average|Values labeled as separate mice follow a central number plus and minus the listed spread.
+1062|Adding a rule appears to remove false alarms it must retain|On the same patients, the broader risk rule cannot correctly exclude more unaffected people than one of its own triggers.
+1070|The supporting table lacks cases and follow-up times|One person and ten survival times are missing from the information supplied for a 99-person analysis.
+1085|An assumption about tissue density changes the test|Converting cell percentages into counts using fixed density changes which differences pass a statistical threshold.
+1088|Two measures of test accuracy appear swapped|The paper appears to interchange how often the test detects a problem and how often it correctly rules one out.
+1109|Two treatments have the same four readings|All four values repeat for different treatments, including in the graph summaries, despite different estimates in the text.
+1112|Different experiments share the same measurements|Identical values fit two published plots even though the tissue, treatment and outcome labels differ.
+1133|Removing a withdrawn trial changes the pain and disability results|Without one retracted trial, the long-term estimates for both outcomes include the possibility of no benefit under the review's stated model.
+1157|A repeated block affects who qualifies for analysis|A run of 284 identical values affects the cutoff used to choose patients for comparison.
+1162|Electrical recordings repeat across different test groups|Records from one group recur under different labels during a repeated challenge experiment.
+1189|Blocks of nerve cell measurements repeat|Measurements of nerve cell branches recur in the same order under different genetic and treatment labels.
+1221|Three plots share 30 pairs of cell measurements|The same cell lengths recur in different plots, and the number of observations used for analysis is unclear.
+1227|The error counts disagree with the reported predictions|For 44 independent recordings, the stated mistakes imply different chances that a prediction was right.
+1256|The groups may have differed before treatment|Starting heart measurements conflict with the description of the groups as comparable.
+1257|Two measures move against the reported improvement|The treatment group's walking distance fell from about 414 to 371 meters and its chest pain score rose. The text describes improvement.
+1258|Several before-and-after tests exceed possible limits|Even allowing for how measurements were paired, some test values are too large and their listed probabilities disagree.
+1260|The model's test results and uncertainty ranges disagree|The numbers printed for the same effects give conflicting answers when the stated statistical rule is applied.
+1279|Two genetic groups share nearly all early readings|Fourteen of the first 15 tissue sections have matching ratios in the same order under different genetic labels.
+1281|Two virus variants share all 105 measurements|All values and the plotted immune response repeat under the labels for two different variants.
+1300|The validation results contradict a success rate above 85%|The validation counts imply that fewer than half of positive predictions were correct, well below the stated rate.
+1305|Perfect test results conflict with the overall scores|The reported ability to predict deaths without errors does not fit the two average scores for ranking patients by risk.
+1318|Patient counts repeat numbers from other measurements|Two rows meant to count complications contain values that also appear as continuous measurements.
+1328|A risk score does not follow its own formula|The points assigned to a blood measurement do not follow the calculation rule stated for the modified score.
+1340|The average falls below the lowest possible score|The reported average for following treatment instructions is lower than the minimum on the stated scale.
+1341|A group average lies outside the rating scale|The follow-up score for resilience in the control group falls outside the allowed range.
+1347|One brain region's results come from another's numbers|A calculation on one region's measurements recreates a column labeled for another, without reproducing that region's graph.
+1355|Two error rates appear to be switched|For both predictions, the stated success rates for detecting and ruling out cases appear reversed relative to the recorded errors.
+1360|The graph contradicts the headline accuracy score|The published test curve does not support the reported score of 0.991 for ranking cases ahead of noncases.
+1383|Nearly 100 measurements follow one curve|One profile closely fits 99 of 132 recorded chemical scans used to measure how a substance was released.
+1385|The graph labels reverse the fastest and slowest conditions|The caption assigns the fastest and slowest reactions to the opposite acidity levels from the fitted results.
+1390|Sixty paths contain only 44 distinct tracks|The figure repeats cell movement paths, including six that appear under both control and treatment labels.
+1393|Two different blood fats share measurements|After the starting point, both panels show the same values and the same markings for statistical significance.
+1402|The combined measurements do not fit the groups|The listed averages and spreads for the subgroups cannot produce the overall figures for the stated participants.
+1408|The reported link with depression has conflicting numbers|The size of the reported association and the strength of evidence given for it do not fit the same calculation.
+1409|Recalculating changes the result for depression|The reported numbers give a different decision about the link between financial burden and depression under the stated test.
+1413|The test does not support the marked anxiety result|Recalculating the association between financial burden and anxiety does not support the significance mark in the table.
+1415|A reported starting similarity conflicts with the measurements|The testosterone results for day three disagree with the statement that the groups were similar.
+1424|The labels describe different ways to measure treatment benefit|The results for response and disease control use inconsistent names for the comparisons being reported.
+1434|The lymph node counts do not add up|The subgroups in the table fail to add up to either of the reported row totals.
+1436|Four reported links do not pass the stated test|Repeating the comparisons from the displayed patient counts does not reproduce four results marked significant.
+1441|A perfect prediction score conflicts with missed cases|The reported combined score requires perfect detection, yet the listed detection rates show errors in both classes.
+1442|The graphs rule out the near-perfect scores in the table|Both curves for the prediction model show performance below the near-perfect values reported for the same settings.
+1445|The starting kidney measurements vary too much|The reported variation exceeds what the listed patient groups could produce, even with generous assumptions.
+1449|The risk estimates are too precise for the reported data|The stated model cannot produce the narrow ranges and strong results reported for yes-or-no predictors.
+1467|Two response-time records appear under different labels|Two tracks of how long a response took recur in separate experimental groups, including in the published summaries.
+1479|Two outcomes appear to have traded test results|All eight comparison labels match calculations for the other outcome in the figure.
+1488|Participation fell short of the study's own goal|Across the full study period, fewer people followed the program than the stated feasibility threshold required.
+1529|The recalculated result misses the study's cutoff|The reported test number for an immune cell measure gives a probability above the stated threshold.
+1536|Three survival estimates appear too precise|The reported patient groups cannot support uncertainty ranges this narrow under the stated survival model.
+1537|The model gives more precision than the data allow|The reported results for time without disease progression exceed the evidence available to the stated model.
+1551|The plotted points give a different relationship|Calculating the relationship from the eleven visible tissue measurements gives a different result from the one printed.
+1553|Repeated measurements cross treatment groups|Blocks of fiber measurements appear under different treatment labels in a comparison of drug effects.
+1555|Measurements repeat across body regions|Long identical runs of numbers occur at the ends of records for different regions and affect the comparison between them.
+1568|Two patient groups share almost all adjusted results|Thirteen of 14 sets of estimates and every uncertainty range and test probability repeat across groups described as independent.
+1575|The validation scores repeat the training scores|All eight accuracy figures recur, and none is possible as a rounded count of correct answers out of the stated 98 validation cases.
+1597|The combined result uses different weighting than described|The reported survival estimates match a calculation that assumes one shared effect across studies, despite the stated use of a different model.
+1604|The abstract assigns a test to a different outcome|The result for a trend over time is presented as a test of the six-month change in blood sugar.
+1610|The time chosen for the main assessment changed|The study changed the period used for its main assessment after comparing results internally.
+1629|Different catalysts share the same measurement pattern|Signals for two catalysts coincide, and part of the pattern also appears in a table for a different element.
+1631|Two groups use the same repeated measurement|A record of changes over time contributes to both groups' averages, making the comparison sensitive to how it was assigned.
+1680|The report assigns one result to two severity levels|The 24-month physical assault finding is described under different levels of severity in the report.
+1735|The cutoff uses different units in two places|The abstract and laboratory table give conflicting units for the threshold used to interpret the test.
+1781|The trial registration describes a different study design|The cited record differs on the groups, number of participants and main outcome.
+1815|The risk chart does not follow the stated formula|Several yes-or-no factors receive different weights in the scoring chart and the reported prediction model.
+1838|The reported test result falls outside its own range|The chest X-ray strategy's rate of correctly ruling out cases also conflicts with the treatment counts.
+1929|Both survival estimates allow for no difference|The two reported ranges include no effect, although the results are described as statistically significant.
+1930|The survival graph extends past the stated follow-up|The time shown on the graph exceeds the period during which participants were reportedly followed.
+1976|The deposited tumor measurements do not reproduce the graph|The entire block of measurements for one tumor model fails to reproduce any of the treatment groups in the figure.
+2012|One patient group has four different breakdowns|Four parts of the same table give different totals for people with high and low measurements.
+2047|The risk calculation counts the wrong group|The printed rates use people who had the outcome as the denominator instead of everyone at risk.
+2063|All 18 memory test results repeat earlier averages|The values presented for a second-day recall test equal first-day training averages, weakening the evidence that the effect lasted.
+2082|Three pairs of graphs repeat the same colored points|The positions and colors match in graphs labeled as answering different questions about the patients.
+2083|A second graph repeats three scores from the first|The repeated scores disagree with the table for the model the second figure is supposed to show.
+2198|Two growth curves share all 144 source values|The same set of tumor volumes appears behind two figures that show different growth.
+2199|Different treatments share almost every tumor measurement|The published files repeat 189 of 192 measurements under differently labeled treatment combinations.
+2212|Cell measurements recur in patient tissue records|Thirty-five of 36 values from one type of cell recur in order in columns labeled as patient nerve tissue.
+2233|Two risk groups share the same survival curves|The PDF uses the same drawing for both curves in the standard-risk and high-risk panels, down to every downward step.
+2306|Five different markers share the same dot patterns|Each panel repeats both groups of dots in the same positions, even though the labels identify different genetic markers.
+2406|The figure and its data give different test decisions|Repeating the comparison from the source measurements puts the result on the opposite side of the study's statistical cutoff.
+2510|Five reported risk comparisons do not recalculate|The stated comparisons of two groups give different odds from the five numbers printed in the table.
+2749|The combined estimate lies outside its possible range|The result for heart-related deaths cannot be obtained from the weights printed for the contributing studies.
+2750|A placebo trial carries most of a comparison between treatments|A study using an inactive substitute supplies most of the weight in a comparison described as testing two active treatments.
+2751|The risk estimate differs from the trial record|The reported odds of heart-related death are difficult to reconcile with the event rates in the registered trial.
+2756|The largest input differs from the study it cites|The number carrying the most weight in a comparison of time without disease progression differs from the original estimate in either direction.
+2759|A cancer subgroup calculation uses whole-trial totals|Two rows use all trial participants to calculate a response rate for one particular type of breast cancer.
+2792|The displayed counts reverse which model performs better|The third model gets 820 of 1,110 cases right, or 73.87%. The paper reports 87%. The displayed counts put it behind the second model.
+2807|Two ways of reporting the same six tests disagree|The ranges and probabilities lead to different decisions about whether the six survival comparisons pass the statistical cutoff.
+2851|The listed genetic tests point elsewhere|Key parts of the tests labeled Bax and Bcl-2 match a different gene, PARP14.
+2867|The survival estimate points the other way from the graph|The printed group definitions imply a direction of risk that conflicts with the graph and text.
+2868|Five survival results allow for no difference|The uncertainty ranges include no effect in five comparisons marked statistically significant.
+2876|The number of cases behind a perfect score is unclear|The report does not establish how many examples were evaluated to obtain the perfect classification result.
+2886|The subgroups contain more carriers than the whole study|Adding the tissue groups gives more people with the genetic variant than appear in the entire group.
+2887|The genetic risk groups do not match either definition|Neither printed rule for combining genetic traits reproduces the published counts.
+2901|Recounting detections changes which models lead|At the stated cutoff, the source counts put different models at the top of the comparison.
+2924|Recounting correct predictions changes one accuracy score|For one prostate condition, the table of predictions differs from the reported accuracy by 3.3 percentage points.
+2929|The number of high readings changes between complete groups|Different breakdowns of the same tumors give different totals above the stated marker threshold.
+2930|A subgroup has more high readings than the full sample|The number of graded tumors above the marker threshold exceeds both reported totals for the entire study.
+2937|Early comparisons do not reproduce with the named test|Repeating the test described for separate groups gives different results for the early marker measurements.
+2941|The headline test figures differ from the graphs|The eight-hour detection rate and the twelve-hour overall score do not agree with the published curves.
+2947|The printed test points to different genetic material|The listed test pair matches other transcripts and does not exactly match the named target, HAND2-AS1.
+2949|Ten results fall outside their own uncertainty ranges|The supporting tables give estimates beyond their stated ranges and disagree on how many people of each sex were studied.
+2982|The stated survival ranges and probabilities conflict|Both ranges allow for no effect, although the probabilities printed alongside them suggest strong evidence.
+3033|Nine table entries miss the printed cutoff|Recalculating from the displayed counts fails to reproduce nine results marked as having a probability below one in a thousand.
+3042|All three listed tools point to a different gene|The materials listed for switching down CDK5 match BIN1 instead, leaving the intended comparison unsupported as described.
+3043|Both listed tools point to a different target|The two tools described for reducing SLC16A1-AS1 match TELO2 instead. The printed method cannot establish the intended comparison.
+3131|Two gene tests appear to have exchanged labels|The test listed for PUMA matches BIM, and the one listed for BIM matches PUMA.

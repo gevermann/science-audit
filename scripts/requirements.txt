@@ -1,0 +1,6 @@
+google-cloud-storage>=3,<4
+Pillow>=10
+psycopg[binary]>=3.2,<4
+PyMuPDF>=1.24
+requests>=2.31,<3
+xlrd>=2,<3

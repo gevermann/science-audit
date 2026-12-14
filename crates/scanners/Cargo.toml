@@ -2,13 +2,24 @@
 name = "science-audit-scanners"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+authors.workspace = true
 
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
 rayon.workspace = true
-science-audit-core = { path = "../core" }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2.workspace = true
 hex.workspace = true
+aho-corasick = "1"
+flate2 = "1"
+quick-xml = "0.41"
+regex = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff", "webp", "gif", "bmp"] }
+lopdf = { version = "0.48", default-features = false }
+rustfft = "6"
+walkdir = "2"
+tempfile = "3"
+base64 = "0.22"
