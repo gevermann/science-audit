@@ -18,7 +18,16 @@ def seams(gray):
     noise = film.highpass(gray)
     for k in np.flatnonzero(abs(profile) > max(12, 7 * np.median(abs(profile)))):
         x = int(k + 1)
-        if min(x, w - x) < 14 or (np.sign(profile[k]) * diff[:, k] > 4).mean() < 0.82:
+        if min(x, w - x) < max(18, w * 0.10):
+            continue
+        # Check the transition across several columns on both sides. A
+        # thin stroke or tick returns to its original background immediately.
+        step = np.sign(profile[k]) * (
+            gray[:, x : x + 4].astype("f") - gray[:, x - 4 : x]
+        )
+        if (step > 4).mean(axis=0).min() < 0.80 or (
+            np.sign(profile[k]) * diff[:, k] > 4
+        ).mean() < 0.82:
             continue
 
         def grain(block):
@@ -93,7 +102,7 @@ def scan(images):
                 round(l * w / a.pixels.shape[1]),
                 round(r * w / a.pixels.shape[1]),
             )
-            if min(right - left, h) < 12:
+            if right - left < 24 or h < 16:
                 continue
             # Background samples flank the band vertically, inside its lane.
             profile = np.median(g[:, left:right], axis=1)
@@ -104,6 +113,8 @@ def scan(images):
                 continue
             top, bottom = max(1, int(rows[0]) - 6), min(h - 1, int(rows[-1]) + 7)
             sample = u[top:bottom, left:right]
+            if sample.shape[0] < 16:
+                continue
             bg = (
                 ~cv.dilate(ink.astype("B")[:, None], np.ones((5, 1), "B"))
                 .ravel()
@@ -128,7 +139,7 @@ def scan(images):
                 match = v[y : y + th, x : x + tw]
                 mask = bg[::-1] if mode == "180" else bg
                 combined, core, speckle = pair_score(template, match, mask)
-                if speckle < 0.55 or core < 0.85:
+                if speckle < 0.68 or core < 0.85:
                     continue
                 if a is b:
                     nulls = list(controls(a, u, template, mask, (left, x)))

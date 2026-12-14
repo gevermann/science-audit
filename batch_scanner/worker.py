@@ -93,7 +93,7 @@ def finish(db, paper, hits, error):
                 fingerprint = hashlib.sha256(
                     json.dumps(hit, sort_keys=True).encode()
                 ).hexdigest()
-                name = "batch_v2/" + hit["rule"]
+                name = "batch_v3/" + hit["rule"]
                 if db.execute(
                     """SELECT id FROM scanner_hits WHERE paper_id=%s AND scanner_name=%s
                       AND evidence_json->>'fingerprint'=%s""",
@@ -123,7 +123,7 @@ def finish(db, paper, hits, error):
     return state, ids
 
 
-def rust(root):
+def rust(root, *, fast=False):
     out = root / "rust.jsonl"
     subprocess.run(
         [
@@ -133,6 +133,8 @@ def rust(root):
             "--gencode",
             os.environ["GENCODE"],
             "scan",
+            "--modules",
+            "stats,reagent" if fast else "all",
             "--input",
             str(root),
             "--out",
@@ -158,8 +160,13 @@ def convert(v):
     raise TypeError(type(v).__name__)
 
 
+def fast_mode():
+    return os.getenv("BATCH_FAST_CLINICAL_ONLY", "0") == "1"
+
+
 def scan(root):
-    files = sorted(root.iterdir())
+    fast = fast_mode()
+    files = sorted(f for f in root.iterdir() if not fast or f.suffix.lower() in XML)
     images = {}
     pixels = 0
     for f in files:
@@ -173,17 +180,22 @@ def scan(root):
                 raise ValueError("unreadable figure")
             if min(image.shape[:2]) >= 12:
                 images[f.name] = image
-    hits = rust(root)
+    hits = rust(root, fast=fast)
     for f in files:
         if f.suffix.lower() in BOOKS:
             hits.extend(source_data_forensics.scan(f))
         if f.suffix.lower() in XML | {".pdf"}:
             hits.extend(clinical_diag_forensics.scan(f))
-    for engine in (blot_splice_forensics, visual_sift_forensics, facs_colony_forensics):
-        hits.extend(engine.scan(images))
+    if not fast:
+        for engine in (
+            blot_splice_forensics,
+            visual_sift_forensics,
+            facs_colony_forensics,
+        ):
+            hits.extend(engine.scan(images))
     labels = (
         captions(f.read_bytes() for f in files if f.suffix.lower() in XML)
-        if hits
+        if hits and not fast
         else {}
     )
     return json.loads(
@@ -198,7 +210,7 @@ def process(paper):
     root = Path("/tmp/work") / pmc
     root.mkdir(parents=True, exist_ok=False)
     try:
-        provider = Package(root).fetch(paper)
+        provider = Package(root).fetch(paper, xml_only=fast_mode())
         extensions = [f.suffix.lower() for f in root.iterdir()]
         assets = {
             "xml": sum(x in XML for x in extensions),

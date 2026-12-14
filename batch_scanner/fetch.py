@@ -147,7 +147,7 @@ class Package:
 
     def europe(self, paper):
         base = EU + paper["pmcid"] + "/"
-        self.download(base + "fullTextXML", "article.xml")
+        self.europe_xml(paper)
         try:
             self.download(base + "supplementaryFiles", "supp.zip")
             self.unpack("supp.zip")
@@ -155,14 +155,30 @@ class Package:
             if e.response.status_code != 404:
                 raise
 
-    def fetch(self, paper):
+    def s3_xml(self, paper):
+        key = paper.get("s3_key") or ""
+        if Path(key).suffix.lower() not in XML:
+            raise ValueError("no XML key")
+        self.download(S3 + quote(key), "article.xml")
+
+    def europe_xml(self, paper):
+        self.download(EU + paper["pmcid"] + "/fullTextXML", "article.xml")
+
+    def fetch(self, paper, *, xml_only=False):
         errors = []
         try:
-            for provider in (self.s3, self.ftp, self.europe):
+            providers = (
+                (self.s3_xml, self.europe_xml)
+                if xml_only
+                else (self.s3, self.ftp, self.europe)
+            )
+            for provider in providers:
                 try:
                     provider(paper)
                     if not any(
-                        p.suffix.lower() in XML | {".pdf"} for p in self.root.iterdir()
+                        p.suffix.lower() in XML
+                        or (not xml_only and p.suffix.lower() == ".pdf")
+                        for p in self.root.iterdir()
                     ):
                         raise ValueError("no full text")
                     return provider.__name__

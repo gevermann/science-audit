@@ -32,7 +32,7 @@ The binary test uses a temporary reference. Set `BATCH_TEST_SQL=1` with a
 configured database connection to include the temporary-table integration test.
 
 ```bash
-stage="$PWD/data_tmp/batch_scanner_v2_test/stage"
+stage=$(mktemp -d)
 bash infra/stage_batch_scanner.sh "$stage"
 cargo build --manifest-path "$stage/Cargo.toml"
 cargo test --manifest-path "$stage/Cargo.toml"
@@ -46,17 +46,40 @@ Use the staged binary for batch tests. The staging script applies
 adds signed interval parsing and tracks page-local paint operations for each
 dot cloud and trace. Changes to the shared crate may require refreshing the patch.
 
-## Batch v2
+## Batch v3
 
-Results use the `batch_v2/` prefix. Exact midpoint, raw replicate formula,
+By default all engines run. Set `BATCH_FAST_CLINICAL_ONLY=1` for XML-only
+clinical, stats and oligo checks. The worker fetches the candidate's XML
+directly from S3 or uses Europe PMC full text. It skips package, PDF, workbook
+and image downloads. It uses the same queue and completion states, so a clean
+result in this mode covers only those XML checks. Runtime depends on asset
+availability, database concurrency and GENCODE work.
+
+* `accuracy_outside_sens_spec` records all three rates as percentages and the
+  distance outside the sensitivity–specificity range in percentage points.
+  A gap of exactly 0.5 points is allowed.
+* `diagnostic_ci_full_n` replaces the single-row full-cohort rules. At least
+  two distinct rows in one table must match both bounds of a full-N 95% Wald,
+  Wilson or Clopper–Pearson interval within 0.25 points. N must be at least 30.
+  The subgroup must be at most 60% of N and its interval at least one point wider.
+  Intervals are stored as proportions. The ratio is subgroup width divided by
+  published width. Review inferred counts, rounding and the published method.
+  Clopper–Pearson uses the nearest whole success count.
+
+The private Rust patch also confines oligo control labels to the same row
+or attached prose, canonicalizes Hrs to HGS, and filters duplicate article
+PDF pairs, small drawings and regular grids. Midpoints exclude summary and
+interval headers and consistently ordered unlabeled bounds.
+
+Results use the `batch_v3/` prefix. Exact midpoint, raw replicate formula,
 seeded stream, duplicate column and duplicate replicate row leads rank at 0.97. Other rules default to
 0.95. Across sheets, an identical metric or summary reference needs matching
 IDs on at least 70% of observations to suppress a duplicate.
 
-The image checks exclude text-like panels and adjacent fluorescence views with
+The image checks exclude text-like panels and same-figure fluorescence or grayscale views with
 a shared channel at near-identity alignment. Blot clones need a flanking grain
-correlation of at least 0.55 and a combined score more than 0.25 above the best
-other lane. A strip without a usable control cannot establish that margin.
+correlation of at least 0.68, a patch of at least 24 by 16 pixels, and a combined
+score more than 0.25 above the best other lane. A strip without a usable control cannot establish that margin.
 Independent PDF drawings can legitimately repeat, for example when two plots
 show the same trial control arm. Check the study design before promotion.
 

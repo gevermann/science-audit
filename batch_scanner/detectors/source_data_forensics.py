@@ -17,6 +17,10 @@ SUMMARY = re.compile(
     r"\b(mean|avg|average|sd|sem|stdev|se|median|sum|total|ratio|normalized|fold|time|index|id|date|dose|concentration)\b",
     re.IGNORECASE,
 )
+INTERVAL = re.compile(
+    r"\b(ci|lci|uci|lower|upper|lo|hi|min|max|iqr|est|estimate|diff|margin|bound|confidence interval)\b",
+    re.IGNORECASE,
+)
 REP = re.compile(r"\b(?:raw|rep(?:licate)?|sample|r)\s*[-#]?\s*\d+\b", re.IGNORECASE)
 
 
@@ -173,6 +177,7 @@ def scan(path):
 
     for sheet, rows, cached in sheets(path):
         labels = {}
+        summaries = set()
         id_column = None
         ids = {}
         master = bool(MASTER.search(normalized(sheet)))
@@ -230,6 +235,8 @@ def scan(path):
                         and v.strip()
                     ):
                         labels[j] = v.strip()[:100].replace("_", " ")
+                        if SUMMARY.search(labels[j]) or INTERVAL.search(labels[j]):
+                            summaries.add(j)
                     continue
                 if math.isfinite(num):
                     data[j][r] = num
@@ -334,12 +341,18 @@ def scan(path):
                                 factor=factor,
                             )
                     seen[key].append((ref(j), x, samples, master))
-            if j < 3 or any(SUMMARY.search(labels.get(k, "")) for k in (j - 2, j - 1)):
+            if j < 3 or summaries.intersection((j - 2, j - 1, j)):
                 continue
             a, b = data.get(j - 2, {}), data.get(j - 1, {})
             idx = sorted(col.keys() & a.keys() & b.keys())
             if (
                 len(idx) >= 6
+                # Consistently ordered endpoints around a center are an
+                # interval unless explicitly identified as raw replicates.
+                and (
+                    all(REP.search(labels.get(k, "")) for k in (j - 2, j - 1, j))
+                    or (any(a[i] < b[i] for i in idx) and any(a[i] > b[i] for i in idx))
+                )
                 and len({a[i] - b[i] for i in idx}) >= 4
                 and all(abs(col[i] - (a[i] + b[i]) / 2) < 1e-4 for i in idx)
             ):
