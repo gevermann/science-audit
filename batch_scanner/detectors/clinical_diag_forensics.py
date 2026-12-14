@@ -18,17 +18,22 @@ ESTIMATE = re.compile(
 
 
 def numeric_text(text):
-    return GROUPED.sub(lambda m: m[0].replace(",", ""), text.translate(DASHES)).strip()
+    text = re.sub(r"(?<=\d)·(?=\d)", ".", text.translate(DASHES))
+    return GROUPED.sub(lambda m: m[0].replace(",", ""), text).strip()
 
 
-def estimate(text):
+def estimate(text, *, point_only_if_equal=False):
     m = ESTIMATE.fullmatch(numeric_text(text))
     if not m:
         return []
     if not m[2]:
         return [m[1]]
-    if (m[2], m[5]) not in (("(", ")"), ("[", "]")) or float(m[3]) == float(m[4]):
+    if (m[2], m[5]) not in (("(", ")"), ("[", "]")):
         return []
+    if float(m[3]) == float(m[4]):
+        # Zero-width bounds do not establish a CI, but a saturated rate
+        # can still identify another metric's denominator via Bayes' rule.
+        return [m[1]] if point_only_if_equal and float(m[1]) == float(m[3]) else []
     return [m[1], m[3], m[4]]
 
 
@@ -40,8 +45,10 @@ def ci(p, n, method):
             float(betaincinv(x, n - x + 1, 0.025)) if x else 0.0,
             float(betaincinv(x + 1, n - x, 0.975)) if x < n else 1.0,
         )
-    if method == "wald":
+    if method in ("wald", "wald_cc"):
         d = z * math.sqrt(p * (1 - p) / n)
+        if method == "wald_cc":
+            d += 0.5 / n
         return max(0, p - d), min(1, p + d)
     center = (p + z * z / (2 * n)) / (1 + z * z / n)
     d = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
@@ -64,7 +71,7 @@ TOTAL = re.compile(r"\b(?:n|total|sample size)\s*[=:]\s*(\d{1,9})\b", re.IGNOREC
 
 def metric(value, percent=False):
     text = RATIO.sub("", without_level(value))
-    nums = estimate(text)
+    nums = estimate(text, point_only_if_equal=True)
     if len(nums) not in (1, 3):
         return
     scale = 100 if percent or "%" in text or float(nums[0]) > 1 else 1
@@ -154,6 +161,7 @@ def header(s):
         "acc": "accuracy",
         "diagnostic accuracy": "accuracy",
         "overall accuracy": "accuracy",
+        "correctly classified instances": "accuracy",
         "sample size": "n",
         "patients": "n",
         "total patients": "n",
@@ -186,31 +194,158 @@ def tables(path):
                     yield i + 1, table.extract(), ""
     else:
         root = ET.parse(path).getroot()
+        if root.find(".//{*}table") is None:
+            return
         captions = {}
         for wrap in root.findall(".//{*}table-wrap"):
-            caption = wrap.find("{*}caption")
-            if caption is not None:
-                for table in wrap.findall(".//{*}table"):
-                    captions[table] = " ".join(caption.itertext())
+            notes = " ".join(
+                " ".join(c.itertext())
+                for c in wrap
+                if c.tag.split("}")[-1] in ("caption", "table-wrap-foot")
+            )
+            for table in wrap.findall(".//{*}table"):
+                captions[table] = notes
+        # An inline JATS table may define its confidence level in the
+        # enclosing results paragraph, outside the table-wrap.
+        for paragraph in root.findall(".//{*}p"):
+            for wrap in paragraph.findall("{*}table-wrap"):
+                prose = " ".join(
+                    [paragraph.text or "", *(child.tail or "" for child in paragraph)]
+                )
+                if LEVEL.search(prose) and re.search(
+                    r"(?i)\b(sensitivity|specificity|ppv|npv)\b", prose
+                ):
+                    for table in wrap.findall(".//{*}table"):
+                        captions[table] += " 95% CI"
+        previous = {}
         for i, table in enumerate(root.findall(".//{*}table"), 1):
-            yield (
-                i,
-                [
-                    [
-                        " ".join("".join(c.itertext()).split())
-                        for c in tr
-                        if c.tag.split("}")[-1] in ("td", "th")
-                    ]
-                    for tr in table.findall(".//{*}tr")
-                ],
+            cells = [
+                [c for c in tr if c.tag.split("}")[-1] in ("td", "th")]
+                for tr in table.findall(".//{*}tr")
+            ]
+            rows = [
+                [" ".join("".join(c.itertext()).split()) for c in tr] for tr in cells
+            ]
+            caption = (
                 captions.get(table, "")
                 + " "
                 + " ".join(
                     text
                     for cap in table.findall("{*}caption")
                     for text in cap.itertext()
-                ),
+                )
             )
+            totals = cohort_sizes(rows, cells)
+            yield i, cohort_rows(rows, previous), caption
+            previous = totals
+
+
+def cohort_label(text):
+    return TOTAL.sub("", numeric_text(text)).strip(" *()†‡").casefold()
+
+
+def cohort_sizes(rows, cells):
+    """Only carry explicit named cohort sizes to the immediately following table."""
+    sizes = {}
+
+    def record(label, n):
+        key = cohort_label(label)
+        if key:
+            sizes[key] = n if sizes.get(key, n) == n else None
+
+    for row in rows[:3]:
+        for label in row:
+            if match := TOTAL.search(numeric_text(label)):
+                record(label, int(match[1]))
+    for i, row in enumerate(rows):
+        if not row or not re.fullmatch(
+            r"(?i)(?:no\. of |number of |total )(?:exams|patients|participants|subjects)",
+            row[0],
+        ):
+            continue
+        # In a grouped demographic header, use only the test split for
+        # training/validation/test cohorts. Other sites have their own column.
+        for j, labels in enumerate(rows[: min(i, 4)]):
+            if len(labels) != len(row) - 1 or not any(
+                label.lower() == "test" for label in labels
+            ):
+                continue
+            groups = []
+            if j:
+                for cell, label in zip(cells[j - 1], rows[j - 1]):
+                    span = cell.get("colspan", "1")
+                    if not re.fullmatch(r"[1-9]\d{0,2}", span):
+                        break
+                    groups.extend([label] * min(int(span), len(row)))
+                    if len(groups) >= len(row):
+                        break
+            for k, (label, value) in enumerate(zip(labels, row[1:])):
+                if label.casefold() in ("training", "validation", "total"):
+                    continue
+                if label.casefold() == "test":
+                    if k >= len(groups):
+                        continue
+                    label = groups[k]
+                if re.fullmatch(r"\d{1,9}", numeric_text(value)):
+                    record(label, int(numeric_text(value)))
+    return sizes
+
+
+def cohort_rows(rows, sizes):
+    # Transpose metric-by-arm rows. Require the complete, unambiguous set of
+    # arm names. Never copy a grand total or a partial name match.
+    if len(rows) < 2:
+        return rows
+    if (
+        len(rows[0]) >= 3
+        and all(len(r) == len(rows[0]) for r in rows)
+        and all(header(r[0]) in METRICS for r in rows[1:])
+    ):
+        arms = rows[0][1:]
+        explicit = [TOTAL.findall(numeric_text(a)) for a in arms]
+        if any(explicit):
+            if not all(len(ns) == 1 for ns in explicit):
+                return rows
+            return [rows[0], *rows[1:], ["N", *(ns[0] for ns in explicit)]]
+        if all(sizes.get(cohort_label(a)) for a in arms):
+            return [
+                ["Cohort", *arms],
+                *rows[1:],
+                ["N", *(str(sizes[cohort_label(a)]) for a in arms)],
+            ]
+    # Repeated metric blocks under a row-spanning cutoff, with one column
+    # per cohort. Keep the cutoff and arm on every reconstructed row.
+    if len(rows) < 4 or not rows[0] or "cutoff" not in header(rows[0][0]):
+        return rows
+    arms = rows[1]
+    if len(arms) < 2 or not all(sizes.get(cohort_label(a)) for a in arms):
+        return rows
+    groups = {}
+    cutoff = None
+    for row in rows[2:]:
+        if len(row) == len(arms) + 2:
+            cutoff = row[0]
+        if not cutoff or len(row) not in (len(arms) + 1, len(arms) + 2):
+            continue
+        key = header(row[-len(arms) - 1])
+        if key not in METRICS:
+            continue
+        if key in groups.setdefault(cutoff, {}):
+            return rows
+        groups[cutoff][key] = row[-len(arms) :]
+    result = [["Cohort", "Cutoff", "N", *METRICS]]
+    for cutoff, block in groups.items():
+        if all(k in block for k in METRICS):
+            for j, arm in enumerate(arms):
+                result.append(
+                    [
+                        arm,
+                        cutoff,
+                        str(sizes[cohort_label(arm)]),
+                        *(block[k][j] for k in METRICS),
+                    ]
+                )
+    return result if len(result) > 1 else rows
 
 
 def accuracy(row, headers):
@@ -297,7 +432,7 @@ def subgroup(row, rates, key, n):
             # Solve Bayes' rule for prevalence, or for the predicted-positive
             # share if sensitivity or specificity is missing.
             source = "algebra"
-            if None not in (sens, spec, ppv):
+            if None not in (sens, spec, ppv) and (spec < 1 or ppv < 1):
                 a, b = ppv * (1 - spec), sens * (1 - ppv)
             elif None not in (sens, spec, npv):
                 a, b = spec * (1 - npv), npv * (1 - sens)
@@ -387,7 +522,7 @@ def full_cohort(row, headers, caption):
                 continue
             p = successes / den
         best = None
-        for method in ("wald", "wilson", "clopper_pearson"):
+        for method in ("wald", "wald_cc", "wilson", "clopper_pearson"):
             full = ci(p, n, method)
             error = max(abs(full[0] - lo), abs(full[1] - hi))
             if error > 0.0025 + 1e-12 or (best and best[0] <= error):

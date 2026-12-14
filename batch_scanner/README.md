@@ -64,7 +64,10 @@ availability, database concurrency and GENCODE work.
   The subgroup must be at most 60% of N and its interval at least one point wider.
   Intervals are stored as proportions. The ratio is subgroup width divided by
   published width. Review inferred counts, rounding and the published method.
-  Clopper–Pearson uses the nearest whole success count.
+  Clopper–Pearson uses the nearest whole success count. Wald includes the
+  continuity-corrected variant (`wald_cc`). For transposed tables, cohort
+  totals can come from the immediately preceding table when all arm names
+  match and each size is unambiguous.
 
 The private Rust patch also confines oligo control labels to the same row
 or attached prose, canonicalizes Hrs to HGS, and filters duplicate article

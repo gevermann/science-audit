@@ -402,3 +402,70 @@ def test_default_full_scan(tmp_path, monkeypatch):
         monkeypatch.setattr(engine, "scan", lambda _: calls.append("image") or [])
     assert not worker.scan(tmp_path)
     assert calls == [False, "image", "image", "image"]
+
+
+def test_3310_continuity_corrected_cohort_intervals(tmp_path):
+    previous = table(["Outcome", "Cooled* (n=63)", "Non-cooled (n=67)"], [])
+    report = table(
+        ["", "Cooled", "Non-cooled"],
+        [
+            ["Sensitivity", "0·88 (0·79–0·97)", "0·94 (0·88–1·0)"],
+            ["Specificity", "0·82 (0·72–0·92)", "0·68 (0·56–0·80)"],
+            ["Positive predictive value", "0·76 (0·65–0·87)", "0·74 (0·63–0·85)"],
+            ["Negative predictive value", "0·91 (0·83–0·99)", "0·92 (0·85–0·99)"],
+        ],
+    ).replace(
+        "</table-wrap>",
+        "<table-wrap-foot>Proportions (95% CI).</table-wrap-foot></table-wrap>",
+    )
+    hits = clinical(tmp_path, previous + report)
+    assert {(h["n"], h["metric"], h["subgroup_n"]) for h in hits} == {
+        (63, "sensitivity", 25),
+        (63, "npv", 34),
+        (67, "specificity", 34),
+        (67, "npv", 25),
+    }
+    assert all(h["method"] == "wald_cc" for h in hits)
+    assert not clinical(tmp_path, previous.replace("Cooled*", "Other") + report)
+    assert not clinical(tmp_path, previous + table(["Other"], []) + report)
+
+
+def test_3256_validation_cohorts(tmp_path):
+    previous = """<table><tr><th colspan="2">Stanford</th><th colspan="2">MESA</th></tr>
+    <tr><th>Training</th><th>Test</th><th>Training</th><th>Test</th></tr>
+    <tr><td>No. of exams</td><td>151</td><td>42</td><td>163</td><td>46</td></tr></table>"""
+    report = table(
+        ["Cutoff CAC score", "Metric", "Cohorts"],
+        [
+            ["Stanford", "MESA"],
+            ["400", "Sensitivity (%)", "83.3 (72.1, 94.6)", "75.0 (62.5, 87.5)"],
+            ["Specificity (%)", "100 (100, 100)", "100 (100, 100)"],
+            ["PPV (%)", "100 (100, 100)", "100 (100, 100)"],
+            ["NPV (%)", "97.3 (92.4, 100)", "95.0 (88.7, 100)"],
+        ],
+    )
+    hits = clinical(tmp_path, previous + "<p>Sensitivity (95% CI)" + report + "</p>")
+    assert {(h["n"], h["subgroup_n"]) for h in hits} == {(42, 6), (46, 8)}
+    assert not clinical(tmp_path, previous + report)
+
+
+def test_3327_correctly_classified_instances(tmp_path):
+    report = table(
+        ["AUC", "Sensitivity", "Specificity", "Correctly classified instances"],
+        [[0.873, 77.84, 86.7, 93.6], [0.998, 99.5, 98, 99.4]],
+    )
+    (hit,) = clinical(tmp_path, report)
+    assert hit["margin_pp"] == pytest.approx(6.9)
+
+
+def test_3229_figure_4b_as_structured_rows(tmp_path):
+    report = table(
+        ["Group", "N", "TP", "FP", "PPV (95% CI)"],
+        [
+            ["Overall", 10286, 794, 258, "75.5 (74.6, 76.3)"],
+            ["Male", 6657, 601, 165, "78.5 (77.5, 79.4)"],
+            ["Female", 3629, 193, 93, "67.5 (65.9, 69.0)"],
+        ],
+    )
+    hits = clinical(tmp_path, report)
+    assert {h["subgroup_n"] for h in hits} == {1052, 766, 286}
