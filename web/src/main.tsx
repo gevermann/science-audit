@@ -2,7 +2,6 @@ import { useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useRpc } from './api'
-import { number } from './common'
 import { Home } from './Home'
 import { FindingDetail, PaperDetail, Methodology } from './Details'
 import { ForesightLink, ForesightNavLink, initForesight } from './components/ForesightLink'
@@ -22,7 +21,7 @@ function Brand() {
 
 function App() {
   const overview = useRpc('stats.overview', {})
-  const { pathname, hash } = useLocation()
+  const { pathname, hash, key } = useLocation()
   useEffect(() => {
     window.scrollTo(0, 0)
     if (pathname === '/') document.title = 'Science Audit — Reproducible Checks of Published Research'
@@ -30,7 +29,7 @@ function App() {
   }, [pathname])
   useEffect(() => {
     if (hash === '#findings') document.getElementById('findings')?.scrollIntoView()
-  }, [pathname, hash, overview.data])
+  }, [key, hash, overview.data])
   return (
     <>
       <header>
@@ -40,12 +39,6 @@ function App() {
             <ForesightNavLink to="/">Findings</ForesightNavLink>
             <ForesightNavLink to="/methodology">Methodology</ForesightNavLink>
           </nav>
-          {overview.data && (
-            <span className="live">
-              <i />
-              {number(overview.data.total_papers)} papers audited
-            </span>
-          )}
         </div>
       </header>
       <main className="wrap">

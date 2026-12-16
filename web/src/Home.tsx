@@ -3,10 +3,10 @@ import { useSearchParams } from 'react-router-dom'
 import { FeedSkeleton } from './components/Skeletons'
 import { ForesightLink } from './components/ForesightLink'
 import { useRpc, type Overview, type Result, type Filters, type Facet } from './api'
-import { FeaturedFinding } from './components/FeaturedFinding'
+import { FeaturedFindings } from './components/featured/FeaturedFindings'
 import { number, label, Status, Card } from './common'
 
-function Hero({ count }: { count?: number }) {
+function Hero({ overview }: { overview?: Overview }) {
   return (
     <section className="hero">
       <div>
@@ -20,13 +20,17 @@ function Hero({ count }: { count?: number }) {
         <p>
           We recheck the images, data and calculations behind published research.
         </p>
-        <ForesightLink className="headline-stat" to="/?outcome=1#findings">
-          <strong>{count === undefined ? '—' : number(count)}</strong>
-          <span>critical {count === 1 ? 'finding that changes' : 'findings that change'} the outcome</span>
-          <ArrowDownRight size={20} aria-hidden="true" />
+      </div>
+      <div className="audit-totals">
+        <div>
+          <strong>{overview ? number(overview.total_papers) : '—'}</strong>
+          <span>Papers audited</span>
+        </div>
+        <ForesightLink to="/#findings">
+          <strong>{overview ? number(overview.confirmed_critical + overview.confirmed_high) : '—'}</strong>
+          <span>Findings <ArrowDownRight size={19} aria-hidden="true" /></span>
         </ForesightLink>
       </div>
-      <FeaturedFinding />
     </section>
   )
 }
@@ -241,8 +245,9 @@ function Feed({ overview }: { overview?: Overview }) {
 export function Home({ overview }: { overview: Result<Overview> }) {
   return (
     <>
-      <Hero count={overview.data?.outcome_changing_critical} />
+      <Hero overview={overview.data} />
       {overview.error && <Status error={overview.error} />}
+      <FeaturedFindings />
       <Feed overview={overview.data} />
     </>
   )

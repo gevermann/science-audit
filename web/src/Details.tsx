@@ -539,7 +539,7 @@ export function Methodology() {
       <h2>What the numbers mean</h2>
       <p>
         Each finding describes one discrepancy. A paper can have several. The homepage count includes
-        only confirmed critical findings that change or invalidate a reported outcome. The audited
+        confirmed findings rated high or critical, excluding legacy cell line issues. The audited
         collection is selective, so these counts cannot estimate error rates across science.
       </p>
       <h2>Evidence and intent</h2>

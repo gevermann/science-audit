@@ -68,7 +68,8 @@ interface Review {
 export interface Overview {
   total_papers: number
   grade_s_a_papers: number
-  outcome_changing_critical: number
+  confirmed_critical: number
+  confirmed_high: number
 }
 export interface Filters {
   page: number
