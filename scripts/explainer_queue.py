@@ -40,7 +40,7 @@ def registered_ids(directory=ROOT / FEATURED):
         )
         if not match:
             raise ValueError(f"Missing or malformed {catalog}")
-        value = r"""['"]PMC\d+['"]"""
+        value = r"""['"](?:PMC\d+|PMID\d+|DV_[A-Za-z0-9_.-]+)['"]"""
         if bespoke:
             value = rf"\[\s*{value}\s*,\s*\w+\s*\]"
         body = match[1].strip()
