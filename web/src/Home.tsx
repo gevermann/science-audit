@@ -46,7 +46,7 @@ function AuditTotals({ overview }: { overview?: Overview }) {
         <span>Papers audited</span>
       </div>
       <ForesightLink to="/#findings">
-        {count(overview && overview.confirmed_critical + overview.confirmed_high)}
+        {count(overview && overview.confirmed_critical + overview.confirmed_high + overview.confirmed_medium_low)}
         <span>Findings <ArrowDownRight size={19} aria-hidden="true" /></span>
       </ForesightLink>
     </div>
@@ -215,7 +215,7 @@ function Feed({ overview }: { overview?: Overview }) {
               number(start + data.items.length - 1) +
               ' of ' +
               number(data.total) +
-              ' papers with findings'
+              ' outcome-changing findings'
             : data
               ? 'No results'
               : <span className="skel skel-line-sm inline-block align-middle" style={{ width: '180px' }} />}
