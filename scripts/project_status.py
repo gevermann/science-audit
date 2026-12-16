@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["psycopg[binary]>=3.2"]
 # ///
-"""Print live Science Audit database, queue, and coverage status.
+"""Print live Audit Science database, queue, and coverage status.
 
 Usage:
   uv run scripts/project_status.py           # full DB status (findings, papers, corpus, hits)
@@ -140,7 +140,7 @@ def gather():
 def render(data):
     c = data["completeness"]
     p = data["papers"]
-    print("=== SCIENCE AUDIT LIVE STATUS ===")
+    print("=== AUDIT SCIENCE LIVE STATUS ===")
     print(
         f"Confirmed findings: {c['confirmed_findings']:,} | "
         f"Under review: {c['under_review_findings']:,} | "

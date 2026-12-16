@@ -1,12 +1,12 @@
-# AGENTS.md — Science Audit (`audit.science`)
+# AGENTS.md — Audit Science (`audit.science`)
 
-Welcome to **Science Audit** (`https://audit.science`). This file defines the project's mission, editorial and scientific standards, architecture, operational workflows, and how to inspect live production status safely.
+Welcome to **Audit Science** (`https://audit.science`). This file defines the project's mission, editorial and scientific standards, architecture, operational workflows, and how to inspect live production status safely.
 
 ---
 
 ## 1. Mission & Product Intent
 
-Science Audit is an automated, reproducible post-publication scientific forensics platform and public verification workbench.
+Audit Science is an automated, reproducible post-publication scientific forensics platform and public verification workbench.
 
 **What we are optimizing for:**
 - **Zero-false-positive credibility over raw volume.** Every public finding must be mathematically or visually reproducible from primary source files (PMC XML, publisher Source Data `.xlsx`/`.csv`, PDF vector objects, high-res figures, or genomic references like GENCODE).
@@ -120,23 +120,25 @@ No scanner hit goes directly to the public site:
 # Rust workspace (API + core + scanners)
 cargo test --workspace
 
-# Python batch_scanner suite (requires science-audit-scanners binary on PATH)
-PYTHONPATH=.:python uv run --with pytest --with-requirements batch_scanner/requirements.txt pytest -q batch_scanner/tests/
+# The batch worker uses a patched scanner binary.
+stage=$(mktemp -d)
+bash infra/stage_batch_scanner.sh "$stage"
+cargo build --manifest-path "$stage/Cargo.toml"
+PATH="$stage/target/debug:$PATH" PYTHONPATH=.:python uv run --with pytest --with-requirements batch_scanner/requirements.txt pytest -q batch_scanner/tests/
 
 # Frontend typecheck + build
-cd web && pnpm build
+(cd web && pnpm build && node --test tests/*.test.mjs)
 ```
 *(Tip: if `/tmp` is tight on disk space, export `TMPDIR` and `CARGO_TARGET_DIR` to a scratch directory with free space.)*
 
 ### Deploy web app (`audit.science` on Cloud Run)
 ```bash
-TAG="web-$(date -u +%Y%m%d%H%M%S)"
-IMAGE="us-central1-docker.pkg.dev/${GCP_PROJECT}/cloud-run-source-deploy/academicreview:${TAG}"
-gcloud builds submit . --project "$GCP_PROJECT" --region us-central1 --tag "$IMAGE"
-gcloud run deploy academicreview --project "$GCP_PROJECT" --region us-central1 \
-  --image "$IMAGE" --min-instances=1 --max-instances=5 \
-  --update-env-vars "PUBLIC_BASE_URL=https://audit.science"
+# Merge the latest main first, resolve conflicts and run the tests above.
+git push origin HEAD:main
+bash infra/deploy_web.sh
 ```
+
+Only release the web service from the pushed tip of `main`. The script archives that commit, builds it in Cloud Build, stages the immutable image with zero traffic and checks the tagged revision before promotion. Set `WEB_SMOKE_TEST` to an executable for additional checks against the staged URL. If main advances, release the newer commit instead. A push alone does not deploy. Direct local source uploads can overwrite other sessions’ changes.
 
 ### Deploy & run `batch_v6` scanner job on Cloud Run
 ```bash
