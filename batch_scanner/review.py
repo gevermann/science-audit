@@ -69,6 +69,21 @@ def supported(hit, labels):
     return True
 
 
+def strength(hit):
+    """Stable ties preserve detector order for rules without numeric evidence."""
+    matrix = hit.get("matrix")
+    shift = 0
+    if hit.get("rule") == "sift_overlap" and matrix is not None:
+        shift = max(abs(matrix[i][2]) for i in (0, 1))
+    score = hit.get("zncc", hit.get("score"))
+    return (
+        bool(hit.get("mirror") or shift > 10),
+        hit.get("inliers") or 0,
+        score if isinstance(score, (int, float)) else 0,
+        shift,
+    )
+
+
 def leads(hits, labels):
     """Return one lead per rule and paper. Retain a bounded set of examples."""
     groups = defaultdict(list)
@@ -79,6 +94,7 @@ def leads(hits, labels):
         # A repeated vector across many panels is commonly a page template.
         if group[0].get("module") == "pdf" and len(group) > 8:
             continue
+        group.sort(key=strength, reverse=True)
         primary = group[0]
         if len(group) > 1:
             primary = dict(primary, match_count=len(group), other_examples=group[1:5])

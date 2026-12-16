@@ -1,5 +1,8 @@
 """Screen PMC figures for cross-paper reuse.
 
+SWEEP_CACHE defaults to ~/.cache/science-audit/figures (or gs://bucket/prefix
+with google-cloud-storage). Set SWEEP_DINO_ONNX to a local DINOv2-small model
+and install onnxruntime for additional global retrieval candidates.
 Requires numpy>=2, opencv-python-headless, psycopg[binary], requests and defusedxml.
 Use a dedicated SWEEP_DIR and run fetch, index, candidates, verify, review in order.
 The review output gives zero-based row IDs from verified.jsonl. Inspect the boxes
@@ -18,14 +21,15 @@ import re
 import shutil
 import sys
 import tempfile
+import warnings
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 
 import cv2 as cv
 import numpy as np
 import psycopg
-from audit_db import connect
 from defusedxml import ElementTree as ET
 
 
@@ -38,6 +42,14 @@ def database():
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from batch_scanner.fetch import FIGURES, S3, Package
+from batch_scanner.image_embeddings import (
+    FeatureCache,
+    digest,
+    dino_model,
+    embedding,
+    save_archive,
+)
+from scripts.audit_db import connect
 
 cv.setNumThreads(1)
 D = Path(os.environ.get("SWEEP_DIR", "/tmp/cross_paper_idx/run"))
@@ -251,10 +263,47 @@ def tiles(a):
                     yield np.packbits(d > np.median(d))
 
 
+@lru_cache
+def cache(root):
+    return FeatureCache(root)
+
+
 def features(path):
     out = path.with_name(path.name + ".npz")
-    if out.exists() and os.getenv("SWEEP_REINDEX") != "1":
+    if not path.exists():
+        return  # streaming sweeps discard source images
+    sha = digest(path)
+    store = cache(os.getenv("SWEEP_CACHE", "~/.cache/science-audit/figures"))
+    refresh = os.getenv("SWEEP_REINDEX") == "1"
+    model = dino_model(os.getenv("SWEEP_DINO_ONNX"))
+    key = f"{sha}-sift-v1"
+    if out.exists() and not refresh:
+        with np.load(out) as existing:
+            same_model = not model or str(existing.get("model")) == model[0]
+            if same_model and str(existing.get("cache_key")) == key:
+                return
+    values = store.obtain(key, lambda: extract_features(path), refresh)
+    if values is None:
+        out.unlink(missing_ok=True)
         return
+    values["cache_key"] = key
+    if model:
+        version, session = model
+        try:
+            values.update(
+                store.obtain(
+                    f"{sha}-dino-v1-{version}",
+                    lambda: embedding(session, path),
+                    refresh,
+                )
+            )
+            values["model"] = version
+        except Exception as exc:  # noqa: BLE001 - isolate optional model or individual paper failures
+            warnings.warn(f"Skipping embedding for {path.name}: {exc}", stacklevel=2)
+    save_archive(out, values)
+
+
+def extract_features(path):
     a = gray(path)
     if a is None:
         return
@@ -269,15 +318,14 @@ def features(path):
         a, mask
     )
     xy = np.float32([p.pt for p in kp])
-    np.savez(
-        out,
-        xy=xy,
-        sparse=np.uint8(sparse[:500])
+    return {
+        "xy": xy,
+        "sparse": np.uint8(sparse[:500])
         if sparse is not None
         else np.empty((0, 128), "B"),
-        d=np.uint8(d) if d is not None else np.empty((0, 128), "B"),
-        hashes=np.array(list(tiles(a)), dtype="B").reshape(-1, 8),
-    )
+        "d": np.uint8(d) if d is not None else np.empty((0, 128), "B"),
+        "hashes": np.array(list(tiles(a)), dtype="B").reshape(-1, 8),
+    }
 
 
 def paths():
@@ -310,9 +358,12 @@ def retrieve(files):
     rng = np.random.default_rng(1729)
     projection = rng.standard_normal((128, 128), dtype="f")
     sample = []
-    for p in files:
+    vectors = {}
+    for i, p in enumerate(files):
         with np.load(p) as z:
             sample.append(root(z["sparse"][:40]))
+            if "embedding" in z:
+                vectors.setdefault(str(z["model"]), []).append((i, z["embedding"]))
     sample = np.concatenate(sample)
     center = sample.mean(0)
     bits, tilesets = [], []
@@ -328,6 +379,16 @@ def retrieve(files):
     n = len(files)
     papers = np.array([p.parent.name for p in files])
     pairs = set()
+    # Keep model versions separate. Global similarity only proposes pairs,
+    # which still have to pass the same local geometric verification.
+    for group in vectors.values():
+        indices, features = zip(*group)
+        matrix = np.float32(features)
+        for k, i in enumerate(indices):
+            similarity = matrix @ matrix[k]
+            for j in np.argsort(-similarity)[:6]:
+                if similarity[j] >= 0.95 and papers[i] != papers[indices[j]]:
+                    pairs.add(tuple(sorted((i, indices[j]))))
     for arrays, threshold, minvotes in [(tilesets, 6, 2), (bits, 21, 6)]:
         owner = np.repeat(np.arange(n), list(map(len, arrays)))
         codes = np.concatenate(arrays)

@@ -143,7 +143,9 @@ VARIANCE_F_RX = re.compile(
 
 
 def _is_consistent_two_tailed_f(hit, context_text: str) -> bool:
-    if str(hit.get("test", "")).upper() != "F" or not VARIANCE_F_RX.search(context_text):
+    if str(hit.get("test", "")).upper() != "F" or not VARIANCE_F_RX.search(
+        context_text
+    ):
         return False
     df = hit.get("df")
     if not isinstance(df, (list, tuple)) or len(df) != 2:
@@ -161,7 +163,13 @@ def _is_consistent_two_tailed_f(hit, context_text: str) -> bool:
     dec = len(f_tok.partition(".")[2]) if "." in f_tok else 0
     half = 0.5 * (10.0**-dec)
     two_vals = [
-        min(1.0, 2.0 * min(float(scipy_stats.f.cdf(x, d1, d2)), float(scipy_stats.f.sf(x, d1, d2))))
+        min(
+            1.0,
+            2.0
+            * min(
+                float(scipy_stats.f.cdf(x, d1, d2)), float(scipy_stats.f.sf(x, d1, d2))
+            ),
+        )
         for x in (max(1e-12, f_val - half), f_val, f_val + half)
     ]
     two_lo, two_hi = min(two_vals), max(two_vals)
@@ -183,7 +191,9 @@ def _is_consistent_two_tailed_f(hit, context_text: str) -> bool:
 def _statcheck(results, methods="", paragraph_text=""):
     for hit in results:
         if hit["rule"] == "P1":
-            if _is_consistent_two_tailed_f(hit, paragraph_text + " " + hit.get("context", "")):
+            if _is_consistent_two_tailed_f(
+                hit, paragraph_text + " " + hit.get("context", "")
+            ):
                 continue
             yield (
                 "statcheck_p",
@@ -341,13 +351,20 @@ def _survival(table, headers, rows, methods):
                     )
 
 
-NCT = re.compile(r"\bNCT\d{8}\b")
+NCT = re.compile(r"\bNCT\d{8}\b", re.IGNORECASE)
+TRIAL_ID = re.compile(
+    r"\b(?:NCT\s*\d{8}|ISRCTN\s*\d{8}|\d{4}-\d{6}-\d{2})\b", re.IGNORECASE
+)
 REGISTRATION = re.compile(
-    r"(?:^|[.!?]\s+)(?:(?:clinical )?trial registration(?: number| id)?|"
-    r"(?:this|our|the) (?:study|trial) (?:is|was|has been) (?:prospectively )?registered|"
-    r"we registered (?:this|our|the) (?:study|trial))"
-    r"[\s:,(.-]*(?:(?:on|at|with|in) )?(?:clinicaltrials\.gov)?"
-    r"[\s:,(.-]*(?:identifier|number|id|under)?[\s:#(.-]*NCT\d{8}\b",
+    r"\b(?:trial registration|study registration|registration (?:number|url|id)|trial identifier|clinical trial information|"
+    r"registered (?:at|with|on|under|in|as)|clinicaltrials\.gov|"
+    r"unique identifier|isrctn|eudract)\b",
+    re.IGNORECASE,
+)
+SECONDARY = re.compile(
+    r"\b(?:post[- ]hoc|secondary analys[ie]s|subgroup analys[ie]s|sub[- ]?study|"
+    r"pooled analysis|meta.analysis|systematic review|study protocol|trial protocol|"
+    r"rationale and design|ancillary study|economic evaluation|subanalysis)\b",
     re.IGNORECASE,
 )
 
@@ -370,33 +387,59 @@ def _own_trial(root):
     ):
         return
     title = stats.plain(root.find(".//article-title"))
-    abstract = " ".join(map(stats.plain, root.iter("abstract")))
-    if re.search(registry.EXCLUDE, title + " " + abstract, re.IGNORECASE):
+    if SECONDARY.search(title):
         return
     candidates = set()
     for node in root.xpath(
-        ".//front//clinical-trial-number|.//abstract[not(ancestor::ref-list)]|"
-        ".//p[not(ancestor::back or ancestor::ref-list or ancestor::table or ancestor::disp-quote)]"
+        ".//front//clinical-trial-number|.//abstract[not(.//p or ancestor::ref-list)]|"
+        ".//funding-statement|.//p[not(ancestor::back or "
+        "ancestor::ref-list or ancestor::table or ancestor::disp-quote)]"
     ):
-        text = " ".join(" ".join(node.itertext()).split())
-        ids = NCT.findall(text)
-        if not ids:
+        if _background(node):
             continue
-        if _background(node) or re.search(
-            r"\b(?:prior|previous|earlier|another|original) (?:study|trial)\b",
+        text = " ".join(" ".join(node.itertext()).split())
+        in_abstract = node.tag == "abstract" or any(
+            True for _ in node.iterancestors("abstract")
+        )
+        if in_abstract and re.search(
+            r"\b(?:this (?:is|was)|we (?:performed|conducted)|in this) (?:a )?"
+            r"(?:secondary analysis|post.hoc analysis|substudy|subgroup analysis)\b",
             text,
             re.IGNORECASE,
         ):
-            continue
-        if node.tag == "clinical-trial-number" or REGISTRATION.search(text):
-            candidates.update(ids)
+            return
+        for match in TRIAL_ID.finditer(text):
+            token = re.sub(r"\s", "", match[0]).upper()
+            prefix = re.split(r"[!?;]|\.\s+(?=[A-Z])", text[: match.start()])[-1][-180:]
+            if re.search(
+                r"\b(?:prior|previous|earlier|another|original|other|cited|previously reported) "
+                r"(?:\w+ ){0,2}(?:study|trial)s?\b",
+                prefix,
+                re.IGNORECASE,
+            ) or SECONDARY.search(prefix):
+                continue
+            if token[0].isdigit() and "eudract" not in prefix.lower():
+                continue
+            section = node.getparent()
+            heading = stats.plain(section.find("title")) if section is not None else ""
+            if (
+                node.tag == "clinical-trial-number"
+                or REGISTRATION.search(prefix)
+                or (token.startswith("ISRCTN") and in_abstract)
+                or REGISTRATION.search(heading)
+                or heading.strip().lower() == "registration"
+                or re.fullmatch(
+                    r"\s*(?:trial )?registration[:. ]*", prefix, re.IGNORECASE
+                )
+            ):
+                candidates.add(token)
     if len(candidates) == 1:
         return candidates.pop()
 
 
 def _ctgov(root, timeout):
     nct = _own_trial(root)
-    if not nct:
+    if not nct or not NCT.fullmatch(nct):
         return
     report = "\n".join(
         " ".join(" ".join(p.itertext()).split())
@@ -560,6 +603,6 @@ def scan_xml(xml_path, *, enable_ctgov=True, ctgov_timeout=8.0) -> list[dict]:
         run(_pearson, headers, rows, table["ctx"], location=loc)
         run(_regression, table, headers, rows, methods, location=loc)
         run(_survival, table, headers, rows, methods, location=loc)
-    if enable_ctgov and b"NCT" in raw:
+    if enable_ctgov and b"NCT" in raw.upper():
         run(_ctgov, root, ctgov_timeout)
     return hits

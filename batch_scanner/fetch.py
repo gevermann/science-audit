@@ -1,5 +1,6 @@
 """Fetch one version of one PMC article into bounded, ephemeral storage."""
 
+import os
 import re
 import shutil
 import tarfile
@@ -11,6 +12,8 @@ from urllib.parse import quote, urlparse
 
 import requests
 from defusedxml import ElementTree as ET
+from lxml import etree
+from lxml import html as markup
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -21,8 +24,8 @@ XML = {".xml", ".nxml"}
 BOOKS = {".xlsx", ".csv", ".tsv"}
 ASSETS = FIGURES | XML | BOOKS | {".pdf"}
 LIMIT = 512 << 20
-PUBLISHER_BOOK_MAX_FILES = 8
-PUBLISHER_BOOK_MAX_BYTES = 25 << 20
+PUBLISHER_BOOK_MAX_FILES = 24
+PUBLISHER_BOOK_MAX_BYTES = int(os.getenv("PUBLISHER_BOOK_MAX_BYTES", str(60 << 20)))
 ALLOWED_PUBLISHER_HOSTS = (
     "static-content.springer.com",
     "cdn.elifesciences.org",
@@ -34,15 +37,15 @@ ALLOWED_PUBLISHER_HOSTS = (
     "osf.io",
 )
 SPRINGER_ESM_RX = re.compile(
-    r"https://static-content\.springer\.com/esm/[^\"'\s<>]+?\.(?:xlsx|csv|tsv)(?:\?[^\"'\s<>]*)?",
+    r"https://static-content\.springer\.com/esm/[^\"'\s<>]+?\.(?:xlsx|csv|tsv|zip)(?:\?[^\"'\s<>]*)?",
     re.IGNORECASE,
 )
 ELIFE_BOOK_RX = re.compile(
-    r"https://cdn\.elifesciences\.org/articles/[^\"'\s<>]+?\.(?:xlsx|csv|tsv)(?:\?[^\"'\s<>]*)?",
+    r"https://cdn\.elifesciences\.org/articles/[^\"'\s<>]+?\.(?:xlsx|csv|tsv|zip)(?:\?[^\"'\s<>]*)?",
     re.IGNORECASE,
 )
 XML_BOOK_URL_RX = re.compile(
-    r"https://[A-Za-z0-9.-]+/[^\"'\s<>]+?\.(?:xlsx|csv|tsv)(?:\?[^\"'\s<>]*)?",
+    r"https://[A-Za-z0-9.-]+/[^\"'\s<>]+?\.(?:xlsx|csv|tsv|zip)(?:\?[^\"'\s<>]*)?",
     re.IGNORECASE,
 )
 
@@ -202,8 +205,9 @@ class Package:
             r.raw.decode_content = True
             written = 0
             target = self.root / name
+            out = target.open("xb")
             try:
-                with target.open("xb") as out:
+                with out:
                     while chunk := r.raw.read(1 << 18):
                         written += len(chunk)
                         if written > max_bytes:
@@ -217,66 +221,137 @@ class Package:
                 target.unlink(missing_ok=True)
                 raise
 
-    def _discover_publisher_book_urls(self, paper):
+    def _discover_publisher_book_urls(
+        self, paper, *, include_xml=True, strict=False, on_article=None
+    ):
         """Find publicly downloadable publisher Source Data (.xlsx/.csv/.tsv) URLs."""
         urls = []
         seen = set()
 
+        priority = set()
+
+        def discover(text, pattern):
+            for match in pattern.finditer(text):
+                add_url(match[0])
+            if not text.strip():
+                return
+            try:
+                tree = markup.fromstring(text.encode("utf-8"))
+            except etree.ParserError:
+                return
+            for a in tree.xpath("//a|//ext-link"):
+                label = a.get("title", "") + " " + a.text_content()
+                if re.search(r"source[ _-]+data", label, re.IGNORECASE):
+                    href = a.get("href") or a.get("xlink:href", "")
+                    if pattern.fullmatch(href):
+                        add_url(href)
+                        priority.add(href)
+
         def add_url(u):
             u = u.rstrip(").,;")
             host = (urlparse(u).hostname or "").lower()
-            if u not in seen and any(host == h or host.endswith("." + h) for h in ALLOWED_PUBLISHER_HOSTS):
+            if u not in seen and any(
+                host == h or host.endswith("." + h) for h in ALLOWED_PUBLISHER_HOSTS
+            ):
                 seen.add(u)
                 urls.append(u)
 
         # 1) Direct spreadsheet URLs already embedded in fetched PMC XML
-        for f in sorted(self.root.iterdir()):
+        for f in sorted(self.root.iterdir()) if include_xml else ():
             if f.suffix.lower() in XML:
                 try:
                     txt = f.read_text(encoding="utf-8", errors="ignore")
                 except OSError:
                     continue
-                for m in XML_BOOK_URL_RX.finditer(txt):
-                    add_url(m.group(0))
+                discover(txt, XML_BOOK_URL_RX)
 
         doi = (paper.get("doi") or "").strip()
-        if not doi:
-            return urls[:PUBLISHER_BOOK_MAX_FILES]
 
         # 2) Springer Nature family (10.1038/...): public static-content.springer.com ESM links
         if doi.lower().startswith("10.1038/"):
             suffix = doi.split("/", 1)[1]
             article_url = f"https://www.nature.com/articles/{quote(suffix, safe='.-_')}"
-            try:
-                r = self.session.get(
-                    article_url,
-                    timeout=(5, 12),
-                    headers={"User-Agent": "Mozilla/5.0 (compatible; ScienceAudit/2.0; +https://audit.science)"},
-                )
-                if r.status_code == 200 and len(r.content) <= 4_000_000:
-                    html = r.text
-                    for m in SPRINGER_ESM_RX.finditer(html):
-                        add_url(m.group(0))
-            except Exception:  # noqa: BLE001 -- best-effort publisher enrichment
-                pass
-
-        # 3) eLife (10.7554/eLife....): public cdn.elifesciences.org Source Data spreadsheets
+            pattern = SPRINGER_ESM_RX
         elif doi.lower().startswith("10.7554/elife."):
             art_id = doi.split(".", 2)[-1].split(".")[0]
             article_url = f"https://elifesciences.org/articles/{quote(art_id, safe='')}"
+            pattern = ELIFE_BOOK_RX
+        else:
+            article_url = None
+
+        if article_url:
             try:
                 r = self.session.get(
                     article_url,
                     timeout=(5, 12),
-                    headers={"User-Agent": "Mozilla/5.0 (compatible; ScienceAudit/2.0; +https://audit.science)"},
+                    headers={
+                        "User-Agent": "Mozilla/5.0 (compatible; ScienceAudit/2.0; +https://audit.science)"
+                    },
                 )
-                if r.status_code == 200 and len(r.content) <= 4_000_000:
-                    for m in ELIFE_BOOK_RX.finditer(r.text):
-                        add_url(m.group(0))
-            except Exception:  # noqa: BLE001 -- best-effort publisher enrichment
-                pass
+                r.raise_for_status()
+                if len(r.content) > 4_000_000:
+                    raise ValueError("article HTML too large")
+                discover(r.text, pattern)
+                if on_article:
+                    on_article(r.text)
+            except Exception:
+                if strict:
+                    raise
 
+        urls.sort(key=lambda url: url not in priority)
         return urls[:PUBLISHER_BOOK_MAX_FILES]
+
+    def download_tables(self, url, name, slots=PUBLISHER_BOOK_MAX_FILES):
+        """Return local tables. Never use archive paths as destinations or recurse."""
+        if slots <= 0 or Path(name).name != name:
+            return []
+        target = self.root / name
+        self._download_bounded(url, name)
+        if target.suffix.lower() != ".zip":
+            return [target]
+        tables = []
+        try:
+            with zipfile.ZipFile(target) as archive:
+                if len(archive.filelist) > 5000:
+                    return []
+                for i, item in enumerate(archive.filelist):
+                    path = Path(item.filename)
+                    if len(tables) >= slots:
+                        break
+                    if (
+                        path.suffix.lower() not in BOOKS
+                        or path.is_absolute()
+                        or ".." in path.parts
+                        or chr(92) in item.filename
+                        or item.flag_bits & 1
+                        or item.is_dir()
+                        or item.compress_type
+                        not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                        or item.file_size
+                        > min(
+                            PUBLISHER_BOOK_MAX_BYTES,
+                            self.remaining,
+                            200 * item.compress_size,
+                        )
+                    ):
+                        continue
+                    dest = self.root / f"{target.stem[:35]}-{i}-{path.name[-130:]}"
+                    if dest.exists():
+                        continue
+                    try:
+                        with archive.open(item) as src:
+                            self.copy(src, dest.name)
+                    except Exception:
+                        dest.unlink(missing_ok=True)
+                        raise
+                    tables.append(dest)
+            return tables
+        except Exception:
+            for table in tables:
+                table.unlink(missing_ok=True)
+            raise
+        finally:
+            target.unlink(missing_ok=True)
 
     def enrich_publisher_books(self, paper):
         """Best-effort fetch of public publisher Source Data spreadsheets missing from PMC."""
@@ -291,20 +366,31 @@ class Package:
         if has_books and not is_nihms:
             return 0
         urls = self._discover_publisher_book_urls(paper)
-        downloaded = 0
+        return len(self.fetch_tables(urls, existing_names))
+
+    def fetch_tables(self, urls, existing_names=None, *, errors=None):
+        existing_names = set(existing_names or ())
+        downloaded = []
         for idx, url in enumerate(urls):
+            if len(downloaded) >= PUBLISHER_BOOK_MAX_FILES:
+                break
             raw_name = Path(urlparse(url).path).name[-130:]
-            if not raw_name or Path(raw_name).suffix.lower() not in BOOKS:
+            if not raw_name or Path(raw_name).suffix.lower() not in BOOKS | {".zip"}:
                 continue
             if raw_name.lower() in existing_names:
                 continue
             dest = f"pub{idx}-{raw_name}"
             try:
-                self._download_bounded(url, dest)
+                downloaded.extend(
+                    self.download_tables(
+                        url, dest, PUBLISHER_BOOK_MAX_FILES - len(downloaded)
+                    )
+                )
                 existing_names.add(raw_name.lower())
-                downloaded += 1
-            except Exception:  # noqa: BLE001 -- never fail paper on optional publisher asset
-                continue
+
+            except Exception as exc:  # noqa: BLE001 -- optional publisher asset
+                if errors is not None:
+                    errors.append({"url": url, "error": type(exc).__name__})
         return downloaded
 
     def fetch(self, paper, *, xml_only=False, fetch_publisher_books=True):
@@ -339,3 +425,16 @@ class Package:
 
 class FetchError(Exception):
     pass
+
+
+def fetch_publisher_assets_by_doi(doi, root):
+    """Download public tables into a per-paper directory and return their paths."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    pkg = Package(root)
+    try:
+        return pkg.fetch_tables(
+            pkg._discover_publisher_book_urls({"doi": doi}, include_xml=False)
+        )
+    finally:
+        pkg.session.close()

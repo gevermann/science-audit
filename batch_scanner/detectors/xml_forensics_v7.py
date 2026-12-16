@@ -8,6 +8,7 @@ Secondary Leads of the December 2026 cross-model audit waves:
 - tp_fp_tn_fn_rate_mismatch: printed rates disagree with the printed 2x2 counts
 - fraction_pct_mismatch: "k/n (p%)" cells where p != 100k/n, and diagnostic
   percentages above 100%
+- arm_sum_mismatch: arm counts do not add to the printed total
 - pooled_outside_subgroups: a Total column mean outside both subgroup means, or a
   Total SD far below both subgroup SDs
 
@@ -31,6 +32,7 @@ V7_RULES = {
     "lr_inconsistent",
     "tp_fp_tn_fn_rate_mismatch",
     "fraction_pct_mismatch",
+    "arm_sum_mismatch",
     "pooled_outside_subgroups",
 }
 
@@ -40,8 +42,12 @@ LEAD = re.compile(rf"^([+-]?{NUM})\s*(%?)")
 RANGE_ONLY = re.compile(
     rf"^[(\[]?\s*[+-]?{NUM}\s*%?\s*(?:-|to|,|;)\s*[+-]?{NUM}\s*%?\s*[)\]]?{MARK}$"
 )
-FRACTION_PCT = re.compile(rf"^(\d+)\s*/\s*(\d+)\s*[(\[]\s*({NUM})\s*(%?)\s*[)\]]{MARK}$")
-PCT_FRACTION = re.compile(rf"^({NUM})\s*(%?)\s*[(\[]\s*(\d+)\s*/\s*(\d+)\s*[)\]]{MARK}$")
+FRACTION_PCT = re.compile(
+    rf"^(\d+)\s*/\s*(\d+)\s*[(\[]\s*({NUM})\s*(%?)\s*[)\]]{MARK}$"
+)
+PCT_FRACTION = re.compile(
+    rf"^({NUM})\s*(%?)\s*[(\[]\s*(\d+)\s*/\s*(\d+)\s*[)\]]{MARK}$"
+)
 COUNT = re.compile(r"^(\d{1,3}(?:,\d{3})+|\d+)" + MARK + "$")
 MEAN_SD = re.compile(rf"^([+-]?{NUM})\s*(?:±|\+/-|\+-)\s*({NUM}){MARK}$")
 MEAN_PAREN = re.compile(rf"^([+-]?{NUM})\s*\(\s*({NUM})\s*\){MARK}$")
@@ -108,7 +114,9 @@ MEAN_CTX_RX = re.compile(r"mean\s*(?:\(|±|\+/-)\s*(?:sd|s\.d\.|standard deviati
 AMBIGUOUS_CTX_RX = re.compile(r"%|median|iqr|interquartile|range")
 SE_RX = re.compile(r"\bsem?\b|standard error|s\.e\.?m?\b")
 N_RX = re.compile(r"\bn\s*=\s*(\d{1,3}(?:,\d{3})+|\d+)")
-FRACTION_ROW_SKIP_RX = re.compile(r"\b(?:ratio|date|time|dose|bp|blood pressure|mmhg|score)\b")
+FRACTION_ROW_SKIP_RX = re.compile(
+    r"\b(?:ratio|date|time|dose|bp|blood pressure|mmhg|score)\b"
+)
 
 
 def _half(token):
@@ -135,8 +143,12 @@ def _estimate(cell):
     m = LEAD.match(s)
     if not m:
         return None
-    rest = s[m.end():].lstrip()
-    if rest[:1] in ("/", ",", ":", ".", "¦") or rest[:1].isdigit() or rest.startswith(("e", "×", "x10", "-")):
+    rest = s[m.end() :].lstrip()
+    if (
+        rest[:1] in ("/", ",", ":", ".", "¦")
+        or rest[:1].isdigit()
+        or rest.startswith(("e", "×", "x10", "-"))
+    ):
         return None
     token = m.group(1).lstrip("+")
     return float(token), _half(token), bool(m.group(2))
@@ -179,7 +191,9 @@ def _records(header_rows, body):
     group, the one cell that parses as an estimate is used; otherwise none.
     """
     width = len(header_rows[0])
-    joined = [" ".join(dict.fromkeys(r[j] for r in header_rows if r[j])) for j in range(width)]
+    joined = [
+        " ".join(dict.fromkeys(r[j] for r in header_rows if r[j])) for j in range(width)
+    ]
     # Normal orientation: metrics in column headers. The header group is the
     # header cells above the row naming the metric (e.g. Training/Validation).
     cols = {}
@@ -207,7 +221,9 @@ def _records(header_rows, body):
     if len(rows) >= 2:
         labels = {i: body[i][0] for i in range(len(body))}
         for j in range(1, width):
-            if LABEL_SKIP_RX.search(joined[j].casefold()) or LABEL_SKIP_RX.search(header_rows[-1][j].casefold()):
+            if LABEL_SKIP_RX.search(joined[j].casefold()) or LABEL_SKIP_RX.search(
+                header_rows[-1][j].casefold()
+            ):
                 continue
             yield from _pick(joined[j], rows, lambda i, j=j: body[i][j], labels)
 
@@ -228,7 +244,9 @@ def _pick(label, metrics, cell_at, header_at):
 
 def _averaged(cells):
     """Metrics printed as mean (SD) or mean ± SD across folds or readers do not close exactly."""
-    return any(MEAN_PAREN.match(_clean(c)) or MEAN_SD.match(_clean(c)) for c in cells.values())
+    return any(
+        MEAN_PAREN.match(_clean(c)) or MEAN_SD.match(_clean(c)) for c in cells.values()
+    )
 
 
 def _rates(cells, headers):
@@ -237,7 +255,9 @@ def _rates(cells, headers):
     if not parsed:
         return {}
     values = [v for v, _, _ in parsed.values()]
-    pct_hint = any(p for _, _, p in parsed.values()) or any("%" in headers[k] for k in parsed)
+    pct_hint = any(p for _, _, p in parsed.values()) or any(
+        "%" in headers[k] for k in parsed
+    )
     if max(values) > 1.0 or pct_hint:
         if any(0 < v <= 1.0 for v in values) or max(values) <= 1.0:
             return None
@@ -271,18 +291,20 @@ def _youden(table, header_rows, body):
         # An inverted test direction prints |J| for a negative Sens + Spec - 1.
         bounds = [(e_lo, e_hi)] + ([(-e_hi, -e_lo)] if e_hi < 0 else [])
         gap = min(
-            max(0.0, (v - h) - hi, lo - (v + h)) for v, h in candidates for lo, hi in bounds
+            max(0.0, (v - h) - hi, lo - (v + h))
+            for v, h in candidates
+            for lo, hi in bounds
         )
         if gap > 0.025:
             failures.append(
-                dict(
-                    row=label[:80],
-                    sensitivity=cells["sens"],
-                    specificity=cells["spec"],
-                    youden=cells["youden"],
-                    expected=round((e_lo + e_hi) / 2, 4),
-                    gap=round(gap, 4),
-                )
+                {
+                    "row": label[:80],
+                    "sensitivity": cells["sens"],
+                    "specificity": cells["spec"],
+                    "youden": cells["youden"],
+                    "expected": round((e_lo + e_hi) / 2, 4),
+                    "gap": round(gap, 4),
+                }
             )
     if failures:
         yield "youden_mismatch", _aggregate(failures)
@@ -293,7 +315,11 @@ def _lr(table, header_rows, body):
         return
     failures = []
     for label, cells, headers in _records(header_rows, body):
-        if not {"sens", "spec"} <= cells.keys() or not cells.keys() & {"lrp", "lrn"} or _averaged(cells):
+        if (
+            not {"sens", "spec"} <= cells.keys()
+            or not cells.keys() & {"lrp", "lrn"}
+            or _averaged(cells)
+        ):
             continue
         rates = _rates(cells, headers)
         if not rates or "sens" not in rates or "spec" not in rates:
@@ -302,9 +328,19 @@ def _lr(table, header_rows, body):
         spec, c_lo, c_hi, _ = rates["spec"]
         checks = []
         if "lrp" in cells and spec < 0.99 and c_hi < 1:
-            checks.append(("LR+", cells["lrp"], s_lo / (1 - c_lo), s_hi / (1 - c_hi), 1 / (1 - c_hi)))
+            checks.append(
+                (
+                    "LR+",
+                    cells["lrp"],
+                    s_lo / (1 - c_lo),
+                    s_hi / (1 - c_hi),
+                    1 / (1 - c_hi),
+                )
+            )
         if "lrn" in cells and sens < 0.99 and c_lo > 0:
-            checks.append(("LR-", cells["lrn"], (1 - s_hi) / c_hi, (1 - s_lo) / c_lo, 1.5))
+            checks.append(
+                ("LR-", cells["lrn"], (1 - s_hi) / c_hi, (1 - s_lo) / c_lo, 1.5)
+            )
         for name, cell, e_lo, e_hi, ceiling in checks:
             lr = _estimate(cell)
             # Above the attainable maximum (LR+ <= 1/(1-Spec); LR- far above 1)
@@ -320,16 +356,16 @@ def _lr(table, header_rows, body):
                 continue
             if rel >= 0.2 and diff >= 0.15:
                 failures.append(
-                    dict(
-                        row=label[:80],
-                        ratio=name,
-                        printed=cell,
-                        sensitivity=cells["sens"],
-                        specificity=cells["spec"],
-                        expected=[round(e_lo, 4), round(e_hi, 4)],
-                        gap=round(rel, 4),
-                        abs_diff=round(diff, 4),
-                    )
+                    {
+                        "row": label[:80],
+                        "ratio": name,
+                        "printed": cell,
+                        "sensitivity": cells["sens"],
+                        "specificity": cells["spec"],
+                        "expected": [round(e_lo, 4), round(e_hi, 4)],
+                        "gap": round(rel, 4),
+                        "abs_diff": round(diff, 4),
+                    }
                 )
     if failures:
         yield "lr_inconsistent", _aggregate(failures)
@@ -390,7 +426,9 @@ def _tp_counts(table, header_rows, body):
         for label, cells, headers in _records(header_rows, section):
             if not set(COUNT_RX) <= cells.keys() or not cells.keys() & set(RATES):
                 continue
-            if POOLED_ROW_RX.search(label.casefold()) or LABEL_SKIP_RX.search(label.casefold()):
+            if POOLED_ROW_RX.search(label.casefold()) or LABEL_SKIP_RX.search(
+                label.casefold()
+            ):
                 continue
             rates = _rates(cells, headers)
             if not rates:
@@ -399,7 +437,7 @@ def _tp_counts(table, header_rows, body):
             checked.append((label, cells, counts, rates))
         checked_total += len(checked)
 
-        def failing(order, swap):
+        def failing(order, swap, checked=checked):
             out = []
             for label, cells, counts, rates in checked:
                 relabelled = {swap.get(k, k): v for k, v in rates.items()}
@@ -424,61 +462,192 @@ def _tp_counts(table, header_rows, body):
             worst = max(bad, key=bad.get)
             num, den = exact[worst]
             failures.append(
-                dict(
-                    row=label[:80],
-                    counts=counts,
-                    metric=worst,
-                    printed=cells[worst],
-                    exact_pct=round(100.0 * num / den, 2),
-                    failing_metrics=sorted(bad),
-                    gap=round(bad[worst], 3),
-                )
+                {
+                    "row": label[:80],
+                    "counts": counts,
+                    "metric": worst,
+                    "printed": cells[worst],
+                    "exact_pct": round(100.0 * num / den, 2),
+                    "failing_metrics": sorted(bad),
+                    "gap": round(bad[worst], 3),
+                }
             )
     if failures:
-        yield "tp_fp_tn_fn_rate_mismatch", dict(_aggregate(failures), rows_checked=checked_total)
+        yield (
+            "tp_fp_tn_fn_rate_mismatch",
+            dict(_aggregate(failures), rows_checked=checked_total),
+        )
+
+
+COUNT_PCT = re.compile(rf"^(\d+)\s*\(\s*({NUM})\s*(%?)\s*\){MARK}$")
+FLOW = re.compile(
+    r"\b(?:consort|participant flow|randomi[sz]ed|allocated|completed|discontinued|withdrawn|lost to follow.up)\b"
+)
+
+
+def _number_cell(cell):
+    return re.sub(r"(?<=\d),(?=\d{3}\b)", "", cell)
+
+
+def _arm_sums(table, header_rows, body):
+    headers = [" ".join(col).strip().casefold() for col in zip(*header_rows)]
+    totals = [i for i, h in enumerate(headers) if i and TOTAL_RX.search(h)]
+    if len(totals) != 1 or WEIGHTED_CTX_RX.search(table["ctx"].casefold()):
+        return
+    total = totals[0]
+    cols = [total] + [
+        i
+        for i, h in enumerate(headers)
+        if i and i != total and not GROUP_EXCLUDE_RX.search(h)
+    ]
+    if len(cols) < 3:
+        return
+    sizes = [
+        int(m[1].replace(",", "")) if (m := N_RX.search(headers[i])) else None
+        for i in cols
+    ]
+    partition = all(sizes) and sizes[0] == sum(sizes[1:])
+    failures = []
+    for row in body:
+        label = row[0].casefold()
+        if (
+            len(row) <= max(cols)
+            or LABEL_SKIP_RX.search(label)
+            or CATEGORY_RATIO_RX.search(label)
+        ):
+            continue
+        cells = [_number_cell(row[i]) for i in cols]
+        fractions = [FRACTION_PCT.match(c) for c in cells]
+        if all(fractions):
+            den = [int(m[2]) for m in fractions]
+            if den[0] != sum(den[1:]) or any(
+                int(m[1]) > n for m, n in zip(fractions, den)
+            ):
+                continue
+            counts = [int(m[1]) for m in fractions]
+        elif partition or (not any(sizes) and FLOW.search(label)):
+            if all(COUNT.fullmatch(c) for c in cells) and (
+                FLOW.search(label)
+                or re.search(r"\b(?:number|count|no|n)\b", label)
+                and "%" not in label
+            ):
+                counts = [int(COUNT.fullmatch(c)[1]) for c in cells]
+            elif all(COUNT_PCT.match(c) for c in cells) and (
+                "%" in label or all("%" in c for c in cells)
+            ):
+                counts = [int(COUNT_PCT.match(c)[1]) for c in cells]
+            else:
+                continue
+        else:
+            continue
+        gap = abs(counts[0] - sum(counts[1:]))
+        if gap:
+            failures.append(
+                {
+                    "row": row[0],
+                    "total": counts[0],
+                    "arms": counts[1:],
+                    "columns": [headers[i] for i in cols],
+                    "gap": gap,
+                }
+            )
+    if failures:
+        yield "arm_sum_mismatch", _aggregate(failures)
+
+
+def _row_percentages(row, headers):
+    pairs = [
+        m
+        for cell, h in zip(row[1:], headers[1:])
+        if not TOTAL_RX.search(h) and (m := COUNT_PCT.match(_number_cell(cell)))
+    ]
+    total = sum(int(m[1]) for m in pairs)
+    return (
+        len(pairs) > 1
+        and total
+        and all(
+            abs(100 * int(m[1]) / total - float(m[2])) <= _half(m[2]) + 1e-8
+            for m in pairs
+        )
+    )
 
 
 def _fraction_pct(table, header_rows, body):
     ctx = table["ctx"].casefold()
     width = len(header_rows[0])
-    joined = [" ".join(dict.fromkeys(r[j] for r in header_rows if r[j])).casefold() for j in range(width)]
+    joined = [
+        " ".join(dict.fromkeys(r[j] for r in header_rows if r[j])).casefold()
+        for j in range(width)
+    ]
     failures = []
-    if not WEIGHTED_CTX_RX.search(ctx) and not any(WEIGHTED_CTX_RX.search(h) for h in joined):
+    if not WEIGHTED_CTX_RX.search(ctx) and not any(
+        WEIGHTED_CTX_RX.search(h) for h in joined
+    ):
         for row in body:
             label = row[0].casefold()
             if FRACTION_ROW_SKIP_RX.search(label) or CATEGORY_RATIO_RX.search(label):
                 continue
+            row_percentages = _row_percentages(row, joined)
             for j in range(1, min(width, len(row))):
                 if CATEGORY_RATIO_RX.search(joined[j]):
                     continue
-                s = row[j]
+                s = _number_cell(row[j])
+                col_n = N_RX.search(joined[j])
+                header_n = int(col_n[1].replace(",", "")) if col_n else None
                 if m := FRACTION_PCT.match(s):
-                    k, n, p_tok, sign = int(m.group(1)), int(m.group(2)), m.group(3), m.group(4)
+                    k, n, p_tok, sign = (
+                        int(m.group(1)),
+                        int(m.group(2)),
+                        m.group(3),
+                        m.group(4),
+                    )
                 elif m := PCT_FRACTION.match(s):
-                    p_tok, sign, k, n = m.group(1), m.group(2), int(m.group(3)), int(m.group(4))
+                    p_tok, sign, k, n = (
+                        m.group(1),
+                        m.group(2),
+                        int(m.group(3)),
+                        int(m.group(4)),
+                    )
+                elif (m := COUNT_PCT.match(s)) and header_n and not row_percentages:
+                    # A smaller available-case denominator can raise a percentage.
+                    # Only a percentage below the full-arm minimum is impossible.
+                    if re.search(
+                        r"missing|available|subset|person.year|kaplan|cumulative",
+                        ctx + " " + label,
+                    ):
+                        continue
+                    k, n, p_tok, sign = int(m[1]), header_n, m[2], m[3]
+                    if (
+                        not (sign or "%" in label or "%" in joined[j])
+                        or float(p_tok) >= 100 * k / n
+                    ):
+                        continue
                 else:
                     continue
-                if not (sign or "%" in joined[j] or "%" in label):
+                if not (
+                    sign
+                    or "%" in joined[j]
+                    or "%" in label
+                    or re.search(r"n\s*/\s*n\s*\(%\)", ctx)
+                ):
                     continue
-                if not (1 <= k <= n and n >= 5):
+                if not (0 <= k <= n and n >= 5):
                     continue
                 p = float(p_tok)
                 gap = abs(100.0 * k / n - p) - _half(p_tok)
                 # Percent of the column total (n = N in the header), not of the printed denominator.
-                if (col_n := N_RX.search(joined[j])) and abs(
-                    100.0 * k / int(col_n.group(1).replace(",", "")) - p
-                ) <= _half(p_tok) + 0.05:
+                if header_n and abs(100.0 * k / header_n - p) <= _half(p_tok) + 0.05:
                     continue
                 if gap >= 1.5:
                     failures.append(
-                        dict(
-                            kind="fraction_percent",
-                            row=row[0][:80],
-                            column=joined[j][:80],
-                            cell=s,
-                            exact_pct=round(100.0 * k / n, 2),
-                            gap=round(gap, 3),
-                        )
+                        {
+                            "kind": "fraction_percent",
+                            "row": row[0][:80],
+                            "column": joined[j][:80],
+                            "cell": s,
+                            "exact_pct": round(100.0 * k / n, 2),
+                            "gap": round(gap, 3),
+                        }
                     )
     for label, cells, headers in _records(header_rows, body):
         present = [k for k in RATES if k in cells]
@@ -488,13 +657,13 @@ def _fraction_pct(table, header_rows, body):
             v, h, sign = _estimate(cells[k])
             if (sign or "%" in headers[k]) and v - h > 100.5:
                 failures.append(
-                    dict(
-                        kind="impossible_percentage",
-                        row=label[:80],
-                        metric=k,
-                        cell=cells[k],
-                        gap=round(v - 100.0, 3),
-                    )
+                    {
+                        "kind": "impossible_percentage",
+                        "row": label[:80],
+                        "metric": k,
+                        "cell": cells[k],
+                        "gap": round(v - 100.0, 3),
+                    }
                 )
     if failures:
         yield "fraction_pct_mismatch", _aggregate(failures)
@@ -516,12 +685,25 @@ def _mean_sd(cell, row_label, ctx_mean):
 def _pooled(table, header_rows, body):
     ctx = table["ctx"].casefold()
     width = len(header_rows[0])
-    joined = [" ".join(dict.fromkeys(r[j] for r in header_rows if r[j])).casefold() for j in range(width)]
-    totals = [j for j in range(1, width) if TOTAL_RX.search(joined[j]) and not GROUP_EXCLUDE_RX.search(joined[j])]
-    if len(totals) != 1 or any(re.search(r"\b(?:missing|excluded|unknown|not reported)\b", h) for h in joined):
+    joined = [
+        " ".join(dict.fromkeys(r[j] for r in header_rows if r[j])).casefold()
+        for j in range(width)
+    ]
+    totals = [
+        j
+        for j in range(1, width)
+        if TOTAL_RX.search(joined[j]) and not GROUP_EXCLUDE_RX.search(joined[j])
+    ]
+    if len(totals) != 1 or any(
+        re.search(r"\b(?:missing|excluded|unknown|not reported)\b", h) for h in joined
+    ):
         return
     t = totals[0]
-    groups = [j for j in range(1, width) if j != t and joined[j] and not GROUP_EXCLUDE_RX.search(joined[j])]
+    groups = [
+        j
+        for j in range(1, width)
+        if j != t and joined[j] and not GROUP_EXCLUDE_RX.search(joined[j])
+    ]
     if len(groups) != 2:
         return
     ns = [N_RX.search(joined[j]) for j in (t, *groups)]
@@ -548,13 +730,13 @@ def _pooled(table, header_rows, body):
         margin = 0.5 + 0.02 * abs(va - vb)
         if outside > margin:
             failures.append(
-                dict(
-                    kind="mean_outside",
-                    row=row[0][:80],
-                    total=row[t],
-                    groups=[row[groups[0]], row[groups[1]]],
-                    gap=round(outside - margin, 4),
-                )
+                {
+                    "kind": "mean_outside",
+                    "row": row[0][:80],
+                    "total": row[t],
+                    "groups": [row[groups[0]], row[groups[1]]],
+                    "gap": round(outside - margin, 4),
+                }
             )
             continue
         if se_table or SE_RX.search(label):
@@ -563,27 +745,33 @@ def _pooled(table, header_rows, body):
         sd_min_lo = min(float(sa) - _half(sa), float(sb) - _half(sb))
         if sd_min_lo > 0 and sd_t_hi < 0.8 * sd_min_lo:
             failures.append(
-                dict(
-                    kind="sd_below_groups",
-                    row=row[0][:80],
-                    total=row[t],
-                    groups=[row[groups[0]], row[groups[1]]],
-                    gap=round(1 - sd_t_hi / sd_min_lo, 4),
-                )
+                {
+                    "kind": "sd_below_groups",
+                    "row": row[0][:80],
+                    "total": row[t],
+                    "groups": [row[groups[0]], row[groups[1]]],
+                    "gap": round(1 - sd_t_hi / sd_min_lo, 4),
+                }
             )
     if failures:
-        yield "pooled_outside_subgroups", dict(
-            _aggregate(failures),
-            columns=dict(total=joined[t][:80], groups=[joined[g][:80] for g in groups]),
+        yield (
+            "pooled_outside_subgroups",
+            dict(
+                _aggregate(failures),
+                columns={
+                    "total": joined[t][:80],
+                    "groups": [joined[g][:80] for g in groups],
+                },
+            ),
         )
 
 
 def _aggregate(failures):
     worst = sorted(failures, key=lambda f: -f["gap"])
-    return dict(n_failed=len(failures), worst_gap=worst[0]["gap"], rows=worst[:10])
+    return {"n_failed": len(failures), "worst_gap": worst[0]["gap"], "rows": worst[:10]}
 
 
-DETECTORS = (_youden, _lr, _tp_counts, _fraction_pct, _pooled)
+DETECTORS = (_youden, _lr, _tp_counts, _fraction_pct, _arm_sums, _pooled)
 
 
 def scan_xml(xml_path) -> list[dict]:
@@ -622,6 +810,9 @@ def scan_xml(xml_path) -> list[dict]:
                     )
             except Exception as exc:  # noqa: BLE001 -- isolate each detector and table
                 LOG.warning(
-                    "Skipping v7 %s at %s (%s)", detector.__name__, table["xpath"], type(exc).__name__
+                    "Skipping v7 %s at %s (%s)",
+                    detector.__name__,
+                    table["xpath"],
+                    type(exc).__name__,
                 )
     return hits
