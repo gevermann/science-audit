@@ -58,7 +58,6 @@ export function Seed({ progress }: { progress: number }) {
         const travel = clamp((progress - start - 0.024) / 0.07)
         const arrival = 1 - (1 - clamp((progress - start - 0.065) / 0.03)) ** 3
         const checked = clamp((progress - start - 0.095) / 0.024)
-        const color = cycle === 100 ? orange : teal
         return (
           <g key={cycle}>
             <text x="57" y={y} textAnchor="end" fill={muted}>{cycle}</text>
@@ -71,15 +70,15 @@ export function Seed({ progress }: { progress: number }) {
                 strokeDasharray="0.2 1" strokeDashoffset={0.2 - travel * 1.2}
               />
             )}
-            <g opacity={arrival} fill={color}>
+            <g opacity={arrival} fill={teal}>
               <text x={211 + 23 * (1 - arrival)} y={y} fontWeight="500">
                 {generated.slice(0, paper.length)}
                 <tspan fill={muted}>{generated.slice(paper.length)}</tspan>
               </text>
-              {cycle === 100 ? (
+              {generated.length > paper.length ? (
                 <text x="301" y={y} fontSize="19" opacity={checked}>≈</text>
               ) : (
-                <path d={`M302 ${y - 5} l4 4 8 -9`} fill="none" stroke={color} strokeWidth="2"
+                <path d={`M302 ${y - 5} l4 4 8 -9`} fill="none" stroke={teal} strokeWidth="2"
                   pathLength={1} strokeDasharray="1" strokeDashoffset={1 - checked} />
               )}
             </g>
@@ -88,12 +87,11 @@ export function Seed({ progress }: { progress: number }) {
       })}
       <g strokeWidth="2">
         <path stroke="#dcd5ca" d={allTicks} />
-        <path stroke={teal} d={ticks.slice(0, Math.min(count, 99)).join('')} />
-        {complete && <path stroke={orange} d={ticks[99]} />}
+        <path stroke={teal} d={ticks.slice(0, count).join('')} />
       </g>
       <text x="20" y="226" fontFamily='"DM Sans", sans-serif' fontSize="14" fontWeight="600">
         {complete ? (
-          <><tspan fill={teal}>99 match at five decimals</tspan><tspan fill={orange}> · 1 at three</tspan></>
+          <tspan fill={teal}>99 match at five decimals · 1 at three</tspan>
         ) : count ? (
           `${count} / 100 cycles checked`
         ) : (

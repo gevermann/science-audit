@@ -1,0 +1,98 @@
+# Creating an animated featured finding
+
+Choose one comparison the reader can verify by eye. Sketch its **last frame first**. A reader who sees only that frame should be able to point to the two things being compared, see the result and understand any exception. Then work backward to the minimum set of movements that explain how the audit got there.
+
+## Pick and verify the evidence
+
+1. Open the full finding and its paper. Prefer a consequential result where the discrepancy is legible on a phone. Look for a check a reader can repeat, such as regenerating a column, aligning two traces or reconstructing one spreadsheet cell. Use the paper's influence to break ties.
+2. Read the verification method, the reviewer's counterchecks, the figure caption and any notices. A shared control, rounding rule or documented simulation can change the meaning of an apparent match. Describe the discrepancy without attributing intent.
+3. Download the original workbook or figure linked from the audit. Match its SHA-256 against the source digest in the verification script. Verify the **whole** claim independently, including row order, units, blanks and precision. Only then select representative rows for display. Record the finding ID, source, sheet and ranges in the component. Keep raw files outside the repository.
+
+For example, retrieve the record for [finding 3944](https://audit.science/finding/3944) with a read-only request. Inspect the script before using any of its code.
+
+```sh
+curl -fsS https://audit.science/rpc/findings.get \
+  -H 'Content-Type: application/json' -d '{"id":3944}' |
+  jq '{paper: .paper.pmcid, finding: (.finding | {
+    effective_verdict, effective_severity, evidence_json, verification_script, verification_output
+  })}'
+```
+
+This check regenerates the seed example. Save it as a temporary Python file and run it with `uv run --with openpyxl python check.py`. Seed the generator once, then draw in order. Reseeding inside the loop repeats the first number.
+
+```python
+import hashlib, io, random, urllib.request
+from openpyxl import load_workbook
+
+url = "https://pmc-oa-opendata.s3.amazonaws.com/PMC11775347.1/41467_2025_56566_MOESM5_ESM.xlsx"
+with urllib.request.urlopen(url, timeout=60) as response:
+    data = response.read()
+assert hashlib.sha256(data).hexdigest() == "03d32e3defe922cc9d4d26c635912dc94f96b97ef054fefffd0f316f05c9a57b"
+sheet = load_workbook(io.BytesIO(data), read_only=True)["Fig. 3"]
+rng = random.Random(42)
+for cycle, (index, value) in enumerate(sheet["V3:W102"], start=1):
+    assert index.value == cycle
+    draw = rng.uniform(23.7, 25.5)
+    precision = 5 if cycle <= 99 else 3
+    assert value.value == round(draw, precision)
+    if cycle == 100:
+        assert value.value != round(draw, 5)
+    if cycle in (1, 2, 3, 99, 100):
+        print(cycle, f"{value.value:.{precision}f}", f"{draw:.5f}")
+assert cycle == 100
+```
+
+The last line reads `100 25.249 25.24940`. The published value agrees to three decimal places. Keep the matching prefix green, the extra `40` gray and the ≈ sign visible. For another dataset, verify rounding numerically before highlighting digits. Rounding can carry into an earlier digit, so slicing a string alone cannot establish agreement.
+
+## Storyboard the comparison
+
+| Example | Opening | What moves | Held result |
+| --- | --- | --- | --- |
+| [Seed](Seed.tsx) · [3944](https://audit.science/finding/3944) | Python call above the published readings, with an empty output column | Follow the first three draws into their rows. Compress the middle using actual samples and a 100-mark counter. Slow down for rows 99 and 100. | Both columns remain visible. The caption distinguishes 99 matches at five decimals from one at three. |
+| [Curves](Curves.tsx) · [3477](https://audit.science/finding/3477) | Two labeled source traces, plotted separately on the same wavelength scale | Align the axes, then sweep through the pairs. Use both stroke colors so one line cannot hide the other. | All 365 pairs coincide. These traces come from the spreadsheet. The published Figure 4b shows different curves. |
+| [Formula](Formula.tsx) · [1043](https://audit.science/finding/1043) | Three cells from the aged-mouse sheet and one target value | Move the inputs into the fraction. Reveal the calculated value beside the target. | Both read 1,411.37. The animation shows one example of step one. The caption explains that the full reconstruction of 6,396 values takes two steps. |
+
+Keep the reference values still. Move the generated value, the comparison trace or the calculation into place so readers can follow it without losing their reference. Give the eye one task at a time. If the middle is repetitive, show a few real examples, preserve the count, and spend the remaining time on the exception. Write a short title and a sentence that explains what the paper reports and what the check found.
+
+## Implement a scene
+
+Add a named export matching its filename in this directory. A scene is a pure function of `progress` from 0 through 1. This lets pause, replay, frame inspection and reduced motion all use the same code. For example, this scaffold moves a calculated value into place.
+
+```tsx
+export function Example({ progress }: { progress: number }) {
+  const t = Math.max(0, Math.min(1, (progress - 0.25) / 0.4))
+  const travel = t * t * (3 - 2 * t)
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label="The calculated and published values both equal 1,411.37.">
+      <text x="20" y="36">Published</text>
+      <text x="200" y="36">Calculated</text>
+      <g fontFamily="IBM Plex Mono, monospace" fontSize="16">
+        <text x="20" y="70">1,411.37</text>
+        <text x="200" y={150 - travel * 80} fill="#007267">1,411.37</text>
+      </g>
+    </svg>
+  )
+}
+```
+
+- Use the existing ivory panel and leave about 20 SVG units at the edges. Set labels in DM Sans and aligned numbers in IBM Plex Mono. Start around 14 units for body text. Use dark ink for source values, orange for the operation, teal for agreement and muted gray for extra precision. Pair color with text, a count or a symbol.
+- Give each phase a bounded interval. The scaffold starts at 25%, eases into place over 40% and holds from 65%. Keep final labels readable at `progress=1`. Compute fixed paths and samples outside the component. Use React `useId()` for SVG clip paths. Avoid timers, independent animation loops, random draws during render and network requests inside scenes.
+- Replace one of the three entries in [FeaturedFindings.tsx](FeaturedFindings.tsx). Import the scene and set its finding ID, exact PMCID, journal, title, summary and `Scene: memo(Example)`. The order controls playback. The parent gets the year and status from the API, handles links and hides unavailable, mismatched, corrected, retracted, flagged or no-longer-eligible records. Keep those checks intact.
+- The parent runs one 5.4-second animation at a time when at least 65% of its panel is visible. Completed scenes hold their results. Hover replays a finished scene. Reduced motion starts at the end and allows explicit replay. Keep controls in the parent.
+
+## Check the frames and the page
+
+From `web/`, generate a static contact sheet with the [frame tool](../../../scripts/featured-frames.mjs). It imports the actual TSX component through Vite and renders it at the requested fractions. It needs no server or database. Omit the fractions for six default frames.
+
+```sh
+pnpm install --frozen-lockfile
+node scripts/featured-frames.mjs Seed 0 0.12 0.50 0.81 0.90 1 > /tmp/seed.html
+node scripts/featured-frames.mjs Curves > /tmp/curves.html
+pnpm build
+node --test tests/*.test.mjs
+```
+
+Open the generated HTML. Inspect the first and last frames and the moments just before and after each handoff. Look for overlapping text, clipped lines, implausible jumps, mismatched counts and misleading precision. Compare the held result with the source check.
+
+Finally test the homepage at 1280 and 390 pixels wide. Watch the full sequence, pause midway, replay by hover and keyboard, scroll quickly past a panel, then enable reduced motion. Check that each card opens the intended finding, that the caption agrees with the full evidence and that an unavailable or corrected record disappears without blocking the other cards.
