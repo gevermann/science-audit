@@ -8,6 +8,8 @@ from defusedxml import ElementTree as ET
 from scipy.special import betaincinv
 
 METRICS = ("sensitivity", "specificity", "ppv", "npv")
+SEG_METRICS = ("dice", "iou", "f1", "precision", "recall")
+ALL_TRIGGER_METRICS = (*METRICS, *SEG_METRICS)
 NUMBER = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)"
 DASHES = str.maketrans({c: "-" for c in "−–—‐"})
 GROUPED = re.compile(r"\b\d{1,3}(?:,\d{3})+\b")
@@ -144,7 +146,7 @@ def check(row):
 
 def header(s):
     s = " ".join((s or "").lower().split())
-    if re.search(r"balanced|auc|auroc|f[ -]?1\b|youden|kappa|κ|area under", s):
+    if re.search(r"balanced|auc|auroc|youden|kappa|κ|area under", s):
         return s
     if LEVEL.fullmatch(s.strip("()[]")):
         return "ci"
@@ -179,6 +181,29 @@ def header(s):
         "negative predictive value": "npv",
         "threshold": "cutoff",
         "cut-off": "cutoff",
+        "dsc": "dice",
+        "mdice": "dice",
+        "mean dice": "dice",
+        "dice score": "dice",
+        "dice coefficient": "dice",
+        "dice similarity": "dice",
+        "dice similarity coefficient": "dice",
+        "miou": "iou",
+        "mean iou": "iou",
+        "jaccard": "iou",
+        "jaccard index": "iou",
+        "intersection over union": "iou",
+        "f1-score": "f1",
+        "f1 score": "f1",
+        "f-1": "f1",
+        "f-1 score": "f1",
+        "f-score": "f1",
+        "f-measure": "f1",
+        "macro f1": "f1",
+        "macro-f1": "f1",
+        "weighted f1": "f1",
+        "prec": "precision",
+        "rec": "recall",
     }.get(s, s)
 
 
@@ -187,7 +212,9 @@ def tables(path):
         with pymupdf.open(path) as doc:
             for i, page in enumerate(doc):
                 if not re.search(
-                    "sensitivity|specificity|PPV|NPV", page.get_text(), re.IGNORECASE
+                    "sensitivity|specificity|PPV|NPV|Dice|IoU|Jaccard|F1",
+                    page.get_text(),
+                    re.IGNORECASE,
                 ):
                     continue
                 for table in page.find_tables().tables:
@@ -551,23 +578,63 @@ def full_cohort(row, headers, caption):
             yield best[1]
 
 
-def scan(path):
+def seg_and_f1_checks(row, headers):
+    """Deterministic inequalities that hold even under macro/weighted averaging."""
+    def parse(k):
+        if k not in row or not row[k]:
+            return None
+        return metric(row[k], "%" in LEVEL.sub("", headers.get(k, "")))
+
+    dice_m, iou_m = parse("dice"), parse("iou")
+    if dice_m and iou_m:
+        dice, dtol = dice_m[0][0], dice_m[1][0]
+        iou, itol = iou_m[0][0], iou_m[1][0]
+        # Pointwise Dice = 2*IoU/(1+IoU) >= IoU on [0,1], so even macro mDice >= mIoU always.
+        if iou - itol > dice + dtol + 0.005:
+            yield {
+                "rule": "iou_exceeds_dice",
+                "iou": round(iou, 6),
+                "dice": round(dice, 6),
+                "gap": round(iou - dice, 6),
+            }
+
+    f1_m = parse("f1")
+    prec_m = parse("precision") or parse("ppv")
+    rec_m = parse("recall") or parse("sensitivity")
+    if f1_m and prec_m and rec_m:
+        f1, ftol = f1_m[0][0], f1_m[1][0]
+        p = min(1.0, prec_m[0][0] + prec_m[1][0])
+        r = min(1.0, rec_m[0][0] + rec_m[1][0])
+        # By concavity of harmonic mean (Jensen), micro, macro, and weighted F1 <= 2PR/(P+R).
+        upper = (2 * p * r / (p + r)) if (p + r) > 0 else 0.0
+        if f1 - ftol > upper + 0.01:
+            yield {
+                "rule": "f1_exceeds_harmonic_bound",
+                "f1": round(f1, 6),
+                "precision": round(prec_m[0][0], 6),
+                "recall": round(rec_m[0][0], 6),
+                "upper_bound": round(upper, 6),
+                "gap": round(f1 - upper, 6),
+            }
+
+
+def scan(path, *, segmentation_only=False):
     hits = []
     for idx, rows, caption in tables(path):
         if not rows:
             continue
         if len(rows) > 1 and len(rows[0]) == 1 and len(rows[1]) > 1:
             caption += " " + (rows.pop(0)[0] or "")
-        if not set(map(header, rows[0])).intersection(METRICS):
+        if not set(map(header, rows[0])).intersection(ALL_TRIGGER_METRICS):
             rows = list(zip(*rows))
         if not rows:
             continue
         keys = list(map(header, rows[0]))
         headers = {k: v or "" for k, v in zip(keys, rows[0])}
-        if not set(keys).intersection(METRICS) or any(
+        if not set(keys).intersection(ALL_TRIGGER_METRICS) or any(
             keys.count(k) > 1
             for k in (
-                *METRICS,
+                *ALL_TRIGGER_METRICS,
                 "n",
                 "cases",
                 "controls",
@@ -599,8 +666,13 @@ def scan(path):
                 "row_number": number,
                 "row": row,
             }
-            for rule in check(row):
-                hits.append(dict(evidence, rule=rule))
+            if not segmentation_only:
+                for rule in check(row):
+                    hits.append(dict(evidence, rule=rule))
+            for hit in seg_and_f1_checks(row, headers):
+                hits.append(dict(evidence, **hit))
+            if segmentation_only:
+                continue
             if hit := accuracy(row, headers):
                 hits.append(dict(evidence, **hit))
             if tuple(values) in distinct:

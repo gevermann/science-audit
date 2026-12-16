@@ -15,13 +15,64 @@ use std::{
 
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)[ACGTU]{17,80}").unwrap());
 static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:(?:si|sh)(?:rna)?[- ]?)?(?:nc|scrambl(?:e|ed)|negative control|non[- ]?targeting)\b").unwrap()
+    Regex::new(r"(?i)\b(?:(?:si|sh|sg)(?:rna)?[- ]?)?(?:nc|ntc|ctrl|neg\.?\s*ctrl|scrambl(?:e|ed)|negative control|non[- ]?targeting)\b|\b(?:sh|si)nt\b").unwrap()
+});
+// Outside a table, a control mentioned elsewhere in the paragraph does not
+// label the next sequence. Allow only strand annotations between them.
+static ATTACHED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^[\s:=(,–-]*(?:(?:siRNA|shRNA|sequence|sense|antisense|forward|reverse)\b[\s:=(,–-]*)*(?:5[’′'-]*\s*)?$").unwrap()
 });
 static TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i:\b(?:si|sh)(?:rna|[-#]))|\b(?:si|sh)[A-Z]{2}").unwrap());
-static SYMBOL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(?:sh|si)?[A-Z][A-Z0-9]{1,14}(?:-[A-Z0-9]+)?\b").unwrap());
-static LOOP: LazyLock<Regex> = LazyLock::new(|| Regex::new("CTCGAG|TTCAAGAGA|TCAAGAG").unwrap());
+static SYMBOL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:sh|si|h)?(?:Drp1|[A-Z][A-Z0-9]{1,14}(?:-[A-Z0-9]+)?)\b").unwrap()
+});
+static LOOP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("CTCGAG|TTCAAGAGA|TCAAGAG|AAGTTCTCT|TCTCTTGAA|CTTCCTGTCAGA").unwrap()
+});
+static GENOMIC_CTX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:promoter|chip|chromatin\s+immunoprecipitation|binding\s+site|enhancer|mutagenesis|site[- ]directed|quik?k?change|exon\s*\d+|ex\.\s*\d+)\b",
+    )
+    .unwrap()
+});
+
+fn is_alias_pair(claimed: &str, matched: &str) -> bool {
+    matches!(
+        (claimed, matched),
+        ("ACAT1", "SOAT1")
+            | ("SOAT1", "ACAT1")
+            | ("LAT2", "SLC7A8")
+            | ("SLC7A8", "LAT2")
+            | ("PGC", "PPARGC1A")
+            | ("PGC-1", "PPARGC1A")
+            | ("SRA1", "MSR1")
+            | ("SR-A1", "MSR1")
+            | ("FAS", "FASN")
+    )
+}
+
+fn canonical_symbol(raw: &str) -> String {
+    let trimmed = raw
+        .trim_start_matches("sh")
+        .trim_start_matches("si")
+        .trim_end_matches("-F")
+        .trim_end_matches("-R");
+    let stripped = if trimmed.starts_with('h')
+        && trimmed.len() >= 3
+        && trimmed.as_bytes()[1].is_ascii_uppercase()
+    {
+        &trimmed[1..]
+    } else {
+        trimmed
+    };
+    let upper = stripped.to_ascii_uppercase();
+    match upper.as_str() {
+        "DRP1" | "DRP-1" => "DNM1L".to_owned(),
+        "HRS" | "HGS" => "HGS".to_owned(),
+        _ => upper,
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub enum Kind {
@@ -56,8 +107,10 @@ fn stem(s: &str) -> Option<String> {
             let start = m.start() - n;
             let arm = &s[start..m.start()];
             let tail = &s[m.end() + n..];
-            if matches!(&s[..start], "" | "CCGG" | "GATCC" | "TCGAG")
-                && s[m.end()..m.end() + n] == rc(arm)
+            if matches!(
+                &s[..start],
+                "" | "CCGG" | "GATCC" | "GATCCCC" | "TCGAG" | "CACC" | "ACCG" | "TTTG"
+            ) && s[m.end()..m.end() + n] == rc(arm)
                 && (tail.is_empty() || (tail.starts_with("TTT") && tail.len() <= 12))
             {
                 candidates.insert(arm.to_owned());
@@ -69,9 +122,29 @@ fn stem(s: &str) -> Option<String> {
 fn group(s: &str, table: bool) -> Option<Claim> {
     let mut matches = WORD.find_iter(s);
     let first = matches.next()?;
-    let label = &s[..first.start()];
-    let control = CONTROL.is_match(label);
+    let raw_label = &s[..first.start()];
+    // In prose (non-table), restrict label lookup to the current sentence so
+    // "normalized to GAPDH. Primers were: E-cadherin: 5'-..." never bleeds GAPDH.
+    let label = if !table {
+        raw_label
+            .rsplit_once(". ")
+            .map(|(_, tail)| tail)
+            .unwrap_or(raw_label)
+    } else {
+        raw_label
+    };
+    let control = if table {
+        CONTROL.is_match(label)
+            || (!WORD.is_match(&s[first.end()..]) && CONTROL.is_match(&s[first.end()..]))
+    } else {
+        CONTROL
+            .find_iter(label)
+            .any(|m| ATTACHED.is_match(&label[m.end()..]))
+    };
     let duplex = TAG.is_match(label) || control;
+    if !duplex && (GENOMIC_CTX.is_match(label) || (!table && GENOMIC_CTX.is_match(s))) {
+        return None;
+    }
     let normalize = |m: regex::Match| m.as_str().to_ascii_uppercase().replace('U', "T");
     let mut seq = normalize(first);
     let (kind, words) = if duplex {
@@ -98,7 +171,7 @@ fn group(s: &str, table: bool) -> Option<Claim> {
         let second = matches.next()?;
         if matches.next().is_some()
             || (!table
-                && !["primer", "forward", "fw:"]
+                && !["primer", "forward", "fw:", "sense", "upstream"]
                     .iter()
                     .any(|k| label.to_lowercase().contains(k)))
         {
@@ -109,18 +182,15 @@ fn group(s: &str, table: bool) -> Option<Claim> {
     let label = if control {
         "control".into()
     } else {
+        static HRS: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\b(?:si|sh)?(?:Hrs|HRS|Hgs)\b").unwrap());
+        let canonical = HRS.replace_all(label, "HGS");
         let names = SYMBOL
-            .find_iter(label)
-            .map(|m| {
-                m.as_str()
-                    .trim_start_matches("sh")
-                    .trim_start_matches("si")
-                    .trim_end_matches("-F")
-                    .trim_end_matches("-R")
-            })
-            .filter(|&s| {
+            .find_iter(&canonical)
+            .map(|m| canonical_symbol(m.as_str()))
+            .filter(|s| {
                 !matches!(
-                    s,
+                    s.as_str(),
                     "RNA"
                         | "DNA"
                         | "PCR"
@@ -133,9 +203,44 @@ fn group(s: &str, table: bool) -> Option<Claim> {
                         | "NC"
                         | "MRNA"
                         | "CDNA"
+                        | "F5"
+                        | "GC"
+                        | "CP"
+                        | "MAX"
+                        | "RPE"
+                        | "U6"
+                        | "CFP"
+                        | "GFP"
+                        | "YFP"
+                        | "RFP"
+                        | "DAPI"
+                        | "HP"
+                        | "HC1"
+                        | "HC4"
+                        | "HC8"
+                        | "AGA"
+                        | "FBS"
+                        | "PBS"
+                        | "BSA"
+                        | "DMSO"
+                        | "DMEM"
+                        | "RPMI"
+                        | "EDTA"
+                        | "SDS"
+                        | "PAGE"
+                        | "PVDF"
+                        | "TBST"
+                        | "SYBR"
+                        | "TAQ"
+                        | "CTR"
+                        | "CTRL"
+                        | "WT"
+                        | "KO"
+                        | "KD"
+                        | "OE"
                 )
             });
-        names.last()?.to_owned()
+        names.last()?
     };
     Some(Claim { kind, label, words })
 }
@@ -157,6 +262,7 @@ pub fn extract(article: &Article) -> Vec<Claim> {
                 } else if let Some(f) = pending.take()
                     && (lower.contains("reverse") || lower.contains("-r "))
                     && let Some(c) = group(&format!("{f} {s}"), true)
+                    && c.kind == Kind::PrimerPair
                 {
                     claims.push(c)
                 }
@@ -264,6 +370,9 @@ pub fn audit(claims: &[Claim], input: impl Read) -> Result<Vec<(usize, Finding)>
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| anyhow::anyhow!("expected GENCODE transcript FASTA headers"))?
                 .to_uppercase();
+            if gene == "HRS" {
+                gene = "HGS".into();
+            }
             known.insert(gene.clone());
         } else {
             seq.extend(line.trim().bytes().map(|c| c.to_ascii_uppercase()))
@@ -278,12 +387,68 @@ pub fn audit(claims: &[Claim], input: impl Read) -> Result<Vec<(usize, Finding)>
         {
             continue;
         }
+        let matched = e.genes.first().unwrap();
+        if c.kind != Kind::NegativeControl && is_alias_pair(&c.label, matched) {
+            continue;
+        }
         let rule = match c.kind {
             Kind::PrimerPair => "wrong_gene_primers",
             Kind::Knockdown => "wrong_gene_knockdown",
             Kind::NegativeControl => "gene_targeting_control",
         };
-        result.push((i,Finding::new(rule,Tier::High,json!({"claimed":c.label,"matched_gene":e.genes.first(),"reference":"GENCODE human v47","claim_index":i}))))
+        result.push((i,Finding::new(rule,Tier::High,json!({"claimed":c.label,"matched_gene":matched,"reference":"GENCODE human v47","claim_index":i}))))
+    }
+
+    // Intra-paper verbatim oligo duplication across two distinct valid gene symbols (v5)
+    let mut seq_owners: HashMap<String, Vec<(usize, String)>> = HashMap::new();
+    for (i, c) in claims.iter().enumerate() {
+        if c.kind == Kind::NegativeControl || !known.contains(&c.label) {
+            continue;
+        }
+        for w in &c.words {
+            if w.len() < 18 {
+                continue;
+            }
+            let canon = w.clone().min(rc(w));
+            seq_owners.entry(canon).or_default().push((i, c.label.clone()));
+        }
+    }
+    let mut reported_dup_pairs: HashSet<(String, String)> = HashSet::new();
+    for (seq_canon, owners) in seq_owners {
+        let mut distinct_genes: Vec<(usize, String)> = vec![];
+        for (idx, g) in owners {
+            if !distinct_genes.iter().any(|(_, seen_g)| seen_g == &g) {
+                distinct_genes.push((idx, g));
+            }
+        }
+        if distinct_genes.len() < 2 {
+            continue;
+        }
+        let (idx_a, ref gene_a) = distinct_genes[0];
+        let (idx_b, ref gene_b) = distinct_genes[1];
+        if is_alias_pair(gene_a, gene_b) {
+            continue;
+        }
+        let pair_key = if gene_a < gene_b {
+            (gene_a.clone(), gene_b.clone())
+        } else {
+            (gene_b.clone(), gene_a.clone())
+        };
+        if reported_dup_pairs.insert(pair_key) {
+            result.push((
+                idx_a,
+                Finding::new(
+                    "duplicate_reagent_sequence",
+                    Tier::High,
+                    json!({
+                        "gene_a": gene_a,
+                        "gene_b": gene_b,
+                        "sequence": seq_canon,
+                        "claim_indices": [idx_a, idx_b],
+                    }),
+                ),
+            ));
+        }
     }
     Ok(result)
 }
@@ -339,6 +504,45 @@ mod tests {
             .is_empty()
         )
     }
+    #[test]
+    fn v5_parser_guards_and_duplicate_oligo() {
+        // 1. Previous-sentence bleed: GAPDH in prior sentence must not bind to BETA primers
+        let prose = format!(
+            "<article><p>Normalized to GAPDH. Primers used were forward 5'-{A}-3' and reverse 5'-{B}-3'.</p></article>"
+        );
+        let parsed = crate::stats_closure::parse(prose.as_bytes()).unwrap();
+        assert!(extract(&parsed).is_empty());
+
+        // 2. Promoter / ChIP genomic PCR suppressed
+        let chip = format!(
+            "<article><p>Primers for the ALPHA promoter ChIP binding site: forward {A} and reverse {B}.</p></article>"
+        );
+        assert!(extract(&crate::stats_closure::parse(chip.as_bytes()).unwrap()).is_empty());
+
+        // 3. Alias suppression (ACAT1 <-> SOAT1)
+        let ref_alias = format!(
+            ">tx|1|||tx|ACAT1|\n{}\n>ty|2|||ty|SOAT1|\n{A}{}{rev}\n",
+            "C".repeat(90),
+            "G".repeat(40),
+            rev = rc(B)
+        );
+        let alias_claims = claims(&format!("ACAT1 {A} {B}"));
+        assert!(audit(&alias_claims, ref_alias.as_bytes()).unwrap().is_empty());
+
+        // 4. Intra-paper verbatim oligo duplication across two distinct valid genes (#3634 pattern)
+        let dup_xml = format!(
+            "<table><tr><td>ALPHA {A} {B}</td></tr><tr><td>BETA {A} {B}</td></tr></table>"
+        );
+        let dup_claims = extract(&crate::stats_closure::parse(dup_xml.as_bytes()).unwrap());
+        let dup_hits = audit(&dup_claims, reference(40).as_bytes()).unwrap();
+        assert!(dup_hits.iter().any(|(_, f)| f.rule == "duplicate_reagent_sequence"));
+
+        // 5. hDrp1 canonicalization -> DNM1L (#3658 pattern)
+        let drp = claims(&format!("siRNA hDrp1 {A}"));
+        assert_eq!(drp.len(), 1);
+        assert_eq!(drp[0].label, "DNM1L");
+    }
+
     #[test]
     fn real_xml() {
         let p = crate::fixture("PMC8186082/PMC8186082.1.xml");

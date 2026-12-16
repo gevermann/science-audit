@@ -68,7 +68,7 @@ def get(session, url, **params):
                 params=params,
                 timeout=30,
                 headers={
-                    "User-Agent": "ScienceAudit/1.0 (bibliometric research; https://science.mbuffett.com)"
+                    "User-Agent": "ScienceAudit/1.0 (bibliometric research; https://audit.science)"
                 },
             )
             r.raise_for_status()

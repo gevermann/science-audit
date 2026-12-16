@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 
 PUBPEER = "https://pubpeer.com/v3/publications?devkey=ScienceAudit"
 CROSSREF = "https://api.crossref.org/works/"
-HEADERS = {"User-Agent": "ScienceAudit/2.0 (https://science.mbuffett.com)"}
+HEADERS = {"User-Agent": "ScienceAudit/2.0 (https://audit.science)"}
 # Known discussion used as a positive control for each batch.
 CONTROL = "10.1038/s41419-019-1320-z"
 

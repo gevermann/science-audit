@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Deploy Academic Review (academicreview.mbuffett.com) to Google Cloud Run.
+# Deploy Science Audit (audit.science) to Google Cloud Run.
 # Usage:
 #   GCP_PROJECT=your-gcp-project-id ./scripts/deploy_gcp.sh [region]
 
 PROJECT_ID="${GCP_PROJECT:-$(gcloud config get-value project 2>/dev/null || true)}"
 REGION="${1:-us-central1}"
 SERVICE_NAME="academicreview"
-CUSTOM_DOMAIN="science.mbuffett.com"
+CUSTOM_DOMAIN="${CUSTOM_DOMAIN:-audit.science}"
 
 if [[ -z "${PROJECT_ID}" ]]; then
   echo "Error: set GCP_PROJECT=<your-project-id> or run 'gcloud config set project <id>'" >&2

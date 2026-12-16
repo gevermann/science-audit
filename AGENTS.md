@@ -1,0 +1,158 @@
+# AGENTS.md — Science Audit (`audit.science`)
+
+Welcome to **Science Audit** (`https://audit.science`). This file defines the project's mission, editorial and scientific standards, architecture, operational workflows, and how to inspect live production status safely.
+
+---
+
+## 1. Mission & Product Intent
+
+Science Audit is an automated, reproducible post-publication scientific forensics platform and public verification workbench.
+
+**What we are optimizing for:**
+- **Zero-false-positive credibility over raw volume.** Every public finding must be mathematically or visually reproducible from primary source files (PMC XML, publisher Source Data `.xlsx`/`.csv`, PDF vector objects, high-res figures, or genomic references like GENCODE).
+- **Plain, factual, non-accusatory tone.** State exact numbers, formulas, PRNG seeds, or image overlaps plainly. **Never accuse authors of fraud, fabrication, or intent.** Let the verifiable evidence speak for itself, and always check for and link any published Correction, Erratum, Expression of Concern, or Retraction.
+- **Readable for non-specialists AND verifiable for domain experts.** Every confirmed finding ships with:
+  - Plain-English `lay_title`, `lay_summary`, `lay_what_happened`, `lay_why_it_matters`,
+  - A structured `evidence_json.reader_brief` with a native visual (`StructuredVisual` table/bar/comparison) or clean unannotated side-by-side crops (`ImageComparator`),
+  - A deterministic `verification_script` + `verification_output` so anyone can re-run the check.
+- **Broad, generalizable detectors.** When a real-world case reveals a blind spot (e.g., unequal-length scaled columns, affine-transformed/appended PRNG streams, or publisher-hosted `.xlsx` files missing from NIHMS deposits), fix the **entire class of anomaly** across the literature rather than overfitting to one paper.
+- **Maximize free public corpus coverage.** Audit across all `$0` public sources — PMC Open Access, NIH Author Manuscripts (`pmc-oa-opendata` S3), publisher-hosted open Source Data (`static-content.springer.com`, `cdn.elifesciences.org`, PLOS), and open data repositories (Dryad, Zenodo, Figshare, OSF, Dataverse) — prioritizing recent flagship papers (2024–2026) and `>10` citation papers first.
+
+---
+
+## 2. Quick Status & Prod DB Access
+
+Local connection settings live in `.env.local` (gitignored — **never print or commit its contents**). All Python scripts load `DATABASE_URL` and optional GCP/GCS vars automatically via [`scripts/audit_db.py`](scripts/audit_db.py).
+
+### Check live project status (start here!)
+```bash
+uv run scripts/project_status.py          # Human-readable live dashboard
+uv run scripts/project_status.py --json   # Structured JSON
+```
+This prints:
+- Confirmed findings by severity & `under_review` backlog
+- Completeness gaps (`missing_reader_brief`, `missing_lay_copy`, `missing_impact_grade`, `missing_pubpeer_check`)
+- Corpus coverage across `grade_s_candidates` (`scanned`, `pending`, `v5_done`, `v6_done`)
+- Unreviewed `scanner_hits` queue (`status = 'new'`) ranked by Grade S / Grade A priority
+
+### Run strict database invariant checks (mandatory after ANY DB write!)
+```bash
+uv run scripts/check_db_invariants.py --strict
+```
+Must return **0 errors** (and **0 warnings** except known pre-existing stale batch leases if any).
+
+### Direct read-only SQL checks
+Use `scripts/audit_db.py` (invoke with `uv run --with 'psycopg[binary]' python -c "..."`):
+```python
+import sys; sys.path.insert(0, "scripts")
+from audit_db import connect
+with connect() as conn:
+    rows = conn.execute("SELECT COUNT(*) FROM findings WHERE effective_verdict = 'confirmed'").fetchall()
+```
+
+### Check live Cloud Run web service & batch scanner jobs
+```bash
+# Active Cloud Run web revisions & domain mappings
+gcloud run services describe academicreview --region us-central1 --format="value(status.latestReadyRevisionName,status.url)"
+gcloud beta run domain-mappings list --region us-central1
+
+# Active / recent batch scanner executions
+gcloud run jobs executions list --job science-audit-batch-scanner --region us-central1 --limit 10
+```
+*(Set `GCP_PROJECT` or configure default `gcloud config set project`.)*
+
+---
+
+## 3. Repository Architecture
+
+| Path | Role |
+|---|---|
+| [`crates/api/`](crates/api/) | Rust `axum` + `sqlx` backend: `/rpc/*` JSON-RPC endpoints, SSR HTML + Open Graph tags + `window.__INITIAL_DATA__` hydration, pure-Rust `resvg` `1200×630` PNG OG card generator ([`og.rs`](crates/api/src/og.rs)), TTL RAM cache ([`cache.rs`](crates/api/src/cache.rs)), canonical-host 301 redirect middleware. |
+| [`crates/scanners/`](crates/scanners/) | Rust Rayon-parallel deterministic forensic scanners (`pdf-vector`, `image-forensics`, `reagent-gencode`, `stats-closure`). |
+| [`web/`](web/) | React 19 + Vite + Tailwind editorial frontend: headline findings feed, plain-English reader briefs, native [`StructuredVisual.tsx`](web/src/components/StructuredVisual.tsx), side-by-side [`ImageComparator.tsx`](web/src/components/ImageComparator.tsx), viewport-clamped glossary tooltips ([`AnnotatedText.tsx`](web/src/components/AnnotatedText.tsx)), and ForesightJS prefetching ([`ForesightLink.tsx`](web/src/components/ForesightLink.tsx)). |
+| [`batch_scanner/`](batch_scanner/) | Cloud Run batch worker (`batch_v3`–`batch_v6`): PMC S3 + Europe PMC + publisher Source Data fetcher ([`fetch.py`](batch_scanner/fetch.py)), workbook/PRNG/midpoint/scaling forensics ([`source_data_forensics.py`](batch_scanner/detectors/source_data_forensics.py)), XML statistical/reagent forensics (`xml_forensics_v4.py`, `xml_forensics_v5.py`), image/blot/FACS forensics, and Cloud SQL lease worker ([`worker.py`](batch_scanner/worker.py)). |
+| [`scripts/`](scripts/) | Corpus builders ([`build_grade_s_universe.py`](scripts/build_grade_s_universe.py), [`expand_public_corpus_w2.py`](scripts/expand_public_corpus_w2.py), [`expand_free_corpus_v3.py`](scripts/expand_free_corpus_v3.py)), status & invariants ([`project_status.py`](scripts/project_status.py), [`check_db_invariants.py`](scripts/check_db_invariants.py)), impact grading (`impact_grader_b2.py`), PubPeer novelty (`backfill_pubpeer_novelty.py`), and GCS proof upload (`upload_visual_proofs.py`). |
+| [`infra/`](infra/) | Dockerfiles and Cloud Build deploy script ([`deploy_batch_scanner.sh`](infra/deploy_batch_scanner.sh)). |
+| [`migrations/`](migrations/) | PostgreSQL 16 schema migrations. |
+| [`docs/FRAUD_PLAYBOOK.md`](docs/FRAUD_PLAYBOOK.md) | Forensic methodology & triage playbook. |
+
+---
+
+## 4. Non-Negotiable Scientific & Engineering Rules
+
+### A. Two-Stage Cross-Model Verification Pipeline
+No scanner hit goes directly to the public site:
+1. **Stage 1 — Primary Audit (Triage & Promotion):**
+   - Independently download and inspect the primary source (PMC XML, publisher PDF, original `.xlsx`/`.csv`, high-res figure).
+   - Reproduce the exact math or visual overlap with a self-contained deterministic script.
+   - Check **PubMed, Europe PMC, and Crossref** for any linked Correction, Erratum, Expression of Concern, or Retraction.
+   - If genuine, promote to `findings` with `effective_verdict = 'under_review'`, **0 review rows**, complete `lay_*` fields, and `evidence_json.reader_brief`.
+   - If benign / false positive, mark the `scanner_hits` row `dismissed` with a concise verified reason (and note any scanner improvement opportunity).
+2. **Stage 2 — Independent Cross-Model Adversarial Review:**
+   - Must be performed by a **different model family** (e.g., Claude Opus reviewing Gemini promotions, or vice versa) that independently fetches the primary source and tries to disprove the finding (checking rounding, alternative tests, legitimate normalization, journal copyedits, published corrections).
+   - Inserts a review row in `reviews`, sets `cross_model_verified = TRUE`, updates `effective_verdict` (`confirmed` or `dismissed`) and `effective_severity` (`critical`, `high`, `medium`, `low`, `inconsequential`).
+3. **Stage 3 — Impact Grading & PubPeer Novelty:**
+   - Every paper with confirmed findings must have `impact_grade` (`S`/`A`/`B`/`C`/`D`), `impact_score`, and `pubpeer_checked_at` / `is_on_pubpeer` populated (`scripts/impact_grader_b2.py`, `scripts/backfill_pubpeer_novelty.py`).
+4. **Always Report Secondary Anomalies & Detector Feedback:**
+   - In every primary-audit and adversarial-review wave summary, include a brief **"Secondary Leads & Detector Ideas"** note flagging (a) any *other* suspicious anomalies spotted in the audited papers/workbooks/figures that could inspire a new generalizable scanner, and (b) recurring false-positive patterns worth filtering out of existing detectors.
+
+### B. Image Proof Policy
+- Always extract crops from the **original source PDF/figure** — **never add red boxes, arrows, text labels, or synthetic overlays** onto image comparator crops.
+- Upload clean crops via `scripts/upload_visual_proofs.py` and verify HTTP 200, byte equality, and `Cache-Control: immutable`.
+
+### C. Database & Concurrency Discipline
+- Wrap all multi-table promotions/reviews/backfills in **one atomic transaction** taking `SELECT pg_advisory_xact_lock(99001)` before allocating IDs (`MAX(id) + 1`).
+- Always preserve existing `evidence_json` keys when adding/updating `reader_brief` (`evidence_json || jsonb_build_object(...)`).
+- Never leave `findings` in `confirmed` state without `cross_model_verified = TRUE`, `reader_brief`, and refreshed `lay_*` copy.
+- Always perform an exact post-commit readback on a fresh connection and run `uv run scripts/check_db_invariants.py --strict`.
+
+### D. Open-Source & Security Hygiene
+- **Never commit or print secrets, `.env.local`, database passwords, or personal local paths (`/home/...`).**
+- Parameterize GCP project IDs, GCS bucket names, and canonical domains via env vars (`GCP_PROJECT`, `GCS_CORPUS_BUCKET`, `GCS_PUBLIC_BUCKET`, `PUBLIC_BASE_URL`, `REDIRECT_HOSTS`).
+- Keep `data_tmp/`, `corpus_local/`, `target/`, and `web/dist/` out of git.
+
+---
+
+## 5. Testing & Deployment Commands
+
+### Run tests
+```bash
+# Rust workspace (API + core + scanners)
+cargo test --workspace
+
+# Python batch_scanner suite (requires science-audit-scanners binary on PATH)
+PYTHONPATH=.:python uv run --with pytest --with-requirements batch_scanner/requirements.txt pytest -q batch_scanner/tests/
+
+# Frontend typecheck + build
+cd web && pnpm build
+```
+*(Tip: if `/tmp` is tight on disk space, export `TMPDIR` and `CARGO_TARGET_DIR` to a scratch directory with free space.)*
+
+### Deploy web app (`audit.science` on Cloud Run)
+```bash
+TAG="web-$(date -u +%Y%m%d%H%M%S)"
+IMAGE="us-central1-docker.pkg.dev/${GCP_PROJECT}/cloud-run-source-deploy/academicreview:${TAG}"
+gcloud builds submit . --project "$GCP_PROJECT" --region us-central1 --tag "$IMAGE"
+gcloud run deploy academicreview --project "$GCP_PROJECT" --region us-central1 \
+  --image "$IMAGE" --min-instances=1 --max-instances=5 \
+  --update-env-vars "PUBLIC_BASE_URL=https://audit.science"
+```
+
+### Deploy & run `batch_v6` scanner job on Cloud Run
+```bash
+# Build & update Cloud Run job image
+bash infra/deploy_batch_scanner.sh
+
+# Scan pending papers (ordered by priority_score DESC, citations DESC)
+gcloud run jobs execute science-audit-batch-scanner --region us-central1 \
+  --tasks 30 --update-env-vars BATCH_SCAN_MODE=normal,BATCH_CORPUS_FILTER=all,BATCH_MAX_PAPERS=1000 --async
+
+# Rescan already-scanned papers with new v6 detectors (affine PRNG, unequal-length scaling, publisher Source Data)
+gcloud run jobs execute science-audit-batch-scanner --region us-central1 \
+  --tasks 55 --update-env-vars BATCH_SCAN_MODE=v6_rescan,BATCH_CORPUS_FILTER=S_only,BATCH_MAX_PAPERS=1000 --async
+```
+
+### Expand free public corpus (`>10` citations + recent flagships)
+```bash
+uv run scripts/expand_free_corpus_v3.py --min-citations 10 --recent-year 2024 --limit 100000 --apply
+```

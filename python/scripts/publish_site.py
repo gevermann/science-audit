@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from tools.db import DEFAULT_DB_PATH, db_session, fetch_dashboard_state, utc_now
 
-DOMAIN = "science.mbuffett.com"
+DOMAIN = os.environ.get("PUBLIC_DOMAIN", "audit.science")
 SITE = ROOT / "site"
 DATA = ROOT / "data"
 OUTPUTS = ("index.html", "assets/papers", "assets/sweeps", "data/state.json", "data/findings", "api/state", "CNAME", ".nojekyll")

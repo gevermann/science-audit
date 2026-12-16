@@ -29,7 +29,7 @@ OPENALEX_BASE = "https://api.openalex.org"
 NCBI_IDCONV = "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/"
 PMC_S3_BASE = "https://pmc-oa-opendata.s3.amazonaws.com"
 SESSION = requests.Session()
-SESSION.headers.update({"User-Agent": "ScienceAuditMissionControl/1.0 (mailto:audit@science.mbuffett.com)"})
+SESSION.headers.update({"User-Agent": "ScienceAuditMissionControl/1.0 (mailto:audit@audit.science)"})
 
 DEFAULT_FOCUS_AREAS = [
     {

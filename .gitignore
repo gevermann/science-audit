@@ -8,10 +8,12 @@ service-account*.json
 
 # Raw corpus & SQLite DB (stored in GCS / Cloud SQL)
 data/
+data_tmp/
 audit.db
 audit.db-*
 site/
 corpus_local/
+.local/
 
 # Rust
 target/

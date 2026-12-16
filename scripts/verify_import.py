@@ -5,7 +5,7 @@ import hashlib
 import sqlite3
 from pathlib import Path
 
-from audit_db import CONFIRMED, connect
+from audit_db import CONFIRMED, connect, require_env
 
 
 def verify(path):
@@ -53,9 +53,16 @@ def verify(path):
           OR (issue_type='cross_paper_image_reuse' AND effective_severity<>'critical')
           OR (category_raw IN ('image_reuse','image_similarity','flow_cytometry') AND NOT has_visual_proof)
         )""").fetchall()
-        assert not pg.execute("""SELECT id FROM findings CROSS JOIN LATERAL jsonb_array_elements(visual_proofs) v
-            WHERE coalesce(v->>'caption','')='' OR coalesce(v->>'url','') NOT LIKE
-            'https://storage.googleapis.com/mbuffett-science-audit-public/overlays/'||paper_id||'/%'""").fetchall()
+        public_bucket = require_env("GCS_PUBLIC_BUCKET").removeprefix("gs://")
+        url_prefix = f"https://storage.googleapis.com/{public_bucket}/overlays/"
+        assert not pg.execute(
+            """SELECT id FROM findings CROSS JOIN LATERAL jsonb_array_elements(visual_proofs) v
+            WHERE coalesce(v->>'caption','')='' OR NOT starts_with(
+                coalesce(v->>'url',''),
+                %s || paper_id || '/'
+            )""",
+            (url_prefix,),
+        ).fetchall()
         for r in pg.execute(f"""SELECT issue_type,
             count(*) filter(where effective_severity='critical') critical,
             count(*) filter(where effective_severity='high') high,
