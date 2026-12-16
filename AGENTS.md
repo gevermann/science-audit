@@ -149,7 +149,7 @@ Wait for the build and traffic switch, then verify the changed behavior on the p
 
 [Cloud Build](infra/cloudbuild-web.yaml) runs [the build](infra/build_web.sh) and [stages the immutable image](infra/promote_web.py) without traffic. It checks the homepage, favicon, totals and ranked findings, verifies the newest web build and revision, then sends traffic to that specific revision. A failed check keeps the previous revision serving. The release account can update this service and use its dedicated runtime identity. Keep the default Compute Engine account out of this path.
 
-The Docker builder reuses the API runtime and frontend dependencies by input hash, with a weekly refresh. Update the hash inputs and trigger file filters when adding build inputs. The global trigger provides `_TRIGGER_ID` equal to its own ID. Cloud Run and Artifact Registry are in `us-central1`. Run `python3 -m unittest discover -s infra -p 'test_*web.py'` for release checks.
+The eight-core Docker builder reuses the API runtime and frontend dependencies by input hash, with a weekly refresh. Update the hash inputs and trigger file filters when adding build inputs. The global trigger provides `_TRIGGER_ID` equal to its own ID. Cloud Run and Artifact Registry are in `us-central1`. Run `python3 -m unittest discover -s infra -p 'test_*web.py'` for release checks.
 
 ### Deploy & run `batch_v6` scanner job on Cloud Run
 ```bash
