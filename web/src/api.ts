@@ -49,6 +49,10 @@ export interface Item extends Publication {
   lay_summary: string | null
   lay_what_happened: string | null
   lay_why_it_matters: string | null
+  has_correction: boolean
+  has_expression_of_concern: boolean
+  correction_status?: string
+  image_compare?: import('./components/ImageComparator').ImageCompareData
   visual_proofs: Proof[]
 }
 interface Finding extends Item {

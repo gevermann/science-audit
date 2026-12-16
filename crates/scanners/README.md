@@ -1,4 +1,4 @@
-# Science Audit scanners
+# Audit Science scanners
 
 Build with `cargo build --release -p science-audit-scanners`. Inputs are directories of paper folders, ideally named by PMCID. Keep supplementary PDFs in the same paper folder. Inventory descends into nested figure directories. Each finding is a review candidate with a source asset, rule, tier and supporting measurements.
 

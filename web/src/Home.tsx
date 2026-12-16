@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react'
+import { scrollToFindings, useReducedMotion } from './motion'
 import { ArrowDownRight, ArrowLeft, ArrowRight, ChevronDown, Search, Eye, Globe, Landmark, Quote, Target } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { FeedSkeleton } from './components/Skeletons'
@@ -5,6 +7,51 @@ import { ForesightLink } from './components/ForesightLink'
 import { useRpc, type Overview, type Result, type Filters, type Facet } from './api'
 import { FeaturedFindings } from './components/featured/FeaturedFindings'
 import { number, label, Status, Card } from './common'
+
+function AuditTotals({ overview }: { overview?: Overview }) {
+  const reduced = useReducedMotion()
+  const [progress, setProgress] = useState(0)
+  const ready = Boolean(overview)
+  useEffect(() => {
+    if (!ready) return
+    if (reduced) {
+      setProgress(1)
+      return
+    }
+    const start = performance.now()
+    let frame: number
+    function advance(now: number) {
+      const t = Math.min(1, Math.max(0, now - start) / 1200)
+      setProgress(1 - (1 - t) ** 3)
+      if (t < 1) frame = requestAnimationFrame(advance)
+    }
+    frame = requestAnimationFrame(advance)
+    return () => cancelAnimationFrame(frame)
+  }, [ready, reduced])
+
+  function count(value?: number) {
+    if (value === undefined) return <strong>—</strong>
+    return (
+      <strong>
+        <span aria-hidden="true">{number(Math.round(value * (reduced ? 1 : progress)))}</span>
+        <span className="sr-only">{number(value)}</span>
+      </strong>
+    )
+  }
+
+  return (
+    <div className="audit-totals">
+      <div>
+        {count(overview?.total_papers)}
+        <span>Papers audited</span>
+      </div>
+      <ForesightLink to="/#findings">
+        {count(overview && overview.confirmed_critical + overview.confirmed_high)}
+        <span>Findings <ArrowDownRight size={19} aria-hidden="true" /></span>
+      </ForesightLink>
+    </div>
+  )
+}
 
 function Hero({ overview }: { overview?: Overview }) {
   return (
@@ -21,16 +68,7 @@ function Hero({ overview }: { overview?: Overview }) {
           We recheck the images, data and calculations behind published research.
         </p>
       </div>
-      <div className="audit-totals">
-        <div>
-          <strong>{overview ? number(overview.total_papers) : '—'}</strong>
-          <span>Papers audited</span>
-        </div>
-        <ForesightLink to="/#findings">
-          <strong>{overview ? number(overview.confirmed_critical + overview.confirmed_high) : '—'}</strong>
-          <span>Findings <ArrowDownRight size={19} aria-hidden="true" /></span>
-        </ForesightLink>
-      </div>
+      <AuditTotals overview={overview} />
     </section>
   )
 }
@@ -70,20 +108,20 @@ function Feed({ overview }: { overview?: Overview }) {
   const on = (key: string) => get(key) === '1'
   const array = (key: string) => (get(key) ? [get(key)] : undefined)
   const sort = get('sort')
+  const issue = get('issue') === 'legacy_cell_line' ? '' : get('issue')
   const request: Filters = {
     page: Math.max(1, Math.min(1e7, parseInt(get('page'), 10) || 1)),
     q: get('q'),
     sort: sort === 'newest' || sort === 'citations' || sort === 'real_world_impact' ? sort : 'impact',
-    exclude_legacy_cell_lines: get('issue') !== 'legacy_cell_line',
+    exclude_legacy_cell_lines: true,
     impact_grades: on('impact') ? ['S', 'A'] : undefined,
     only_with_visuals: on('visuals'),
     only_outcome_changing: on('outcome'),
-    severities: on('outcome') ? ['critical'] : undefined,
     venue_tiers: on('flagship') ? ['flagship'] : undefined,
     min_citations: on('cited') ? 200 : undefined,
     fields: array('field'),
     journals: array('journal'),
-    issue_types: array('issue'),
+    issue_types: issue ? [issue] : undefined,
   }
   const { data, error, isFetching } = useRpc('findings.list', request, { keepPreviousData: true })
   const facets = useRpc('filters.options', {})
@@ -93,13 +131,13 @@ function Feed({ overview }: { overview?: Overview }) {
     if (value) next.set(key, value)
     else next.delete(key)
     setParams(next)
-    if (key === 'page') document.getElementById('findings')?.scrollIntoView()
+    if (key === 'page') scrollToFindings()
   }
   const toggle = (key: string) => change(key, on(key) ? '' : '1')
   const pills = [
-    ['outcome', 'Outcome-changing (critical)', Target],
-    ['impact', 'Grade S & A Impact', Globe],
-    ['visuals', 'Has visual proof', Eye],
+    ['outcome', 'Outcome-changing', Target],
+    ['impact', 'Grade S or A', Globe],
+    ['visuals', 'Has proof image', Eye],
     ['flagship', 'Flagship venues', Landmark],
     ['cited', '≥200 citations', Quote],
   ] as const
@@ -108,7 +146,7 @@ function Feed({ overview }: { overview?: Overview }) {
   return (
     <section id="findings">
       <div className="heading">
-        <h2>Verified findings</h2>
+        <h2>Findings</h2>
       </div>
       <div className="controls">
         <form
@@ -146,8 +184,8 @@ function Feed({ overview }: { overview?: Overview }) {
         />
         <Select
           name="Issue type"
-          value={get('issue')}
-          options={facets.data?.issue_types}
+          value={issue}
+          options={facets.data?.issue_types.filter(issue => issue.value !== 'legacy_cell_line')}
           change={(v) => change('issue', v)}
         />
       </div>
@@ -177,7 +215,7 @@ function Feed({ overview }: { overview?: Overview }) {
               number(start + data.items.length - 1) +
               ' of ' +
               number(data.total) +
-              ' verified findings'
+              ' papers with findings'
             : data
               ? 'No results'
               : <span className="skel skel-line-sm inline-block align-middle" style={{ width: '180px' }} />}

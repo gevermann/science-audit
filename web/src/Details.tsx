@@ -188,7 +188,7 @@ export function FindingDetail() {
   const { data, error } = useRpc('findings.get', { id: Number(id) })
   useEffect(() => {
     if (data?.finding) {
-      document.title = `${title(data.finding)} — Science Audit`
+      document.title = `${title(data.finding)} — Audit Science`
     }
   }, [data])
   if (error) return <Status error={error} />
@@ -470,7 +470,7 @@ export function PaperDetail() {
   const { data, error } = useRpc('papers.get', { pmcid: pmcid || '' })
   useEffect(() => {
     if (data?.paper) {
-      document.title = `${data.paper.title} — Science Audit`
+      document.title = `${data.paper.title} — Audit Science`
     }
   }, [data])
   if (error) return <Status error={error} />
@@ -539,8 +539,8 @@ export function Methodology() {
       <h2>What the numbers mean</h2>
       <p>
         Each finding describes one discrepancy. A paper can have several. The homepage count includes
-        confirmed findings rated high or critical, excluding legacy cell line issues. The audited
-        collection is selective, so these counts cannot estimate error rates across science.
+        confirmed findings rated high or critical, excluding legacy cell line issues. The list shows the
+        highest-ranked matching finding for each paper. The audited collection is selective, so these counts cannot estimate error rates across science.
       </p>
       <h2>Evidence and intent</h2>
       <p>

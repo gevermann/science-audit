@@ -56,7 +56,7 @@ Keep the reference values still. Move the generated value, the comparison trace 
 
 ## Implement a scene
 
-Add a named export matching its filename in this directory. A scene is a pure function of `progress` from 0 through 1. This lets pause, replay, frame inspection and reduced motion all use the same code. For example, this scaffold moves a calculated value into place.
+Add a named export matching its filename in this directory. A scene is a pure function of `progress` from 0 through 1. This lets replay, frame inspection and reduced motion all use the same code. For example, this scaffold moves a calculated value into place.
 
 ```tsx
 export function Example({ progress }: { progress: number }) {
@@ -79,7 +79,8 @@ export function Example({ progress }: { progress: number }) {
 - Use the existing ivory panel and leave about 20 SVG units at the edges. Set labels in DM Sans and aligned numbers in IBM Plex Mono. Start around 14 units for body text. Use dark ink for source values, orange for the operation, teal for agreement and muted gray for extra precision. Pair color with text, a count or a symbol.
 - Give each phase a bounded interval. The scaffold starts at 25%, eases into place over 40% and holds from 65%. Keep final labels readable at `progress=1`. Compute fixed paths and samples outside the component. Use React `useId()` for SVG clip paths. Avoid timers, independent animation loops, random draws during render and network requests inside scenes.
 - Replace one of the three entries in [FeaturedFindings.tsx](FeaturedFindings.tsx). Import the scene and set its finding ID, exact PMCID, journal, title, summary and `Scene: memo(Example)`. The order controls playback. The parent gets the year and status from the API, handles links and hides unavailable, mismatched, corrected, retracted, flagged or no-longer-eligible records. Keep those checks intact.
-- The parent runs one 5.4-second animation at a time when at least 65% of its panel is visible. Completed scenes hold their results. Hover replays a finished scene. Reduced motion starts at the end and allows explicit replay. Keep controls in the parent.
+- [usePlayback](usePlayback.ts) plays the featured scenes in sequence. Each scene runs for 5.4 seconds when at least 65% visible. Hover or keyboard focus replays a finished scene. Reduced motion holds the final frame.
+- To add a list explainer, register the finding ID and PMCID in [ListScene.tsx](ListScene.tsx). Use a standalone scene or add verified inputs to the appropriate family in [Averages](Averages.tsx), [Series](Series.tsx) or [Streams](Streams.tsx). For paired crops, add concise labels and a visual cue to [PairedCrops](PairedCrops.tsx) and verify whether the two published crops are aligned before enabling a fade. Keep the original crops unmarked. The feed uses the current comparison URLs and notice status from the API. A missing scene falls back to the existing proof image or a text-only row. Rankings change, so never attach evidence by list position.
 
 ## Check the frames and the page
 
@@ -89,10 +90,11 @@ From `web/`, generate a static contact sheet with the [frame tool](../../../scri
 pnpm install --frozen-lockfile
 node scripts/featured-frames.mjs Seed 0 0.12 0.50 0.81 0.90 1 > /tmp/seed.html
 node scripts/featured-frames.mjs Curves > /tmp/curves.html
+FINDING_ID=3261 node scripts/featured-frames.mjs Series > /tmp/cell-growth.html
 pnpm build
 node --test tests/*.test.mjs
 ```
 
 Open the generated HTML. Inspect the first and last frames and the moments just before and after each handoff. Look for overlapping text, clipped lines, implausible jumps, mismatched counts and misleading precision. Compare the held result with the source check.
 
-Finally test the homepage at 1280 and 390 pixels wide. Watch the full sequence, pause midway, replay by hover and keyboard, scroll quickly past a panel, then enable reduced motion. Check that each card opens the intended finding, that the caption agrees with the full evidence and that an unavailable or corrected record disappears without blocking the other cards.
+Finally test the homepage at 1280 and 390 pixels wide. Watch the full sequence, replay by hover and keyboard, scroll quickly past a panel, then enable reduced motion. Check that each card opens the intended finding, that the caption agrees with the full evidence and that an unavailable or corrected record disappears without blocking the other cards.

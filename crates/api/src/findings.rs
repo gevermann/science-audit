@@ -10,14 +10,17 @@ use std::time::Duration;
 
 // Omit the large p.impact_evidence JSONB blob on list/overview/sibling rows;
 // full impact_evidence is loaded on the parent paper object in findings.get / papers.get.
-const ITEMS: &str = "SELECT f.id, f.paper_id, p.title AS paper_title, p.doi AS paper_doi,
+const ITEM_COLUMNS: &str = "f.id, f.paper_id, p.title AS paper_title, p.doi AS paper_doi,
     p.journal_canonical, p.venue_tier, p.field_canonical, p.year, p.citations,
     p.is_on_pubpeer, p.pubpeer_url, p.pubpeer_comment_count, p.is_retracted, p.is_novel_discovery,
     p.impact_clinical, p.impact_industry, p.impact_academic, p.impact_public,
     p.impact_score, p.impact_grade, p.impact_summary, '{}'::jsonb AS impact_evidence, p.impact_graded_at,
     f.category_canonical, f.issue_type, f.conclusion_impact, f.effective_severity,
     f.effective_verdict, f.title, f.summary, f.lay_title, f.lay_summary, f.lay_what_happened,
-    f.lay_why_it_matters, f.visual_proofs, f.has_visual_proof, f.created_at";
+    f.lay_why_it_matters, f.visual_proofs, f.has_visual_proof, f.created_at,
+    p.has_correction, p.has_expression_of_concern,
+    CASE WHEN p.has_correction THEN f.evidence_json #>> '{reader_brief,correction_status}' END AS correction_status,
+    CASE WHEN f.has_visual_proof THEN f.evidence_json #> '{reader_brief,image_compare}' END AS image_compare";
 const JOIN: &str = " FROM findings f JOIN papers p ON f.paper_id = p.pmcid";
 const IMPACT_SCORE: &str = "(
     CASE f.effective_severity
@@ -77,6 +80,12 @@ struct Item {
     #[serde(flatten)]
     finding: FindingListItem,
     pubpeer_comment_count: Option<i32>,
+    has_correction: bool,
+    has_expression_of_concern: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    correction_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_compare: Option<Value>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -113,15 +122,7 @@ pub async fn overview_bytes(state: &AppState) -> Result<Bytes, ApiError> {
     let featured_sql = format!(
         "SELECT * FROM (
             SELECT DISTINCT ON (f.paper_id)
-                f.id, f.paper_id, p.title AS paper_title, p.doi AS paper_doi,
-                p.journal_canonical, p.venue_tier, p.field_canonical, p.year, p.citations,
-                p.is_on_pubpeer, p.pubpeer_url, p.pubpeer_comment_count, p.is_retracted, p.is_novel_discovery,
-                p.impact_clinical, p.impact_industry, p.impact_academic, p.impact_public,
-                p.impact_score, p.impact_grade, p.impact_summary, '{{}}'::jsonb AS impact_evidence, p.impact_graded_at,
-                f.category_canonical, f.issue_type, f.conclusion_impact, f.effective_severity,
-                f.effective_verdict, f.title, f.summary, f.lay_title, f.lay_summary, f.lay_what_happened,
-                f.lay_why_it_matters, f.visual_proofs, f.has_visual_proof, f.created_at,
-                {IMPACT_SCORE} AS _rank_score
+                {ITEM_COLUMNS}, {IMPACT_SCORE} AS _rank_score
             {JOIN}
             WHERE f.effective_verdict = 'confirmed'
             AND f.effective_severity IN ('critical', 'high')
@@ -273,15 +274,7 @@ impl Filters {
     fn list_query<'a>(&'a self, levels: &'a [String], page_size: i64, offset: i64) -> QueryBuilder<'a, Postgres> {
         let inner_select = format!(
             "SELECT * FROM (SELECT DISTINCT ON (f.paper_id) \
-            f.id, f.paper_id, p.title AS paper_title, p.doi AS paper_doi, \
-            p.journal_canonical, p.venue_tier, p.field_canonical, p.year, p.citations, \
-            p.is_on_pubpeer, p.pubpeer_url, p.pubpeer_comment_count, p.is_retracted, p.is_novel_discovery, \
-            p.impact_clinical, p.impact_industry, p.impact_academic, p.impact_public, \
-            p.impact_score, p.impact_grade, p.impact_summary, '{{}}'::jsonb AS impact_evidence, p.impact_graded_at, \
-            f.category_canonical, f.issue_type, f.conclusion_impact, f.effective_severity, \
-            f.effective_verdict, f.title, f.summary, f.lay_title, f.lay_summary, f.lay_what_happened, \
-            f.lay_why_it_matters, f.visual_proofs, f.has_visual_proof, f.created_at, \
-            {IMPACT_SCORE} AS _rank_score"
+            {ITEM_COLUMNS}, {IMPACT_SCORE} AS _rank_score"
         );
         let mut query = self.query(&inner_select, levels);
         match self.sort {
@@ -438,7 +431,7 @@ async fn related(
     except: Option<i64>,
 ) -> Result<Vec<Item>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "{ITEMS}{JOIN} WHERE f.paper_id = $1 AND f.id IS DISTINCT FROM $2{IMPACT}"
+        "SELECT {ITEM_COLUMNS}{JOIN} WHERE f.paper_id = $1 AND f.id IS DISTINCT FROM $2{IMPACT}"
     ))
     .bind(pmcid)
     .bind(except)
@@ -452,7 +445,7 @@ pub async fn detail_bytes(state: &AppState, id: i64) -> Result<Bytes, ApiError> 
         return Ok(hit);
     }
     let finding: Finding = sqlx::query_as(&format!(
-        "{ITEMS}, f.auditor_agent, f.category_raw, f.initial_severity,
+        "SELECT {ITEM_COLUMNS}, f.auditor_agent, f.category_raw, f.initial_severity,
         f.initial_confidence, f.evidence_json, f.verification_script, f.verification_output,
         f.verification_sha256, f.cross_model_verified, f.vlm_visual_verified, f.updated_at{JOIN} WHERE f.id = $1"
     ))
@@ -569,7 +562,7 @@ mod tests {
                 .unwrap();
         assert!(matches!(filters.sort, Sort::RealWorldImpact));
         let levels = severities(None, false).unwrap();
-        for select in ["SELECT count(*)", ITEMS] {
+        for select in ["SELECT count(*)", "SELECT f.id"] {
             assert!(
                 filters
                     .query(select, &levels)
@@ -592,7 +585,7 @@ mod tests {
         )
         .unwrap();
         let levels = severities(None, false).unwrap();
-        let query = filters.query(ITEMS, &levels);
+        let query = filters.query("SELECT f.id", &levels);
         let sql = query.sql();
         assert!(
             sql.contains("search_tsv")

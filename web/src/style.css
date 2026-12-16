@@ -235,7 +235,7 @@ p {
 .audit-totals a strong {
   color: var(--accent);
 }
-.audit-totals span {
+.audit-totals > * > span {
   font-weight: 600;
   letter-spacing: -0.025em;
   font-size: clamp(16px, 1.45vw, 20px);
@@ -272,31 +272,9 @@ p {
   transform-origin: left;
 }
 .feature-source {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin: 10px 0 3px;
+  margin: 16px 0 9px;
   font: 500 clamp(11px, 0.94vw, 13px)/1.3 var(--font-mono);
   color: var(--muted);
-}
-.featured button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 34px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--muted);
-}
-.feature-source button {
-  position: relative;
-  z-index: 1;
-  width: 34px;
-  margin-right: -8px;
-  justify-content: center;
-}
-.featured button:hover {
-  color: var(--crimson);
 }
 .feature-grid h3 {
   font: 600 clamp(19px, 1.64vw, 23px)/1.2 var(--font-sans);
@@ -514,31 +492,59 @@ select {
   right: 0;
 }
 .record {
-  display: flex;
-  gap: 30px;
-  padding: 28px 0;
-  border-bottom: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(310px, 32vw, 425px);
+  column-gap: clamp(32px, 5vw, 78px);
   align-items: center;
+  padding: 32px 0;
+  border-bottom: 1px solid var(--line);
 }
-.record .proof {
-  flex: 0 0 22%;
-  margin-left: auto;
+.record-copy {
+  min-width: 0;
+  max-width: 42rem;
+}
+.record-copy:only-child {
+  grid-column: 1 / -1;
 }
 .record .proof img {
-  aspect-ratio: 1.6;
+  aspect-ratio: 1.5;
+}
+.record-media .scene {
+  display: block;
+  aspect-ratio: 3/2;
+}
+.record-media .scene:hover {
+  border-color: var(--accent);
 }
 .record h3 {
-  font-size: clamp(24px, 2.4vw, 31px);
-  margin: 12px 0 6px;
+  font-size: clamp(25px, 2.32vw, 32px);
+  line-height: 1.13;
+  margin: 13px 0 9px;
+  text-wrap: balance;
 }
-.record h3 svg,
+.record h3 a {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.record h3 svg {
+  flex: none;
+  margin-top: 0.12em;
+  color: var(--accent);
+}
 .paper h2 svg {
   display: inline;
   vertical-align: baseline;
 }
 .record p {
-  font-size: 15px;
-  max-width: 93ch;
+  font-size: 16px;
+  line-height: 1.52;
+  letter-spacing: -0.012em;
+  text-wrap: pretty;
+}
+.reading .record {
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 30px;
 }
 .badges {
   gap: 6px;
@@ -806,8 +812,18 @@ dialog p {
   .feature-source {
     margin-top: 0;
   }
-  .record {
-    gap: 14px;
+  .record, .reading .record {
+    grid-template-columns: minmax(0, 1fr) 290px;
+    gap: 22px;
+  }
+}
+@media (max-width: 780px) {
+  .record, .reading .record {
+    display: block;
+  }
+  .record-media, .record .proof {
+    max-width: 440px;
+    margin: 20px auto 0;
   }
 }
 @media (max-width: 640px) {
@@ -841,15 +857,11 @@ dialog p {
   .featured .heading h2 {
     font-size: min(7.4vw, 30px);
   }
-  .featured .heading button {
-    font-size: 12px;
-    gap: 4px;
-  }
   .feature-grid article {
     display: block;
   }
   .feature-source {
-    margin-top: 6px;
+    margin-top: 14px;
   }
   .feature-grid h3 {
     font-size: 21px;
@@ -901,14 +913,19 @@ dialog p {
     padding: 0 20px 0 8px;
   }
   .record {
+    padding: 24px 0;
+  }
+  .record p {
+    font-size: 15px;
+  }
+  .record .impact-preview {
     display: block;
-    padding: 22px 0;
+    text-wrap: pretty;
   }
-  .record .proof {
-    margin-top: 15px;
-  }
-  .record .proof img {
-    aspect-ratio: 2;
+  .record .impact-preview .tag {
+    display: inline-block;
+    margin-right: 7px;
+    vertical-align: middle;
   }
   .pages {
     gap: 4px;
@@ -959,11 +976,19 @@ dialog p {
   color: #334f73;
 }
 .impact-preview {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-  color: #404b57;
-  font-size: 13px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 15px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.impact-preview .tag {
+  padding-block: 3px;
+  white-space: nowrap;
 }
 .impact-meters.full {
   display: grid;

@@ -70,10 +70,10 @@ export function ImpactMeters({
 export function ImpactPreview({ paper }: { paper: Impact }) {
   if (!paper.impact_grade && !paper.impact_summary) return null
   return (
-    <div className="impact-preview flex items-center gap-2">
+    <div className="impact-preview">
       <ImpactBadge grade={paper.impact_grade} />
       {paper.impact_summary && (
-        <span className="truncate" title={paper.impact_summary}>
+        <span>
           {paper.impact_summary}
         </span>
       )}

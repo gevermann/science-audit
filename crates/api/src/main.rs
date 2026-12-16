@@ -173,7 +173,7 @@ fn connect_options(url: &str) -> Result<PgConnectOptions, sqlx::Error> {
 
 fn build_state(pool: PgPool, dir: &PathBuf) -> AppState {
     let index_html = std::fs::read_to_string(dir.join("index.html"))
-        .unwrap_or_else(|_| "<!doctype html><html><head><title>Science Audit</title></head><body><div id=\"root\"></div></body></html>".into());
+        .unwrap_or_else(|_| "<!doctype html><html><head><title>Audit Science</title></head><body><div id=\"root\"></div></body></html>".into());
     let base_url = env::var("PUBLIC_BASE_URL")
         .unwrap_or_else(|_| "https://audit.science".into())
         .trim_end_matches('/')

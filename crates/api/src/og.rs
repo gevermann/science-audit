@@ -9,8 +9,8 @@ use resvg::{tiny_skia, usvg};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
-const SITE_NAME: &str = "Science Audit";
-const DEFAULT_TITLE: &str = "Science Audit — Reproducible Checks of Published Research";
+const SITE_NAME: &str = "Audit Science";
+const DEFAULT_TITLE: &str = "Audit Science — Reproducible Checks of Published Research";
 const DEFAULT_DESC: &str = "Inspect reproducible checks of published scientific results, from image comparisons to statistical calculations.";
 
 pub fn load_fonts() -> Arc<usvg::fontdb::Database> {
@@ -141,7 +141,7 @@ fn inject_html(template: &str, meta: &Meta<'_>, initial_entries: &[(&str, &Bytes
 
     // Strip the static title & description from template so we don't duplicate them.
     let mut html = template
-        .replace("<title>Science Audit</title>", "")
+        .replace("<title>Audit Science</title>", "")
         .replace(
             r#"<meta name="description" content="Inspect reproducible checks of published scientific results, from image comparisons to statistical calculations."/>"#,
             "",
@@ -216,7 +216,7 @@ pub async fn home_page(State(state): State<AppState>) -> Response {
         description: desc,
         url: format!("{}/", state.base_url),
         image: format!("{}/og/default.png", state.base_url),
-        image_alt: "Science Audit — Reproducible Checks of Published Research".to_owned(),
+        image_alt: "Audit Science — Reproducible Checks of Published Research".to_owned(),
         og_type: "website",
     };
     html_response(inject_html(&state.index_html, &meta, &initial))
@@ -235,11 +235,11 @@ pub async fn explore_page(State(state): State<AppState>) -> Response {
         initial.push(("analytics.concentration:default", b));
     }
     let meta = Meta {
-        title: "Where Bad Science Concentrates — Science Audit".to_owned(),
+        title: "Where Bad Science Concentrates — Audit Science".to_owned(),
         description: "Explore how verified scientific discrepancies concentrate across journals, fields, influence grades, and discrepancy types.".to_owned(),
         url: format!("{}/explore", state.base_url),
         image: format!("{}/og/default.png", state.base_url),
-        image_alt: "Science Audit concentration explorer".to_owned(),
+        image_alt: "Audit Science concentration explorer".to_owned(),
         og_type: "website",
     };
     html_response(inject_html(&state.index_html, &meta, &initial))
@@ -252,11 +252,11 @@ pub async fn methodology_page(State(state): State<AppState>) -> Response {
         initial.push(("stats.overview", b));
     }
     let meta = Meta {
-        title: "Methodology — Science Audit".to_owned(),
-        description: "How Science Audit screens published papers using deterministic scanners, reproducible verification scripts, and independent cross-model review.".to_owned(),
+        title: "Methodology — Audit Science".to_owned(),
+        description: "How Audit Science screens published papers using deterministic scanners, reproducible verification scripts, and independent cross-model review.".to_owned(),
         url: format!("{}/methodology", state.base_url),
         image: format!("{}/og/default.png", state.base_url),
-        image_alt: "Science Audit methodology".to_owned(),
+        image_alt: "Audit Science methodology".to_owned(),
         og_type: "article",
     };
     html_response(inject_html(&state.index_html, &meta, &initial))
@@ -277,7 +277,7 @@ pub async fn finding_page(State(state): State<AppState>, Path(id): Path<i64>) ->
         description: DEFAULT_DESC.to_owned(),
         url: format!("{}/finding/{id}", state.base_url),
         image: format!("{}/og/finding/{id}.png", state.base_url),
-        image_alt: format!("Science Audit finding #{id}"),
+        image_alt: format!("Audit Science finding #{id}"),
         og_type: "article",
     };
     if let Ok(ref b) = det {
@@ -335,7 +335,7 @@ pub async fn paper_page(State(state): State<AppState>, Path(pmcid): Path<String>
         description: DEFAULT_DESC.to_owned(),
         url: format!("{}/paper/{pmcid}", state.base_url),
         image: format!("{}/og/paper/{pmcid}.png", state.base_url),
-        image_alt: format!("Science Audit dossier for {pmcid}"),
+        image_alt: format!("Audit Science dossier for {pmcid}"),
         og_type: "article",
     };
     if let Ok(ref b) = dos {
@@ -351,7 +351,7 @@ pub async fn paper_page(State(state): State<AppState>, Path(pmcid): Path<String>
             meta.title = format!("{} — {SITE_NAME}", truncate(title, 76));
             meta.description = truncate(
                 &format!(
-                    "{journal} ({year}, {} citations) · {headline_n} critical/high and {diag_n} diagnostic findings audited on Science Audit.",
+                    "{journal} ({year}, {} citations) · {headline_n} critical/high and {diag_n} diagnostic findings audited on Audit Science.",
                     format_number(cites)
                 ),
                 210,
@@ -505,7 +505,7 @@ fn build_card_svg(
         by += 35;
     }
 
-    // 12-ray Science Audit starburst icon at top-left
+    // 12-ray Audit Science starburst icon at top-left
     let mut rays = String::new();
     for i in 0..12 {
         rays.push_str(&format!(
@@ -520,7 +520,7 @@ fn build_card_svg(
   <rect x="36" y="36" width="1128" height="558" rx="18" fill="#ffffff" stroke="#e4e3db" stroke-width="2"/>
   <rect x="36" y="36" width="1128" height="9" rx="4" fill="{accent}"/>
   <g transform="translate(76 68) scale(1.05)">{rays}</g>
-  <text x="126" y="96" font-family="Liberation Serif, DejaVu Serif, Georgia, serif" font-size="28" font-weight="700" fill="#14181f">Science Audit</text>
+  <text x="126" y="96" font-family="Liberation Serif, DejaVu Serif, Georgia, serif" font-size="28" font-weight="700" fill="#14181f">Audit Science</text>
   <text x="1124" y="94" text-anchor="end" font-family="Liberation Mono, DejaVu Sans Mono, monospace" font-size="18" fill="#6b7280">audit.science</text>
   <line x1="76" y1="118" x2="1124" y2="118" stroke="#ecebe4" stroke-width="1.5"/>
   {pills_svg}
@@ -630,8 +630,6 @@ pub async fn og_finding(State(state): State<AppState>, Path(raw): Path<String>) 
     let mut extras = Vec::new();
     if f["is_retracted"].as_bool() == Some(true) {
         extras.push("Retracted".to_owned());
-    } else if f["is_novel_discovery"].as_bool() == Some(true) {
-        extras.push("Not on PubPeer".to_owned());
     }
     if let Some(g) = p["impact_grade"].as_str() {
         extras.push(format!("Grade {g}"));
@@ -712,9 +710,6 @@ pub async fn og_paper(State(state): State<AppState>, Path(raw): Path<String>) ->
     if let Some(g) = p["impact_grade"].as_str() {
         extras.push(format!("Grade {g}"));
     }
-    if p["is_novel_discovery"].as_bool() == Some(true) {
-        extras.push("Not on PubPeer".to_owned());
-    }
     let title = p["title"].as_str().unwrap_or(pmcid);
     let summary = p["impact_summary"]
         .as_str()
@@ -763,7 +758,7 @@ mod tests {
             "#fce4e8",
             "#e6b2bc",
             "Critical · Synthetic or PRNG data",
-            &["Not on PubPeer".into(), "Grade S".into()],
+            &["Grade S".into()],
             "All 6,396 adult-mouse muscle fiber sizes match a hidden formula",
             "Every fiber measurement and blank cell is reproduced to machine precision.",
             "Nature Aging · 2025 · 35 citations",
@@ -771,6 +766,7 @@ mod tests {
         );
         let png = render_svg_to_png(&svg, &fonts).expect("PNG render");
         assert!(svg.contains("audit.science"));
+        assert!(svg.contains(SITE_NAME));
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert!(png.len() > 2000);
 

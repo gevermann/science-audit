@@ -2,6 +2,7 @@ import { ArrowUpRight, ZoomIn, X, Minus, Plus, Expand } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { ForesightLink } from './components/ForesightLink'
 import { Tag } from './components/Tag'
+import { ListScene } from './components/featured/ListScene'
 import { ImpactPreview } from './components/ImpactBadge'
 import type { Item, Proof } from './api'
 
@@ -96,14 +97,21 @@ export function Tier({ value }: { value: string }) {
 
 export function Badges({ item: f, children }: { item: Item; children?: React.ReactNode }) {
   const count = f.pubpeer_comment_count
+  const isHeadline = f.effective_severity === 'critical' || f.effective_severity === 'high'
   return (
     <div className="badges">
       {f.effective_verdict !== 'confirmed' && (
         <Tag className="dark">{label(f.effective_verdict)}</Tag>
       )}
-      <Tag className={f.effective_severity}>{label(f.effective_severity)}</Tag>
+      {isHeadline ? (
+        <Tag className={f.effective_severity}>{label(f.issue_type)}</Tag>
+      ) : (
+        <>
+          <Tag className={f.effective_severity}>{label(f.effective_severity)}</Tag>
+          <Tag>{label(f.issue_type)}</Tag>
+        </>
+      )}
       <Tag>{label(f.conclusion_impact)}</Tag>
-      <Tag>{label(f.issue_type)}</Tag>
       {f.is_retracted ? (
         <Tag className="critical">Retracted</Tag>
       ) : f.is_on_pubpeer ? (
@@ -111,6 +119,8 @@ export function Badges({ item: f, children }: { item: Item; children?: React.Rea
           On PubPeer{count != null && ' (' + number(count) + (count === 1 ? ' comment)' : ' comments)')}
         </Tag>
       ) : null}
+      {f.has_expression_of_concern && <Tag>Expression of concern</Tag>}
+      {f.has_correction && <Tag>{f.correction_status === 'separate_issue' ? 'Separate correction' : 'Correction published'}</Tag>}
       {children}
     </div>
   )
@@ -119,14 +129,14 @@ export function Badges({ item: f, children }: { item: Item; children?: React.Rea
 export function Card({ item: f }: { item: Item }) {
   return (
     <article className="record">
-      <div className="min-w-0 flex-1">
+      <div className="record-copy">
         <Badges item={f} />
         <h3>
           <ForesightLink to={'/finding/' + f.id}>
             {title(f)} <ArrowUpRight size={20} />
           </ForesightLink>
         </h3>
-        <p className="line-clamp-2">{summary(f)}</p>
+        <p>{summary(f)}</p>
         <ImpactPreview paper={f} />
         <div className="meta">
           <ForesightLink to={'/paper/' + f.paper_id}>{f.journal_canonical || f.paper_id}</ForesightLink>
@@ -135,7 +145,7 @@ export function Card({ item: f }: { item: Item }) {
           <span>{number(f.citations)} citations</span>
         </div>
       </div>
-      {f.visual_proofs[0] && <ProofImage proof={f.visual_proofs[0]} />}
+      <ListScene item={f} fallback={f.visual_proofs[0] && <ProofImage proof={f.visual_proofs[0]} />} />
     </article>
   )
 }

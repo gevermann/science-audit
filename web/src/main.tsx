@@ -6,6 +6,7 @@ import { Home } from './Home'
 import { FindingDetail, PaperDetail, Methodology } from './Details'
 import { ForesightLink, ForesightNavLink, initForesight } from './components/ForesightLink'
 import { Mark } from './components/Mark'
+import { scrollToFindings } from './motion'
 import './style.css'
 
 initForesight()
@@ -14,7 +15,7 @@ function Brand() {
   return (
     <ForesightLink className="brand" to="/">
       <Mark />
-      Science Audit
+      Audit Science
     </ForesightLink>
   )
 }
@@ -23,20 +24,22 @@ function App() {
   const overview = useRpc('stats.overview', {})
   const { pathname, hash, key } = useLocation()
   useEffect(() => {
-    window.scrollTo(0, 0)
-    if (pathname === '/') document.title = 'Science Audit — Reproducible Checks of Published Research'
-    else if (pathname === '/methodology') document.title = 'Methodology — Science Audit'
+    if (pathname === '/') document.title = 'Audit Science — Reproducible Checks of Published Research'
+    else if (pathname === '/methodology') document.title = 'Methodology — Audit Science'
   }, [pathname])
   useEffect(() => {
-    if (hash === '#findings') document.getElementById('findings')?.scrollIntoView()
-  }, [key, hash, overview.data])
+    if (hash === '#findings') scrollToFindings()
+  }, [key, hash])
+  useEffect(() => {
+    if (!window.location.hash) window.scrollTo(0, 0)
+  }, [pathname])
   return (
     <>
       <header>
         <div className="wrap mast">
           <Brand />
           <nav>
-            <ForesightNavLink to="/">Findings</ForesightNavLink>
+            <ForesightNavLink to="/#findings">Findings</ForesightNavLink>
             <ForesightNavLink to="/methodology">Methodology</ForesightNavLink>
           </nav>
         </div>

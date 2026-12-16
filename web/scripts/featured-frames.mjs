@@ -25,7 +25,7 @@ figure { margin:0; min-width:0; font:14px 'IBM Plex Mono',monospace; }
 svg { margin-top:6px; background:#fffcf4; outline:1px solid #d8d3c9; }
 </style><body>`)
 frames.forEach((progress, i) => {
-  const svg = renderToStaticMarkup(createElement(Scene, { progress }), { identifierPrefix: 'frame' + i })
+  const svg = renderToStaticMarkup(createElement(Scene, { progress, id: Number(process.env.FINDING_ID) }), { identifierPrefix: 'frame' + i })
   console.log(`<figure><figcaption>${name} · ${progress}</figcaption>${svg}</figure>`)
 })
 console.log('</body></html>')
