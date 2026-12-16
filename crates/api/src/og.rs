@@ -1,8 +1,10 @@
-use crate::{AppState, analytics, findings};
+use crate::{
+    ApiError, AppState, analytics, cache::get_or_load_swr, findings, ratelimit::extract_client_ip,
+};
 use axum::{
     extract::{Path, State},
-    http::{HeaderValue, StatusCode, header},
-    response::{Html, IntoResponse, Response},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use bytes::Bytes;
 use resvg::{tiny_skia, usvg};
@@ -12,6 +14,10 @@ use std::{sync::Arc, time::Duration};
 const SITE_NAME: &str = "Audit Science";
 const DEFAULT_TITLE: &str = "Audit Science — Reproducible Checks of Published Research";
 const DEFAULT_DESC: &str = "Inspect reproducible checks of published scientific results, from image comparisons to statistical calculations.";
+
+const HTML_CACHE_CONTROL: &str = "public, max-age=60, s-maxage=300, stale-while-revalidate=3600";
+const HTML_NOT_FOUND_CACHE: &str = "public, max-age=60, s-maxage=60";
+const PNG_CACHE_CONTROL: &str = "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800";
 
 pub fn load_fonts() -> Arc<usvg::fontdb::Database> {
     let mut db = usvg::fontdb::Database::new();
@@ -39,11 +45,23 @@ fn html_escape(s: &str) -> String {
 }
 
 fn json_script_escape(raw: &str) -> String {
-    raw.replace('<', "\\u003c")
-        .replace('>', "\\u003e")
-        .replace('&', "\\u0026")
-        .replace('\u{2028}', "\\u2028")
-        .replace('\u{2029}', "\\u2029")
+    let mut out = String::with_capacity(raw.len() + 32);
+    let mut last = 0usize;
+    for (idx, ch) in raw.char_indices() {
+        let replacement = match ch {
+            '<' => "\\u003c",
+            '>' => "\\u003e",
+            '&' => "\\u0026",
+            '\u{2028}' => "\\u2028",
+            '\u{2029}' => "\\u2029",
+            _ => continue,
+        };
+        out.push_str(&raw[last..idx]);
+        out.push_str(replacement);
+        last = idx + ch.len_utf8();
+    }
+    out.push_str(&raw[last..]);
+    out
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {
@@ -113,7 +131,7 @@ struct Meta<'a> {
     og_type: &'a str,
 }
 
-fn inject_html(template: &str, meta: &Meta<'_>, initial_entries: &[(&str, &Bytes)]) -> String {
+fn inject_html(template: &str, meta: &Meta<'_>, initial_entries: &[(&str, &Bytes)]) -> Bytes {
     let t = html_escape(&meta.title);
     let d = html_escape(&meta.description);
     let u = html_escape(&meta.url);
@@ -147,7 +165,8 @@ fn inject_html(template: &str, meta: &Meta<'_>, initial_entries: &[(&str, &Bytes
             "",
         );
 
-    let mut payload = String::new();
+    let extra_cap: usize = initial_entries.iter().map(|(_, b)| b.len() + 32).sum();
+    let mut payload = String::with_capacity(extra_cap + 64);
     if !initial_entries.is_empty() {
         payload.push_str(r#"<script id="__INITIAL_DATA__" type="application/json">{"#);
         for (idx, (k, bytes)) in initial_entries.iter().enumerate() {
@@ -169,27 +188,38 @@ fn inject_html(template: &str, meta: &Meta<'_>, initial_entries: &[(&str, &Bytes
     if html.contains("</head>") {
         html = html.replacen("</head>", &injection, 1);
     }
-    html
+    Bytes::from(html.into_bytes())
 }
 
-fn html_response(body: String) -> Response {
-    let mut resp = Html(body).into_response();
-    resp.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=30, stale-while-revalidate=300"),
-    );
-    resp
+fn html_bytes_response(status: StatusCode, body: Bytes, cache_control: &'static str) -> Response {
+    (
+        status,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static(cache_control),
+            ),
+        ],
+        body,
+    )
+        .into_response()
 }
 
-pub async fn home_page(State(state): State<AppState>) -> Response {
+pub async fn build_home_html(state: &AppState) -> Result<Bytes, ApiError> {
     let (ov, list, opts) = tokio::join!(
-        findings::overview_bytes(&state),
-        findings::default_list_bytes(&state),
-        analytics::options_bytes(&state),
+        findings::overview_bytes(state),
+        findings::default_list_bytes(state),
+        analytics::options_bytes(state),
     );
     let mut initial: Vec<(&str, &Bytes)> = Vec::new();
     let mut desc = DEFAULT_DESC.to_owned();
+    let mut ok_count = 0usize;
     if let Ok(ref b) = ov {
+        ok_count += 1;
         initial.push(("stats.overview", b));
         if let Ok(v) = serde_json::from_slice::<Value>(b) {
             let papers = v["total_papers"].as_i64().unwrap_or(0);
@@ -206,9 +236,11 @@ pub async fn home_page(State(state): State<AppState>) -> Response {
         }
     }
     if let Ok(ref b) = list {
+        ok_count += 1;
         initial.push(("findings.list:default", b));
     }
     if let Ok(ref b) = opts {
+        ok_count += 1;
         initial.push(("filters.options", b));
     }
     let meta = Meta {
@@ -219,147 +251,356 @@ pub async fn home_page(State(state): State<AppState>) -> Response {
         image_alt: "Audit Science — Reproducible Checks of Published Research".to_owned(),
         og_type: "website",
     };
-    html_response(inject_html(&state.index_html, &meta, &initial))
+    let html = inject_html(&state.index_html, &meta, &initial);
+    // Avoid caching a degraded page when the database is completely unreachable.
+    if ok_count == 0 {
+        if let Err(e) = ov {
+            return Err(e);
+        }
+    }
+    Ok(html)
+}
+
+pub async fn home_page(State(state): State<AppState>) -> Response {
+    const KEY: &str = "html:home";
+    let st = state.clone();
+    match get_or_load_swr(
+        &state.cache.core,
+        KEY,
+        Duration::from_secs(60),
+        Duration::from_secs(900),
+        move || async move { build_home_html(&st).await },
+    )
+    .await
+    {
+        Ok(html) => html_bytes_response(StatusCode::OK, html, HTML_CACHE_CONTROL),
+        Err(_) => {
+            let meta = Meta {
+                title: DEFAULT_TITLE.to_owned(),
+                description: DEFAULT_DESC.to_owned(),
+                url: format!("{}/", state.base_url),
+                image: format!("{}/og/default.png", state.base_url),
+                image_alt: "Audit Science — Reproducible Checks of Published Research".to_owned(),
+                og_type: "website",
+            };
+            html_bytes_response(
+                StatusCode::OK,
+                inject_html(&state.index_html, &meta, &[]),
+                "no-store",
+            )
+        }
+    }
 }
 
 pub async fn explore_page(State(state): State<AppState>) -> Response {
-    let (ov, conc) = tokio::join!(
-        findings::overview_bytes(&state),
-        analytics::default_concentration_bytes(&state),
-    );
-    let mut initial: Vec<(&str, &Bytes)> = Vec::new();
-    if let Ok(ref b) = ov {
-        initial.push(("stats.overview", b));
+    const KEY: &str = "html:explore";
+    let st = state.clone();
+    match get_or_load_swr(
+        &state.cache.core,
+        KEY,
+        Duration::from_secs(60),
+        Duration::from_secs(900),
+        move || async move {
+            let (ov, conc) = tokio::join!(
+                findings::overview_bytes(&st),
+                analytics::default_concentration_bytes(&st),
+            );
+            let mut initial: Vec<(&str, &Bytes)> = Vec::new();
+            if let Ok(ref b) = ov {
+                initial.push(("stats.overview", b));
+            }
+            if let Ok(ref b) = conc {
+                initial.push(("analytics.concentration:default", b));
+            }
+            let meta = Meta {
+                title: "Where Bad Science Concentrates — Audit Science".to_owned(),
+                description: "Explore how verified scientific discrepancies concentrate across journals, fields, influence grades, and discrepancy types.".to_owned(),
+                url: format!("{}/explore", st.base_url),
+                image: format!("{}/og/default.png", st.base_url),
+                image_alt: "Audit Science concentration explorer".to_owned(),
+                og_type: "website",
+            };
+            Ok::<Bytes, ApiError>(inject_html(&st.index_html, &meta, &initial))
+        },
+    )
+    .await
+    {
+        Ok(html) => html_bytes_response(StatusCode::OK, html, HTML_CACHE_CONTROL),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
-    if let Ok(ref b) = conc {
-        initial.push(("analytics.concentration:default", b));
-    }
-    let meta = Meta {
-        title: "Where Bad Science Concentrates — Audit Science".to_owned(),
-        description: "Explore how verified scientific discrepancies concentrate across journals, fields, influence grades, and discrepancy types.".to_owned(),
-        url: format!("{}/explore", state.base_url),
-        image: format!("{}/og/default.png", state.base_url),
-        image_alt: "Audit Science concentration explorer".to_owned(),
-        og_type: "website",
-    };
-    html_response(inject_html(&state.index_html, &meta, &initial))
 }
 
 pub async fn methodology_page(State(state): State<AppState>) -> Response {
-    let ov = findings::overview_bytes(&state).await;
-    let mut initial: Vec<(&str, &Bytes)> = Vec::new();
-    if let Ok(ref b) = ov {
-        initial.push(("stats.overview", b));
+    const KEY: &str = "html:methodology";
+    let st = state.clone();
+    match get_or_load_swr(
+        &state.cache.core,
+        KEY,
+        Duration::from_secs(120),
+        Duration::from_secs(1800),
+        move || async move {
+            let ov = findings::overview_bytes(&st).await;
+            let mut initial: Vec<(&str, &Bytes)> = Vec::new();
+            if let Ok(ref b) = ov {
+                initial.push(("stats.overview", b));
+            }
+            let meta = Meta {
+                title: "Methodology — Audit Science".to_owned(),
+                description: "How Audit Science screens published papers using deterministic scanners, reproducible verification scripts, and independent cross-model review.".to_owned(),
+                url: format!("{}/methodology", st.base_url),
+                image: format!("{}/og/default.png", st.base_url),
+                image_alt: "Audit Science methodology".to_owned(),
+                og_type: "article",
+            };
+            Ok::<Bytes, ApiError>(inject_html(&st.index_html, &meta, &initial))
+        },
+    )
+    .await
+    {
+        Ok(html) => html_bytes_response(StatusCode::OK, html, HTML_CACHE_CONTROL),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
-    let meta = Meta {
-        title: "Methodology — Audit Science".to_owned(),
-        description: "How Audit Science screens published papers using deterministic scanners, reproducible verification scripts, and independent cross-model review.".to_owned(),
-        url: format!("{}/methodology", state.base_url),
-        image: format!("{}/og/default.png", state.base_url),
-        image_alt: "Audit Science methodology".to_owned(),
-        og_type: "article",
-    };
-    html_response(inject_html(&state.index_html, &meta, &initial))
 }
 
 pub async fn finding_page(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
-    let (ov, det) = tokio::join!(
-        findings::overview_bytes(&state),
-        findings::detail_bytes(&state, id),
-    );
-    let mut initial: Vec<(&str, &Bytes)> = Vec::new();
-    if let Ok(ref b) = ov {
-        initial.push(("stats.overview", b));
+    if id <= 0 {
+        let meta = Meta {
+            title: format!("Not Found — {SITE_NAME}"),
+            description: DEFAULT_DESC.to_owned(),
+            url: format!("{}/", state.base_url),
+            image: format!("{}/og/default.png", state.base_url),
+            image_alt: SITE_NAME.to_owned(),
+            og_type: "website",
+        };
+        return html_bytes_response(
+            StatusCode::NOT_FOUND,
+            inject_html(&state.index_html, &meta, &[]),
+            HTML_NOT_FOUND_CACHE,
+        );
     }
-    let detail_key = format!("findings.get:{id}");
-    let mut meta = Meta {
-        title: format!("Finding #{id} — {SITE_NAME}"),
-        description: DEFAULT_DESC.to_owned(),
-        url: format!("{}/finding/{id}", state.base_url),
-        image: format!("{}/og/finding/{id}.png", state.base_url),
-        image_alt: format!("Audit Science finding #{id}"),
-        og_type: "article",
-    };
-    if let Ok(ref b) = det {
-        initial.push((&detail_key, b));
-        if let Ok(v) = serde_json::from_slice::<Value>(b) {
-            let f = &v["finding"];
-            let p = &v["paper"];
-            let headline = f["lay_title"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .or_else(|| f["title"].as_str())
-                .unwrap_or("Audit finding");
-            let sev = label(f["effective_severity"].as_str().unwrap_or(""));
-            let journal = p["journal_canonical"].as_str().unwrap_or("");
-            let year = p["year"].as_i64().map(|y| y.to_string()).unwrap_or_default();
-            let venue = [journal, &year]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            let summary = f["lay_summary"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .or_else(|| f["summary"].as_str())
-                .unwrap_or(DEFAULT_DESC);
-            meta.title = if venue.is_empty() {
-                format!("{} — {SITE_NAME}", truncate(headline, 72))
-            } else {
-                format!("{} ({venue}) — {SITE_NAME}", truncate(headline, 64))
+    let cache_key = format!("html:finding:{id}");
+    if let Some(hit) = state.cache.entities.get(&cache_key) {
+        return html_bytes_response(StatusCode::OK, hit, HTML_CACHE_CONTROL);
+    }
+    let st = state.clone();
+    let res = state
+        .cache
+        .entities
+        .get_or_try_load(
+            &cache_key,
+            Duration::from_secs(180),
+            Duration::from_secs(600),
+            move || async move {
+                let (ov, det) = tokio::join!(
+                    findings::overview_bytes(&st),
+                    findings::detail_bytes(&st, id),
+                );
+                let det_bytes = det?;
+                let mut initial: Vec<(&str, &Bytes)> = Vec::new();
+                if let Ok(ref b) = ov {
+                    initial.push(("stats.overview", b));
+                }
+                let detail_key = format!("findings.get:{id}");
+                let mut meta = Meta {
+                    title: format!("Finding #{id} — {SITE_NAME}"),
+                    description: DEFAULT_DESC.to_owned(),
+                    url: format!("{}/finding/{id}", st.base_url),
+                    image: format!("{}/og/finding/{id}.png", st.base_url),
+                    image_alt: format!("Audit Science finding #{id}"),
+                    og_type: "article",
+                };
+                initial.push((&detail_key, &det_bytes));
+                if let Ok(v) = serde_json::from_slice::<Value>(&det_bytes) {
+                    let f = &v["finding"];
+                    let p = &v["paper"];
+                    let headline = f["lay_title"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| f["title"].as_str())
+                        .unwrap_or("Audit finding");
+                    let sev = label(f["effective_severity"].as_str().unwrap_or(""));
+                    let journal = p["journal_canonical"].as_str().unwrap_or("");
+                    let year = p["year"]
+                        .as_i64()
+                        .map(|y| y.to_string())
+                        .unwrap_or_default();
+                    let venue = [journal, &year]
+                        .into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let summary = f["lay_summary"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| f["summary"].as_str())
+                        .unwrap_or(DEFAULT_DESC);
+                    meta.title = if venue.is_empty() {
+                        format!("{} — {SITE_NAME}", truncate(headline, 72))
+                    } else {
+                        format!("{} ({venue}) — {SITE_NAME}", truncate(headline, 64))
+                    };
+                    let prefix = if sev.is_empty() {
+                        String::new()
+                    } else {
+                        format!("[{sev}] ")
+                    };
+                    meta.description = truncate(&format!("{prefix}{summary}"), 210);
+                    meta.image_alt = truncate(headline, 120);
+                }
+                Ok::<Bytes, ApiError>(inject_html(&st.index_html, &meta, &initial))
+            },
+        )
+        .await;
+
+    match res {
+        Ok(html) => html_bytes_response(StatusCode::OK, html, HTML_CACHE_CONTROL),
+        Err(ApiError::Database(sqlx::Error::RowNotFound)) => {
+            let meta = Meta {
+                title: format!("Finding #{id} — {SITE_NAME}"),
+                description: DEFAULT_DESC.to_owned(),
+                url: format!("{}/finding/{id}", state.base_url),
+                image: format!("{}/og/default.png", state.base_url),
+                image_alt: format!("Audit Science finding #{id}"),
+                og_type: "article",
             };
-            let prefix = if sev.is_empty() {
-                String::new()
-            } else {
-                format!("[{sev}] ")
+            html_bytes_response(
+                StatusCode::NOT_FOUND,
+                inject_html(&state.index_html, &meta, &[]),
+                HTML_NOT_FOUND_CACHE,
+            )
+        }
+        Err(_) => {
+            let meta = Meta {
+                title: format!("Finding #{id} — {SITE_NAME}"),
+                description: DEFAULT_DESC.to_owned(),
+                url: format!("{}/finding/{id}", state.base_url),
+                image: format!("{}/og/default.png", state.base_url),
+                image_alt: format!("Audit Science finding #{id}"),
+                og_type: "article",
             };
-            meta.description = truncate(&format!("{prefix}{summary}"), 210);
-            meta.image_alt = truncate(headline, 120);
+            html_bytes_response(
+                StatusCode::OK,
+                inject_html(&state.index_html, &meta, &[]),
+                "no-store",
+            )
         }
     }
-    html_response(inject_html(&state.index_html, &meta, &initial))
 }
 
 pub async fn paper_page(State(state): State<AppState>, Path(pmcid): Path<String>) -> Response {
-    let (ov, dos) = tokio::join!(
-        findings::overview_bytes(&state),
-        findings::paper_bytes(&state, &pmcid),
-    );
-    let mut initial: Vec<(&str, &Bytes)> = Vec::new();
-    if let Ok(ref b) = ov {
-        initial.push(("stats.overview", b));
+    if !findings::is_valid_pmcid(&pmcid) {
+        let meta = Meta {
+            title: format!("Not Found — {SITE_NAME}"),
+            description: DEFAULT_DESC.to_owned(),
+            url: format!("{}/", state.base_url),
+            image: format!("{}/og/default.png", state.base_url),
+            image_alt: SITE_NAME.to_owned(),
+            og_type: "website",
+        };
+        return html_bytes_response(
+            StatusCode::NOT_FOUND,
+            inject_html(&state.index_html, &meta, &[]),
+            HTML_NOT_FOUND_CACHE,
+        );
     }
-    let paper_key = format!("papers.get:{pmcid}");
-    let mut meta = Meta {
-        title: format!("{pmcid} — {SITE_NAME}"),
-        description: DEFAULT_DESC.to_owned(),
-        url: format!("{}/paper/{pmcid}", state.base_url),
-        image: format!("{}/og/paper/{pmcid}.png", state.base_url),
-        image_alt: format!("Audit Science dossier for {pmcid}"),
-        og_type: "article",
-    };
-    if let Ok(ref b) = dos {
-        initial.push((&paper_key, b));
-        if let Ok(v) = serde_json::from_slice::<Value>(b) {
-            let p = &v["paper"];
-            let title = p["title"].as_str().unwrap_or(&pmcid);
-            let journal = p["journal_canonical"].as_str().unwrap_or("");
-            let year = p["year"].as_i64().map(|y| y.to_string()).unwrap_or_default();
-            let cites = p["citations"].as_i64().unwrap_or(0);
-            let headline_n = v["headline_findings"].as_array().map(|a| a.len()).unwrap_or(0);
-            let diag_n = v["author_diagnostics"].as_array().map(|a| a.len()).unwrap_or(0);
-            meta.title = format!("{} — {SITE_NAME}", truncate(title, 76));
-            meta.description = truncate(
-                &format!(
-                    "{journal} ({year}, {} citations) · {headline_n} critical/high and {diag_n} diagnostic findings audited on Audit Science.",
-                    format_number(cites)
-                ),
-                210,
-            );
-            meta.image_alt = truncate(title, 120);
+    let cache_key = format!("html:paper:{pmcid}");
+    if let Some(hit) = state.cache.entities.get(&cache_key) {
+        return html_bytes_response(StatusCode::OK, hit, HTML_CACHE_CONTROL);
+    }
+    let st = state.clone();
+    let pmcid_owned = pmcid.clone();
+    let res = state
+        .cache
+        .entities
+        .get_or_try_load(
+            &cache_key,
+            Duration::from_secs(180),
+            Duration::from_secs(600),
+            move || async move {
+                let (ov, dos) = tokio::join!(
+                    findings::overview_bytes(&st),
+                    findings::paper_bytes(&st, &pmcid_owned),
+                );
+                let dos_bytes = dos?;
+                let mut initial: Vec<(&str, &Bytes)> = Vec::new();
+                if let Ok(ref b) = ov {
+                    initial.push(("stats.overview", b));
+                }
+                let paper_key = format!("papers.get:{pmcid_owned}");
+                let mut meta = Meta {
+                    title: format!("{pmcid_owned} — {SITE_NAME}"),
+                    description: DEFAULT_DESC.to_owned(),
+                    url: format!("{}/paper/{pmcid_owned}", st.base_url),
+                    image: format!("{}/og/paper/{pmcid_owned}.png", st.base_url),
+                    image_alt: format!("Audit Science dossier for {pmcid_owned}"),
+                    og_type: "article",
+                };
+                initial.push((&paper_key, &dos_bytes));
+                if let Ok(v) = serde_json::from_slice::<Value>(&dos_bytes) {
+                    let p = &v["paper"];
+                    let title = p["title"].as_str().unwrap_or(&pmcid_owned);
+                    let journal = p["journal_canonical"].as_str().unwrap_or("");
+                    let year = p["year"]
+                        .as_i64()
+                        .map(|y| y.to_string())
+                        .unwrap_or_default();
+                    let cites = p["citations"].as_i64().unwrap_or(0);
+                    let headline_n = v["headline_findings"]
+                        .as_array()
+                        .map(|a| a.len())
+                        .unwrap_or(0);
+                    let diag_n = v["author_diagnostics"]
+                        .as_array()
+                        .map(|a| a.len())
+                        .unwrap_or(0);
+                    meta.title = format!("{} — {SITE_NAME}", truncate(title, 76));
+                    meta.description = truncate(
+                        &format!(
+                            "{journal} ({year}, {} citations) · {headline_n} critical/high and {diag_n} diagnostic findings audited on Audit Science.",
+                            format_number(cites)
+                        ),
+                        210,
+                    );
+                    meta.image_alt = truncate(title, 120);
+                }
+                Ok::<Bytes, ApiError>(inject_html(&st.index_html, &meta, &initial))
+            },
+        )
+        .await;
+
+    match res {
+        Ok(html) => html_bytes_response(StatusCode::OK, html, HTML_CACHE_CONTROL),
+        Err(ApiError::Database(sqlx::Error::RowNotFound)) => {
+            let meta = Meta {
+                title: format!("{pmcid} — {SITE_NAME}"),
+                description: DEFAULT_DESC.to_owned(),
+                url: format!("{}/paper/{pmcid}", state.base_url),
+                image: format!("{}/og/default.png", state.base_url),
+                image_alt: format!("Audit Science dossier for {pmcid}"),
+                og_type: "article",
+            };
+            html_bytes_response(
+                StatusCode::NOT_FOUND,
+                inject_html(&state.index_html, &meta, &[]),
+                HTML_NOT_FOUND_CACHE,
+            )
+        }
+        Err(_) => {
+            let meta = Meta {
+                title: format!("{pmcid} — {SITE_NAME}"),
+                description: DEFAULT_DESC.to_owned(),
+                url: format!("{}/paper/{pmcid}", state.base_url),
+                image: format!("{}/og/default.png", state.base_url),
+                image_alt: format!("Audit Science dossier for {pmcid}"),
+                og_type: "article",
+            };
+            html_bytes_response(
+                StatusCode::OK,
+                inject_html(&state.index_html, &meta, &[]),
+                "no-store",
+            )
         }
     }
-    html_response(inject_html(&state.index_html, &meta, &initial))
 }
 
 fn wrap_lines(text: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
@@ -408,6 +649,31 @@ fn render_svg_to_png(svg: &str, fonts: &Arc<usvg::fontdb::Database>) -> Result<B
     Ok(Bytes::from(png))
 }
 
+async fn render_svg_to_png_bounded(
+    state: &AppState,
+    svg: String,
+) -> Result<Bytes, ApiError> {
+    let permit = tokio::time::timeout(
+        Duration::from_secs(5),
+        state.og_render_sem.clone().acquire_owned(),
+    )
+    .await
+    .map_err(|_| ApiError::Busy)?
+    .map_err(|_| ApiError::Busy)?;
+
+    let fonts = state.fonts.clone();
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        render_svg_to_png(&svg, &fonts)
+    })
+    .await
+    .map_err(|_| ApiError::Busy)?
+    .map_err(|e| {
+        tracing::error!(error = %e, "OG SVG->PNG render failed");
+        ApiError::Busy
+    })
+}
+
 fn og_sanitize(s: &str) -> String {
     // Normalize rare Unicode superscript/math glyphs missing from Liberation Sans
     // so rendered PNG social cards never show missing-glyph boxes.
@@ -447,6 +713,7 @@ fn og_sanitize(s: &str) -> String {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_card_svg(
     accent: &str,
     pill_bg: &str,
@@ -542,7 +809,7 @@ fn png_response(bytes: Bytes) -> Response {
             (header::CONTENT_TYPE, HeaderValue::from_static("image/png")),
             (
                 header::CACHE_CONTROL,
-                HeaderValue::from_static("public, max-age=3600, stale-while-revalidate=86400"),
+                HeaderValue::from_static(PNG_CACHE_CONTROL),
             ),
         ],
         bytes,
@@ -550,199 +817,276 @@ fn png_response(bytes: Bytes) -> Response {
         .into_response()
 }
 
+fn og_not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static(HTML_NOT_FOUND_CACHE),
+            ),
+        ],
+        "Not found",
+    )
+        .into_response()
+}
+
 pub async fn og_default(State(state): State<AppState>) -> Response {
     const KEY: &str = "og:default";
-    if let Some(hit) = state.cache.get(KEY) {
-        return png_response(hit);
-    }
-    let mut subtitle = DEFAULT_DESC.to_owned();
-    let mut stats_pill = "VERIFIED AUDITS".to_owned();
-    if let Ok(ov) = findings::overview_bytes(&state).await {
-        if let Ok(v) = serde_json::from_slice::<Value>(&ov) {
-            let papers = v["total_papers"].as_i64().unwrap_or(0);
-            let crit = v["confirmed_critical"].as_i64().unwrap_or(0);
-            let high = v["confirmed_high"].as_i64().unwrap_or(0);
-            if papers > 0 {
-                stats_pill = format!("{} PAPERS AUDITED", format_number(papers));
-                subtitle = format!(
-                    "{} confirmed critical and {} high-severity discrepancies verified by independent cross-model review.",
-                    format_number(crit),
-                    format_number(high),
-                );
+    let st = state.clone();
+    match get_or_load_swr(
+        &state.cache.core,
+        KEY,
+        Duration::from_secs(3600),
+        Duration::from_secs(86400),
+        move || async move {
+            let mut subtitle = DEFAULT_DESC.to_owned();
+            let mut stats_pill = "VERIFIED AUDITS".to_owned();
+            if let Ok(ov) = findings::overview_bytes(&st).await {
+                if let Ok(v) = serde_json::from_slice::<Value>(&ov) {
+                    let papers = v["total_papers"].as_i64().unwrap_or(0);
+                    let crit = v["confirmed_critical"].as_i64().unwrap_or(0);
+                    let high = v["confirmed_high"].as_i64().unwrap_or(0);
+                    if papers > 0 {
+                        stats_pill = format!("{} PAPERS AUDITED", format_number(papers));
+                        subtitle = format!(
+                            "{} confirmed critical and {} high-severity discrepancies verified by independent cross-model review.",
+                            format_number(crit),
+                            format_number(high),
+                        );
+                    }
+                }
             }
-        }
-    }
-    let svg = build_card_svg(
-        "#b42336",
-        "#fce4e8",
-        "#e6b2bc",
-        &stats_pill,
-        &["REPRODUCIBLE CHECKS".into()],
-        "The evidence behind published science, re-examined.",
-        &subtitle,
-        "Images, calculations, spreadsheets & reagent checks",
-        "audit.science",
-    );
-    match render_svg_to_png(&svg, &state.fonts) {
-        Ok(png) => {
-            state
-                .cache
-                .insert(KEY.to_owned(), png.clone(), Duration::from_secs(3600));
-            png_response(png)
-        }
-        Err(e) => {
-            tracing::error!(error = %e, "failed to render default OG image");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
+            let svg = build_card_svg(
+                "#b42336",
+                "#fce4e8",
+                "#e6b2bc",
+                &stats_pill,
+                &["REPRODUCIBLE CHECKS".into()],
+                "The evidence behind published science, re-examined.",
+                &subtitle,
+                "Images, calculations, spreadsheets & reagent checks",
+                "audit.science",
+            );
+            render_svg_to_png_bounded(&st, svg).await
+        },
+    )
+    .await
+    {
+        Ok(png) => png_response(png),
+        Err(e) => e.into_response(),
     }
 }
 
-pub async fn og_finding(State(state): State<AppState>, Path(raw): Path<String>) -> Response {
+pub async fn og_finding(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(raw): Path<String>,
+) -> Response {
     let Some(id_str) = raw.strip_suffix(".png") else {
-        return StatusCode::NOT_FOUND.into_response();
+        return og_not_found();
     };
     let Ok(id) = id_str.parse::<i64>() else {
-        return StatusCode::NOT_FOUND.into_response();
+        return og_not_found();
     };
+    if id <= 0 {
+        return og_not_found();
+    }
     let cache_key = format!("og:finding:{id}");
-    if let Some(hit) = state.cache.get(&cache_key) {
+    if let Some(hit) = state.cache.og_png.get(&cache_key) {
         return png_response(hit);
     }
-    let Ok(bytes) = findings::detail_bytes(&state, id).await else {
-        return og_default(State(state)).await;
-    };
-    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
-        return og_default(State(state)).await;
-    };
-    let f = &v["finding"];
-    let p = &v["paper"];
-    let sev = f["effective_severity"].as_str().unwrap_or("low");
-    let (accent, bg, border) = match sev {
-        "critical" => ("#b42336", "#fce4e8", "#e6b2bc"),
-        "high" => ("#a15506", "#fbead3", "#e4c398"),
-        _ => ("#363d47", "#eaeae4", "#d4d4ce"),
-    };
-    let pill = format!(
-        "{} · {}",
-        label(sev),
-        label(f["issue_type"].as_str().unwrap_or("discrepancy"))
-    );
-    let mut extras = Vec::new();
-    if f["is_retracted"].as_bool() == Some(true) {
-        extras.push("Retracted".to_owned());
+    let neg_key = format!("rpc:findings.get:{id}");
+    if state.cache.negative.contains(&neg_key) {
+        return og_not_found();
     }
-    if let Some(g) = p["impact_grade"].as_str() {
-        extras.push(format!("Grade {g}"));
+    let ip = extract_client_ip(&headers, state.trusted_proxy_hops);
+    if let Err(retry) = state.expensive_limiter.check(&ip, 1.0) {
+        return ApiError::RateLimited(retry).into_response();
     }
-    let headline = f["lay_title"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .or_else(|| f["title"].as_str())
-        .unwrap_or("Verified audit finding");
-    let summary = f["lay_summary"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .or_else(|| f["summary"].as_str())
-        .unwrap_or(DEFAULT_DESC);
-    let journal = p["journal_canonical"].as_str().unwrap_or("Published article");
-    let year = p["year"].as_i64().map(|y| format!(" · {y}")).unwrap_or_default();
-    let cites = p["citations"]
-        .as_i64()
-        .map(|c| format!(" · {} citations", format_number(c)))
-        .unwrap_or_default();
-    let footer_left = format!("{journal}{year}{cites}");
-    let pmcid = p["pmcid"].as_str().unwrap_or("");
-    let footer_right = format!("{pmcid} · Finding #{id}");
 
-    let svg = build_card_svg(
-        accent,
-        bg,
-        border,
-        &pill,
-        &extras,
-        headline,
-        summary,
-        &footer_left,
-        &footer_right,
-    );
-    match render_svg_to_png(&svg, &state.fonts) {
-        Ok(png) => {
-            state
-                .cache
-                .insert(cache_key, png.clone(), Duration::from_secs(3600));
-            png_response(png)
-        }
-        Err(e) => {
-            tracing::error!(error = %e, id, "failed to render finding OG image");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
+    let st = state.clone();
+    let res = state
+        .cache
+        .og_png
+        .get_or_try_load(
+            &cache_key,
+            Duration::from_secs(3600),
+            Duration::from_secs(86400),
+            move || async move {
+                let bytes = findings::detail_bytes(&st, id).await?;
+                let v: Value = serde_json::from_slice(&bytes)
+                    .map_err(|_| ApiError::Database(sqlx::Error::RowNotFound))?;
+                let f = &v["finding"];
+                let p = &v["paper"];
+                let sev = f["effective_severity"].as_str().unwrap_or("low");
+                let (accent, bg, border) = match sev {
+                    "critical" => ("#b42336", "#fce4e8", "#e6b2bc"),
+                    "high" => ("#a15506", "#fbead3", "#e4c398"),
+                    _ => ("#363d47", "#eaeae4", "#d4d4ce"),
+                };
+                let pill = format!(
+                    "{} · {}",
+                    label(sev),
+                    label(f["issue_type"].as_str().unwrap_or("discrepancy"))
+                );
+                let mut extras = Vec::new();
+                if f["is_retracted"].as_bool() == Some(true) {
+                    extras.push("Retracted".to_owned());
+                }
+                if let Some(g) = p["impact_grade"].as_str() {
+                    extras.push(format!("Grade {g}"));
+                }
+                let headline = f["lay_title"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| f["title"].as_str())
+                    .unwrap_or("Verified audit finding");
+                let summary = f["lay_summary"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| f["summary"].as_str())
+                    .unwrap_or(DEFAULT_DESC);
+                let journal = p["journal_canonical"]
+                    .as_str()
+                    .unwrap_or("Published article");
+                let year = p["year"]
+                    .as_i64()
+                    .map(|y| format!(" · {y}"))
+                    .unwrap_or_default();
+                let cites = p["citations"]
+                    .as_i64()
+                    .map(|c| format!(" · {} citations", format_number(c)))
+                    .unwrap_or_default();
+                let footer_left = format!("{journal}{year}{cites}");
+                let pmcid = p["pmcid"].as_str().unwrap_or("");
+                let footer_right = format!("{pmcid} · Finding #{id}");
+
+                let svg = build_card_svg(
+                    accent,
+                    bg,
+                    border,
+                    &pill,
+                    &extras,
+                    headline,
+                    summary,
+                    &footer_left,
+                    &footer_right,
+                );
+                render_svg_to_png_bounded(&st, svg).await
+            },
+        )
+        .await;
+
+    match res {
+        Ok(png) => png_response(png),
+        Err(ApiError::Database(sqlx::Error::RowNotFound)) => og_not_found(),
+        Err(e) => e.into_response(),
     }
 }
 
-pub async fn og_paper(State(state): State<AppState>, Path(raw): Path<String>) -> Response {
+pub async fn og_paper(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(raw): Path<String>,
+) -> Response {
     let Some(pmcid) = raw.strip_suffix(".png") else {
-        return StatusCode::NOT_FOUND.into_response();
+        return og_not_found();
     };
+    if !findings::is_valid_pmcid(pmcid) {
+        return og_not_found();
+    }
     let cache_key = format!("og:paper:{pmcid}");
-    if let Some(hit) = state.cache.get(&cache_key) {
+    if let Some(hit) = state.cache.og_png.get(&cache_key) {
         return png_response(hit);
     }
-    let Ok(bytes) = findings::paper_bytes(&state, pmcid).await else {
-        return og_default(State(state)).await;
-    };
-    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
-        return og_default(State(state)).await;
-    };
-    let p = &v["paper"];
-    let headline_n = v["headline_findings"].as_array().map(|a| a.len()).unwrap_or(0);
-    let diag_n = v["author_diagnostics"].as_array().map(|a| a.len()).unwrap_or(0);
-    let (accent, bg, border) = if headline_n > 0 {
-        ("#b42336", "#fce4e8", "#e6b2bc")
-    } else {
-        ("#363d47", "#eaeae4", "#d4d4ce")
-    };
-    let pill = format!(
-        "Paper dossier · {} verified {}",
-        headline_n + diag_n,
-        if headline_n + diag_n == 1 { "finding" } else { "findings" }
-    );
-    let mut extras = Vec::new();
-    if let Some(g) = p["impact_grade"].as_str() {
-        extras.push(format!("Grade {g}"));
+    let neg_key = format!("rpc:papers.get:{pmcid}");
+    if state.cache.negative.contains(&neg_key) {
+        return og_not_found();
     }
-    let title = p["title"].as_str().unwrap_or(pmcid);
-    let summary = p["impact_summary"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Inspect every independently verified finding, evidence summary, and review record for this paper.");
-    let journal = p["journal_canonical"].as_str().unwrap_or("");
-    let year = p["year"].as_i64().map(|y| format!(" · {y}")).unwrap_or_default();
-    let cites = p["citations"]
-        .as_i64()
-        .map(|c| format!(" · {} citations", format_number(c)))
-        .unwrap_or_default();
-    let svg = build_card_svg(
-        accent,
-        bg,
-        border,
-        &pill,
-        &extras,
-        title,
-        summary,
-        &format!("{journal}{year}{cites}"),
-        pmcid,
-    );
-    match render_svg_to_png(&svg, &state.fonts) {
-        Ok(png) => {
-            state
-                .cache
-                .insert(cache_key, png.clone(), Duration::from_secs(3600));
-            png_response(png)
-        }
-        Err(e) => {
-            tracing::error!(error = %e, pmcid, "failed to render paper OG image");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
+    let ip = extract_client_ip(&headers, state.trusted_proxy_hops);
+    if let Err(retry) = state.expensive_limiter.check(&ip, 1.0) {
+        return ApiError::RateLimited(retry).into_response();
+    }
+
+    let st = state.clone();
+    let pmcid_owned = pmcid.to_owned();
+    let res = state
+        .cache
+        .og_png
+        .get_or_try_load(
+            &cache_key,
+            Duration::from_secs(3600),
+            Duration::from_secs(86400),
+            move || async move {
+                let bytes = findings::paper_bytes(&st, &pmcid_owned).await?;
+                let v: Value = serde_json::from_slice(&bytes)
+                    .map_err(|_| ApiError::Database(sqlx::Error::RowNotFound))?;
+                let p = &v["paper"];
+                let headline_n = v["headline_findings"]
+                    .as_array()
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                let diag_n = v["author_diagnostics"]
+                    .as_array()
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                let (accent, bg, border) = if headline_n > 0 {
+                    ("#b42336", "#fce4e8", "#e6b2bc")
+                } else {
+                    ("#363d47", "#eaeae4", "#d4d4ce")
+                };
+                let pill = format!(
+                    "Paper dossier · {} verified {}",
+                    headline_n + diag_n,
+                    if headline_n + diag_n == 1 {
+                        "finding"
+                    } else {
+                        "findings"
+                    }
+                );
+                let mut extras = Vec::new();
+                if let Some(g) = p["impact_grade"].as_str() {
+                    extras.push(format!("Grade {g}"));
+                }
+                let title = p["title"].as_str().unwrap_or(&pmcid_owned);
+                let summary = p["impact_summary"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Inspect every independently verified finding, evidence summary, and review record for this paper.");
+                let journal = p["journal_canonical"].as_str().unwrap_or("");
+                let year = p["year"]
+                    .as_i64()
+                    .map(|y| format!(" · {y}"))
+                    .unwrap_or_default();
+                let cites = p["citations"]
+                    .as_i64()
+                    .map(|c| format!(" · {} citations", format_number(c)))
+                    .unwrap_or_default();
+                let svg = build_card_svg(
+                    accent,
+                    bg,
+                    border,
+                    &pill,
+                    &extras,
+                    title,
+                    summary,
+                    &format!("{journal}{year}{cites}"),
+                    &pmcid_owned,
+                );
+                render_svg_to_png_bounded(&st, svg).await
+            },
+        )
+        .await;
+
+    match res {
+        Ok(png) => png_response(png),
+        Err(ApiError::Database(sqlx::Error::RowNotFound)) => og_not_found(),
+        Err(e) => e.into_response(),
     }
 }
 
@@ -770,7 +1114,8 @@ mod tests {
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert!(png.len() > 2000);
 
-        let escaped = json_script_escape(r#"{"x":"</script><img onerror=1>"}"#);
+        let escaped = json_script_escape(r#"{"x":"</script><img onerror=1>&\u2028"}"#);
         assert!(!escaped.contains("</script>"));
+        assert!(!escaped.contains('&'));
     }
 }

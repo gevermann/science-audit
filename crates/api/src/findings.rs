@@ -1,5 +1,12 @@
-use crate::{ApiError, AppState, RawJson, json_response};
-use axum::{Json, extract::State};
+use crate::{
+    ApiError, AppState, RawJson, cache::get_or_load_swr, json_response_cached,
+    ratelimit::extract_client_ip,
+};
+use axum::{
+    Json,
+    extract::{RawQuery, State},
+    http::HeaderMap,
+};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use science_audit_core::{FindingListItem, PaperSummary};
@@ -7,6 +14,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, PgPool, Postgres, QueryBuilder};
 use std::time::Duration;
+
+const MAX_PAGE: i64 = 500;
+const MAX_QUERY_CHARS: usize = 120;
+const MAX_FILTER_ITEMS: usize = 20;
+
+const CACHE_CORE_HEADER: &str = "public, max-age=60, s-maxage=300, stale-while-revalidate=3600";
+const CACHE_LIST_HEADER: &str = "public, max-age=30, s-maxage=300, stale-while-revalidate=600";
+const CACHE_SEARCH_HEADER: &str = "public, max-age=30, s-maxage=120, stale-while-revalidate=300";
+const CACHE_DETAIL_HEADER: &str = "public, max-age=60, s-maxage=600, stale-while-revalidate=3600";
 
 // Omit the large p.impact_evidence JSONB blob on list/overview/sibling rows;
 // full impact_evidence is loaded on the parent paper object in findings.get / papers.get.
@@ -115,43 +131,50 @@ pub struct Overview {
 
 pub async fn overview_bytes(state: &AppState) -> Result<Bytes, ApiError> {
     const KEY: &str = "rpc:stats.overview";
-    if let Some(hit) = state.cache.get(KEY) {
-        return Ok(hit);
-    }
-    let counts_fut = sqlx::query_as::<_, Counts>(include_str!("overview.sql")).fetch_one(&state.pool);
-    let featured_sql = format!(
-        "SELECT * FROM (
-            SELECT DISTINCT ON (f.paper_id)
-                {ITEM_COLUMNS}, {IMPACT_SCORE} AS _rank_score
-            {JOIN}
-            WHERE f.effective_verdict = 'confirmed'
-            AND f.effective_severity IN ('critical', 'high')
-            AND f.issue_type <> 'legacy_cell_line'
-            AND f.has_visual_proof
-            ORDER BY f.paper_id, {IMPACT_SCORE} DESC, f.id DESC
-        ) AS featured
-        ORDER BY _rank_score DESC, citations DESC, id DESC LIMIT 6"
-    );
-    let featured_fut = sqlx::query_as::<_, Item>(&featured_sql).fetch_all(&state.pool);
-    let (counts, featured_findings) = tokio::try_join!(counts_fut, featured_fut)?;
-    let bytes = Bytes::from(
-        serde_json::to_vec(&Overview {
-            counts,
-            featured_findings,
-        })
-        .unwrap_or_else(|_| b"{}".to_vec()),
-    );
-    state
-        .cache
-        .insert(KEY.to_owned(), bytes.clone(), Duration::from_secs(120));
-    Ok(bytes)
+    let pool = state.pool.clone();
+    get_or_load_swr(
+        &state.cache.core,
+        KEY,
+        Duration::from_secs(120),
+        Duration::from_secs(900),
+        move || async move {
+            let counts_fut =
+                sqlx::query_as::<_, Counts>(include_str!("overview.sql")).fetch_one(&pool);
+            let featured_sql = format!(
+                "SELECT * FROM (
+                    SELECT DISTINCT ON (f.paper_id)
+                        {ITEM_COLUMNS}, {IMPACT_SCORE} AS _rank_score
+                    {JOIN}
+                    WHERE f.effective_verdict = 'confirmed'
+                    AND f.effective_severity IN ('critical', 'high')
+                    AND f.issue_type <> 'legacy_cell_line'
+                    AND f.has_visual_proof
+                    ORDER BY f.paper_id, {IMPACT_SCORE} DESC, f.id DESC
+                ) AS featured
+                ORDER BY _rank_score DESC, citations DESC, id DESC LIMIT 6"
+            );
+            let featured_fut = sqlx::query_as::<_, Item>(&featured_sql).fetch_all(&pool);
+            let (counts, featured_findings) = tokio::try_join!(counts_fut, featured_fut)?;
+            Ok(Bytes::from(
+                serde_json::to_vec(&Overview {
+                    counts,
+                    featured_findings,
+                })
+                .unwrap_or_else(|_| b"{}".to_vec()),
+            ))
+        },
+    )
+    .await
 }
 
 pub async fn overview(State(state): State<AppState>) -> RawJson {
-    Ok(json_response(overview_bytes(&state).await?))
+    Ok(json_response_cached(
+        overview_bytes(&state).await?,
+        CACHE_CORE_HEADER,
+    ))
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum Sort {
     #[default]
@@ -188,10 +211,12 @@ pub fn severities(input: Option<Vec<String>>, diagnostics: bool) -> Result<Vec<S
     } else {
         &["critical", "high"]
     };
-    let values = input.unwrap_or_else(|| allowed.iter().map(|s| s.to_string()).collect());
+    let mut values = input.unwrap_or_else(|| allowed.iter().map(|s| s.to_string()).collect());
     if values.is_empty() || values.iter().any(|s| !allowed.contains(&s.as_str())) {
         return Err(ApiError::BadRequest("Invalid severity selection"));
     }
+    values.sort();
+    values.dedup();
     Ok(values)
 }
 
@@ -204,9 +229,135 @@ pub struct Page {
     total_pages: i64,
 }
 
+fn normalize_vec(v: &mut Vec<String>) {
+    v.retain(|s| !s.trim().is_empty());
+    v.sort();
+    v.dedup();
+    v.truncate(MAX_FILTER_ITEMS);
+}
+
+fn parse_bool(raw: &str) -> Result<bool, ApiError> {
+    match raw {
+        "1" | "true" | "TRUE" | "True" => Ok(true),
+        "0" | "false" | "FALSE" | "False" => Ok(false),
+        _ => Err(ApiError::BadRequest("Invalid boolean parameter")),
+    }
+}
+
 impl Filters {
+    fn normalize(&mut self) {
+        if let Some(q) = self.q.take() {
+            let trimmed: String = q.trim().chars().take(MAX_QUERY_CHARS).collect();
+            if !trimmed.is_empty() {
+                self.q = Some(trimmed);
+            }
+        }
+        if let Some(grades) = self.impact_grades.as_mut() {
+            normalize_vec(grades);
+            if grades.is_empty() {
+                self.impact_grades = None;
+            }
+        }
+        normalize_vec(&mut self.venue_tiers);
+        normalize_vec(&mut self.fields);
+        normalize_vec(&mut self.journals);
+        normalize_vec(&mut self.issue_types);
+    }
+
+    fn has_search(&self) -> bool {
+        self.q.as_deref().is_some_and(|q| !q.trim().is_empty())
+    }
+
+    fn is_default(&self, levels: &[String], page: i64, page_size: i64) -> bool {
+        page == 1
+            && page_size == 20
+            && levels == ["critical", "high"]
+            && !self.include_author_diagnostics
+            && !self.only_novel
+            && !self.only_with_visuals
+            && !self.only_outcome_changing
+            && self.exclude_legacy_cell_lines.unwrap_or(true)
+            && self.q.is_none()
+            && self.impact_grades.is_none()
+            && self.venue_tiers.is_empty()
+            && self.fields.is_empty()
+            && self.journals.is_empty()
+            && self.issue_types.is_empty()
+            && self.min_citations.is_none()
+            && self.sort == Sort::Impact
+    }
+
+    pub fn from_raw_query(raw: Option<&str>) -> Result<Self, ApiError> {
+        let mut f = Filters::default();
+        let Some(raw) = raw else {
+            return Ok(f);
+        };
+        let mut severities_acc: Vec<String> = Vec::new();
+        let mut grades_acc: Vec<String> = Vec::new();
+        for (k, v) in form_urlencoded::parse(raw.as_bytes()) {
+            let v_str = v.into_owned();
+            if v_str.is_empty() {
+                continue;
+            }
+            match k.as_ref() {
+                "page" => {
+                    f.page = Some(
+                        v_str
+                            .parse::<i64>()
+                            .map_err(|_| ApiError::BadRequest("Invalid page"))?,
+                    );
+                }
+                "page_size" => {
+                    f.page_size = Some(
+                        v_str
+                            .parse::<i64>()
+                            .map_err(|_| ApiError::BadRequest("Invalid page_size"))?,
+                    );
+                }
+                "q" => f.q = Some(v_str),
+                "sort" => {
+                    f.sort = match v_str.as_str() {
+                        "impact" => Sort::Impact,
+                        "real_world_impact" => Sort::RealWorldImpact,
+                        "citations" => Sort::Citations,
+                        "newest" => Sort::Newest,
+                        _ => return Err(ApiError::BadRequest("Invalid sort")),
+                    };
+                }
+                "include_author_diagnostics" => f.include_author_diagnostics = parse_bool(&v_str)?,
+                "only_novel" => f.only_novel = parse_bool(&v_str)?,
+                "only_with_visuals" => f.only_with_visuals = parse_bool(&v_str)?,
+                "only_outcome_changing" => f.only_outcome_changing = parse_bool(&v_str)?,
+                "exclude_legacy_cell_lines" => {
+                    f.exclude_legacy_cell_lines = Some(parse_bool(&v_str)?)
+                }
+                "min_citations" => {
+                    f.min_citations = Some(
+                        v_str
+                            .parse::<i32>()
+                            .map_err(|_| ApiError::BadRequest("Invalid min_citations"))?,
+                    );
+                }
+                "severities" => severities_acc.push(v_str),
+                "impact_grades" => grades_acc.push(v_str),
+                "venue_tiers" => f.venue_tiers.push(v_str),
+                "fields" => f.fields.push(v_str),
+                "journals" => f.journals.push(v_str),
+                "issue_types" => f.issue_types.push(v_str),
+                _ => return Err(ApiError::BadRequest("Unknown filter parameter")),
+            }
+        }
+        if !severities_acc.is_empty() {
+            f.severities = Some(severities_acc);
+        }
+        if !grades_acc.is_empty() {
+            f.impact_grades = Some(grades_acc);
+        }
+        Ok(f)
+    }
+
     fn pagination(&self) -> (i64, i64, i64) {
-        let page = self.page.unwrap_or(1).max(1);
+        let page = self.page.unwrap_or(1).clamp(1, MAX_PAGE);
         let size = self.page_size.unwrap_or(20).clamp(1, 100);
         (page, size, (page - 1).saturating_mul(size))
     }
@@ -271,7 +422,13 @@ impl Filters {
         }
         query
     }
-    fn list_query<'a>(&'a self, levels: &'a [String], page_size: i64, offset: i64) -> QueryBuilder<'a, Postgres> {
+
+    fn list_query<'a>(
+        &'a self,
+        levels: &'a [String],
+        page_size: i64,
+        offset: i64,
+    ) -> QueryBuilder<'a, Postgres> {
         let inner_select = format!(
             "SELECT * FROM (SELECT DISTINCT ON (f.paper_id) \
             {ITEM_COLUMNS}, {IMPACT_SCORE} AS _rank_score"
@@ -307,30 +464,21 @@ impl Filters {
     }
 }
 
-pub async fn list_bytes(state: &AppState, mut filters: Filters) -> Result<Bytes, ApiError> {
-    let levels = severities(
-        filters.severities.take(),
-        filters.include_author_diagnostics,
-    )?;
-    let (page, page_size, offset) = filters.pagination();
-    let cache_key = format!(
-        "rpc:findings.list:v2:{}:{}:{}:{}:{}",
-        page,
-        page_size,
-        levels.join(","),
-        serde_json::to_string(&filters).unwrap_or_default(),
-        filters.exclude_legacy_cell_lines.unwrap_or(true)
-    );
-    if let Some(hit) = state.cache.get(&cache_key) {
-        return Ok(hit);
-    }
-    let mut count_q = filters.query("SELECT count(DISTINCT f.paper_id)", &levels);
-    let mut items_q = filters.list_query(&levels, page_size, offset);
+async fn execute_list_query(
+    pool: &PgPool,
+    filters: &Filters,
+    levels: &[String],
+    page: i64,
+    page_size: i64,
+    offset: i64,
+) -> Result<Bytes, ApiError> {
+    let mut count_q = filters.query("SELECT count(DISTINCT f.paper_id)", levels);
+    let mut items_q = filters.list_query(levels, page_size, offset);
     let (total, items): (i64, Vec<Item>) = tokio::try_join!(
-        count_q.build_query_scalar().fetch_one(&state.pool),
-        items_q.build_query_as().fetch_all(&state.pool),
+        count_q.build_query_scalar().fetch_one(pool),
+        items_q.build_query_as().fetch_all(pool),
     )?;
-    let bytes = Bytes::from(
+    Ok(Bytes::from(
         serde_json::to_vec(&Page {
             items,
             total,
@@ -339,19 +487,127 @@ pub async fn list_bytes(state: &AppState, mut filters: Filters) -> Result<Bytes,
             total_pages: total / page_size + i64::from(total % page_size != 0),
         })
         .unwrap_or_else(|_| b"{}".to_vec()),
+    ))
+}
+
+pub async fn list_bytes(
+    state: &AppState,
+    mut filters: Filters,
+    client_ip: Option<&str>,
+) -> Result<Bytes, ApiError> {
+    filters.normalize();
+    let levels = severities(
+        filters.severities.take(),
+        filters.include_author_diagnostics,
+    )?;
+    let (page, page_size, offset) = filters.pagination();
+
+    if filters.is_default(&levels, page, page_size) {
+        const DEFAULT_KEY: &str = "rpc:findings.list:default";
+        let pool = state.pool.clone();
+        return get_or_load_swr(
+            &state.cache.core,
+            DEFAULT_KEY,
+            Duration::from_secs(60),
+            Duration::from_secs(900),
+            move || async move {
+                execute_list_query(&pool, &filters, &levels, page, page_size, offset).await
+            },
+        )
+        .await;
+    }
+
+    let q_lower = filters
+        .q
+        .as_deref()
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mut key_filters = Filters {
+        q: if q_lower.is_empty() {
+            None
+        } else {
+            Some(q_lower)
+        },
+        ..filters
+    };
+    let cache_key = format!(
+        "rpc:findings.list:v3:{}:{}:{}:{}:{}",
+        page,
+        page_size,
+        levels.join(","),
+        serde_json::to_string(&key_filters).unwrap_or_default(),
+        key_filters.exclude_legacy_cell_lines.unwrap_or(true)
     );
+    // Restore original case only if needed (ILIKE and tsquery are case-insensitive anyway).
+    if let Some(hit) = state.cache.queries.get(&cache_key) {
+        return Ok(hit);
+    }
+
+    // Protect Cloud SQL against single-IP cache-busting search floods.
+    if key_filters.has_search() {
+        if let Some(ip) = client_ip {
+            if let Err(retry) = state.expensive_limiter.check(ip, 1.0) {
+                return Err(ApiError::RateLimited(retry));
+            }
+        }
+    }
+
+    let pool = state.pool.clone();
+    let ttl = if key_filters.has_search() {
+        Duration::from_secs(120)
+    } else {
+        Duration::from_secs(90)
+    };
+    key_filters.page = Some(page);
+    key_filters.page_size = Some(page_size);
     state
         .cache
-        .insert(cache_key, bytes.clone(), Duration::from_secs(60));
-    Ok(bytes)
+        .queries
+        .get_or_try_load(&cache_key, ttl, ttl, move || async move {
+            execute_list_query(&pool, &key_filters, &levels, page, page_size, offset).await
+        })
+        .await
 }
 
 pub async fn default_list_bytes(state: &AppState) -> Result<Bytes, ApiError> {
-    list_bytes(state, Filters::default()).await
+    list_bytes(state, Filters::default(), None).await
 }
 
-pub async fn list(State(state): State<AppState>, Json(filters): Json<Filters>) -> RawJson {
-    Ok(json_response(list_bytes(&state, filters).await?))
+pub async fn list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(filters): Json<Filters>,
+) -> RawJson {
+    let ip = extract_client_ip(&headers, state.trusted_proxy_hops);
+    let is_search = filters.has_search();
+    let bytes = list_bytes(&state, filters, Some(&ip)).await?;
+    Ok(json_response_cached(
+        bytes,
+        if is_search {
+            CACHE_SEARCH_HEADER
+        } else {
+            CACHE_LIST_HEADER
+        },
+    ))
+}
+
+pub async fn list_get(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    RawQuery(raw): RawQuery,
+) -> RawJson {
+    let filters = Filters::from_raw_query(raw.as_deref())?;
+    let ip = extract_client_ip(&headers, state.trusted_proxy_hops);
+    let is_search = filters.has_search();
+    let bytes = list_bytes(&state, filters, Some(&ip)).await?;
+    Ok(json_response_cached(
+        bytes,
+        if is_search {
+            CACHE_SEARCH_HEADER
+        } else {
+            CACHE_LIST_HEADER
+        },
+    ))
 }
 
 #[derive(Serialize, FromRow)]
@@ -418,6 +674,14 @@ pub struct Detail {
     sibling_findings: Vec<Item>,
 }
 
+pub fn is_valid_pmcid(pmcid: &str) -> bool {
+    !pmcid.is_empty()
+        && pmcid.len() <= 32
+        && pmcid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+}
+
 async fn parent(pool: &PgPool, pmcid: &str) -> Result<Paper, sqlx::Error> {
     sqlx::query_as("SELECT * FROM papers WHERE pmcid = $1")
         .bind(pmcid)
@@ -440,48 +704,91 @@ async fn related(
 }
 
 pub async fn detail_bytes(state: &AppState, id: i64) -> Result<Bytes, ApiError> {
-    let cache_key = format!("rpc:findings.get:{id}");
-    if let Some(hit) = state.cache.get(&cache_key) {
-        return Ok(hit);
+    if id <= 0 {
+        return Err(ApiError::Database(sqlx::Error::RowNotFound));
     }
-    let finding: Finding = sqlx::query_as(&format!(
-        "SELECT {ITEM_COLUMNS}, f.auditor_agent, f.category_raw, f.initial_severity,
-        f.initial_confidence, f.evidence_json, f.verification_script, f.verification_output,
-        f.verification_sha256, f.cross_model_verified, f.vlm_visual_verified, f.updated_at{JOIN} WHERE f.id = $1"
-    ))
-    .bind(id)
-    .fetch_one(&state.pool)
-    .await?;
-    let pmcid = finding.item.finding.paper_id.clone();
-    let (paper, sibling_findings, reviews) = tokio::try_join!(
-        parent(&state.pool, &pmcid),
-        related(&state.pool, &pmcid, Some(id)),
-        sqlx::query_as::<_, Review>(
-            "SELECT * FROM reviews WHERE finding_id = $1 ORDER BY created_at, id"
-        )
-        .bind(id)
-        .fetch_all(&state.pool),
-    )?;
-    let bytes = Bytes::from(
-        serde_json::to_vec(&Detail {
-            finding,
-            paper,
-            reviews,
-            sibling_findings,
-        })
-        .unwrap_or_else(|_| b"{}".to_vec()),
-    );
+    let cache_key = format!("rpc:findings.get:{id}");
+    if state.cache.negative.contains(&cache_key) {
+        return Err(ApiError::Database(sqlx::Error::RowNotFound));
+    }
+    let pool = state.pool.clone();
+    let neg = state.cache.negative.clone();
+    let neg_key = cache_key.clone();
     state
         .cache
-        .insert(cache_key, bytes.clone(), Duration::from_secs(120));
-    Ok(bytes)
+        .entities
+        .get_or_try_load(
+            &cache_key,
+            Duration::from_secs(180),
+            Duration::from_secs(600),
+            move || async move {
+                let finding_res: Result<Finding, sqlx::Error> = sqlx::query_as(&format!(
+                    "SELECT {ITEM_COLUMNS}, f.auditor_agent, f.category_raw, f.initial_severity,
+                    f.initial_confidence, f.evidence_json, f.verification_script, f.verification_output,
+                    f.verification_sha256, f.cross_model_verified, f.vlm_visual_verified, f.updated_at{JOIN} WHERE f.id = $1"
+                ))
+                .bind(id)
+                .fetch_one(&pool)
+                .await;
+                let finding = match finding_res {
+                    Ok(f) => f,
+                    Err(sqlx::Error::RowNotFound) => {
+                        neg.insert(neg_key, Duration::from_secs(60));
+                        return Err(ApiError::Database(sqlx::Error::RowNotFound));
+                    }
+                    Err(e) => return Err(ApiError::Database(e)),
+                };
+                let pmcid = finding.item.finding.paper_id.clone();
+                let (paper, sibling_findings, reviews) = tokio::try_join!(
+                    parent(&pool, &pmcid),
+                    related(&pool, &pmcid, Some(id)),
+                    sqlx::query_as::<_, Review>(
+                        "SELECT * FROM reviews WHERE finding_id = $1 ORDER BY created_at, id"
+                    )
+                    .bind(id)
+                    .fetch_all(&pool),
+                )?;
+                Ok(Bytes::from(
+                    serde_json::to_vec(&Detail {
+                        finding,
+                        paper,
+                        reviews,
+                        sibling_findings,
+                    })
+                    .unwrap_or_else(|_| b"{}".to_vec()),
+                ))
+            },
+        )
+        .await
 }
 
 pub async fn detail(
     State(state): State<AppState>,
     Json(FindingId { id }): Json<FindingId>,
 ) -> RawJson {
-    Ok(json_response(detail_bytes(&state, id).await?))
+    Ok(json_response_cached(
+        detail_bytes(&state, id).await?,
+        CACHE_DETAIL_HEADER,
+    ))
+}
+
+pub async fn detail_get(State(state): State<AppState>, RawQuery(raw): RawQuery) -> RawJson {
+    let mut id: Option<i64> = None;
+    if let Some(raw) = raw {
+        for (k, v) in form_urlencoded::parse(raw.as_bytes()) {
+            if k == "id" {
+                id = Some(
+                    v.parse::<i64>()
+                        .map_err(|_| ApiError::BadRequest("Invalid id"))?,
+                );
+            }
+        }
+    }
+    let id = id.ok_or(ApiError::BadRequest("Missing id"))?;
+    Ok(json_response_cached(
+        detail_bytes(&state, id).await?,
+        CACHE_DETAIL_HEADER,
+    ))
 }
 
 #[derive(Serialize)]
@@ -493,40 +800,87 @@ pub struct Dossier {
 }
 
 pub async fn paper_bytes(state: &AppState, pmcid: &str) -> Result<Bytes, ApiError> {
-    let cache_key = format!("rpc:papers.get:{pmcid}");
-    if let Some(hit) = state.cache.get(&cache_key) {
-        return Ok(hit);
+    if !is_valid_pmcid(pmcid) {
+        return Err(ApiError::Database(sqlx::Error::RowNotFound));
     }
-    let (paper, all_related) = tokio::try_join!(
-        parent(&state.pool, pmcid),
-        related(&state.pool, pmcid, None),
-    )?;
-    let (headline_findings, remaining): (Vec<_>, Vec<_>) = all_related
-        .into_iter()
-        .partition(|i| matches!(i.finding.effective_severity.as_str(), "critical" | "high"));
-    let (author_diagnostics, inconsequential_findings) = remaining
-        .into_iter()
-        .partition(|i| matches!(i.finding.effective_severity.as_str(), "medium" | "low"));
-    let bytes = Bytes::from(
-        serde_json::to_vec(&Dossier {
-            paper,
-            headline_findings,
-            author_diagnostics,
-            inconsequential_findings,
-        })
-        .unwrap_or_else(|_| b"{}".to_vec()),
-    );
+    let cache_key = format!("rpc:papers.get:{pmcid}");
+    if state.cache.negative.contains(&cache_key) {
+        return Err(ApiError::Database(sqlx::Error::RowNotFound));
+    }
+    let pool = state.pool.clone();
+    let neg = state.cache.negative.clone();
+    let neg_key = cache_key.clone();
+    let pmcid_owned = pmcid.to_owned();
     state
         .cache
-        .insert(cache_key, bytes.clone(), Duration::from_secs(120));
-    Ok(bytes)
+        .entities
+        .get_or_try_load(
+            &cache_key,
+            Duration::from_secs(180),
+            Duration::from_secs(600),
+            move || async move {
+                let res = tokio::try_join!(
+                    parent(&pool, &pmcid_owned),
+                    related(&pool, &pmcid_owned, None),
+                );
+                let (paper, all_related) = match res {
+                    Ok(pair) => pair,
+                    Err(sqlx::Error::RowNotFound) => {
+                        neg.insert(neg_key, Duration::from_secs(60));
+                        return Err(ApiError::Database(sqlx::Error::RowNotFound));
+                    }
+                    Err(e) => return Err(ApiError::Database(e)),
+                };
+                let (headline_findings, remaining): (Vec<_>, Vec<_>) = all_related
+                    .into_iter()
+                    .partition(|i| {
+                        matches!(i.finding.effective_severity.as_str(), "critical" | "high")
+                    });
+                let (author_diagnostics, inconsequential_findings) = remaining
+                    .into_iter()
+                    .partition(|i| {
+                        matches!(i.finding.effective_severity.as_str(), "medium" | "low")
+                    });
+                Ok(Bytes::from(
+                    serde_json::to_vec(&Dossier {
+                        paper,
+                        headline_findings,
+                        author_diagnostics,
+                        inconsequential_findings,
+                    })
+                    .unwrap_or_else(|_| b"{}".to_vec()),
+                ))
+            },
+        )
+        .await
 }
 
 pub async fn paper(
     State(state): State<AppState>,
     Json(PaperId { pmcid }): Json<PaperId>,
 ) -> RawJson {
-    Ok(json_response(paper_bytes(&state, &pmcid).await?))
+    Ok(json_response_cached(
+        paper_bytes(&state, &pmcid).await?,
+        CACHE_DETAIL_HEADER,
+    ))
+}
+
+pub async fn paper_get(State(state): State<AppState>, RawQuery(raw): RawQuery) -> RawJson {
+    let mut pmcid: Option<String> = None;
+    if let Some(raw) = raw {
+        for (k, v) in form_urlencoded::parse(raw.as_bytes()) {
+            if k == "pmcid" {
+                pmcid = Some(v.into_owned());
+            }
+        }
+    }
+    let pmcid = pmcid
+        .filter(|s| !s.is_empty())
+        .ok_or(ApiError::BadRequest("Missing pmcid"))?;
+    Ok(json_response_cached(
+        paper_bytes(&state, &pmcid).await?,
+        CACHE_DETAIL_HEADER,
+    ))
 }
 
 #[cfg(test)]
@@ -540,8 +894,11 @@ mod tests {
         assert_eq!(request.pagination(), (1, 20, 0));
         assert_eq!(severities(None, false).unwrap(), ["critical", "high"]);
         assert!(severities(Some(vec!["low".into()]), false).is_err());
-        let request: Filters = serde_json::from_value(json!({"page":3,"page_size":500})).unwrap();
+        let request: Filters =
+            serde_json::from_value(json!({"page":3,"page_size":500})).unwrap();
         assert_eq!(request.pagination(), (3, 100, 200));
+        let deep: Filters = serde_json::from_value(json!({"page":999999})).unwrap();
+        assert_eq!(deep.pagination().0, MAX_PAGE);
         let response = Page {
             items: vec![],
             total: 0,
@@ -553,6 +910,20 @@ mod tests {
             serde_json::to_value(response).unwrap(),
             json!({"items":[],"total":0,"page":1,"page_size":20,"total_pages":0})
         );
+    }
+
+    #[test]
+    fn parses_get_query_parameters_including_commas() {
+        let f = Filters::from_raw_query(Some(
+            "page=2&sort=citations&impact_grades=S&impact_grades=A&journals=Nature%2C+Medicine&only_with_visuals=1&q=myeloma",
+        ))
+        .unwrap();
+        assert_eq!(f.page, Some(2));
+        assert!(matches!(f.sort, Sort::Citations));
+        assert_eq!(f.impact_grades.unwrap(), vec!["S", "A"]);
+        assert_eq!(f.journals, vec!["Nature, Medicine"]);
+        assert!(f.only_with_visuals);
+        assert_eq!(f.q.as_deref(), Some("myeloma"));
     }
 
     #[test]

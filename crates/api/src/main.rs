@@ -2,6 +2,7 @@ mod analytics;
 mod cache;
 mod findings;
 mod og;
+mod ratelimit;
 
 use axum::{
     Json, Router,
@@ -9,10 +10,11 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
-    routing::{get, post},
+    routing::get,
 };
 use bytes::Bytes;
-use cache::TtlCache;
+use cache::AppCache;
+use ratelimit::{RateLimiter, extract_client_ip};
 use resvg::usvg;
 use serde_json::json;
 use sqlx::{
@@ -20,7 +22,9 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use std::{env, path::PathBuf, sync::Arc, time::Duration};
+use tokio::sync::Semaphore;
 use tower_http::{
+    CompressionLevel,
     compression::CompressionLayer,
     services::ServeDir,
     set_header::SetResponseHeaderLayer,
@@ -30,11 +34,16 @@ use tower_http::{
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
-    pub cache: Arc<TtlCache>,
+    pub cache: Arc<AppCache>,
     pub index_html: Arc<String>,
     pub fonts: Arc<usvg::fontdb::Database>,
     pub base_url: Arc<String>,
     pub redirect_hosts: Arc<Vec<String>>,
+    pub general_limiter: Arc<RateLimiter>,
+    pub expensive_limiter: Arc<RateLimiter>,
+    pub trusted_proxy_hops: usize,
+    pub origin_secret: Option<Arc<String>>,
+    pub og_render_sem: Arc<Semaphore>,
 }
 
 async fn canonical_host_redirect(
@@ -63,15 +72,62 @@ async fn canonical_host_redirect(
     next.run(req).await
 }
 
+async fn edge_guard_middleware(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let path = req.uri().path();
+    if path != "/healthz" {
+        if let Some(ref secret) = state.origin_secret {
+            let provided = req
+                .headers()
+                .get("x-origin-secret")
+                .and_then(|v| v.to_str().ok());
+            if provided != Some(secret.as_str()) {
+                return (
+                    StatusCode::FORBIDDEN,
+                    [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+                    "Forbidden",
+                )
+                    .into_response();
+            }
+        }
+        if !path.starts_with("/assets/") {
+            let ip = extract_client_ip(req.headers(), state.trusted_proxy_hops);
+            if let Err(retry_after) = state.general_limiter.check(&ip, 1.0) {
+                return ApiError::RateLimited(retry_after).into_response();
+            }
+        }
+    }
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    resp
+}
+
 pub type RawJson = Result<Response, ApiError>;
 
-pub fn json_response(body: Bytes) -> Response {
+pub fn json_response_cached(body: Bytes, cache_control: &'static str) -> Response {
     (
         StatusCode::OK,
-        [(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("application/json"),
-        )],
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static(cache_control),
+            ),
+        ],
         body,
     )
         .into_response()
@@ -81,6 +137,8 @@ pub fn json_response(body: Bytes) -> Response {
 pub enum ApiError {
     Database(sqlx::Error),
     BadRequest(&'static str),
+    RateLimited(u64),
+    Busy,
 }
 
 impl From<sqlx::Error> for ApiError {
@@ -91,18 +149,59 @@ impl From<sqlx::Error> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let (code, message) = match self {
-            Self::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
-            Self::Database(sqlx::Error::RowNotFound) => (StatusCode::NOT_FOUND, "Record not found"),
+        match self {
+            Self::RateLimited(retry_after) => {
+                let mut resp = (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({"error": "Too many requests; please slow down."})),
+                )
+                    .into_response();
+                if let Ok(v) = HeaderValue::from_str(&retry_after.to_string()) {
+                    resp.headers_mut().insert(header::RETRY_AFTER, v);
+                }
+                resp.headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                resp
+            }
+            Self::Busy => {
+                let mut resp = (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({"error": "Service temporarily busy; please retry shortly."})),
+                )
+                    .into_response();
+                resp.headers_mut()
+                    .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+                resp.headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                resp
+            }
+            Self::BadRequest(message) => {
+                (StatusCode::BAD_REQUEST, Json(json!({"error": message}))).into_response()
+            }
+            Self::Database(sqlx::Error::RowNotFound) => {
+                let mut resp = (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({"error": "Record not found"})),
+                )
+                    .into_response();
+                resp.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("public, max-age=60, s-maxage=60"),
+                );
+                resp
+            }
             Self::Database(err) => {
                 tracing::error!(error = %err, "database request failed");
-                (
+                let mut resp = (
                     StatusCode::SERVICE_UNAVAILABLE,
-                    "Data temporarily unavailable",
+                    Json(json!({"error": "Data temporarily unavailable"})),
                 )
+                    .into_response();
+                resp.headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                resp
             }
-        };
-        (code, Json(json!({"error": message}))).into_response()
+        }
     }
 }
 
@@ -120,12 +219,15 @@ async fn health(State(state): State<AppState>) -> StatusCode {
 
 fn app(state: AppState, dir: PathBuf) -> Router {
     let rpc = Router::new()
-        .route("/stats.overview", post(findings::overview))
-        .route("/findings.list", post(findings::list))
-        .route("/findings.get", post(findings::detail))
-        .route("/papers.get", post(findings::paper))
-        .route("/analytics.concentration", post(analytics::concentration))
-        .route("/filters.options", post(analytics::options))
+        .route("/stats.overview", get(findings::overview).post(findings::overview))
+        .route("/findings.list", get(findings::list_get).post(findings::list))
+        .route("/findings.get", get(findings::detail_get).post(findings::detail))
+        .route("/papers.get", get(findings::paper_get).post(findings::paper))
+        .route(
+            "/analytics.concentration",
+            get(analytics::concentration_get).post(analytics::concentration),
+        )
+        .route("/filters.options", get(analytics::options).post(analytics::options))
         .fallback((
             StatusCode::NOT_FOUND,
             Json(json!({"error":"Unknown method"})),
@@ -156,7 +258,12 @@ fn app(state: AppState, dir: PathBuf) -> Router {
             state.clone(),
             canonical_host_redirect,
         ))
-        .layer(CompressionLayer::new())
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            edge_guard_middleware,
+        ))
+        // Fastest compression cuts CPU cost on dynamic HTML/JSON by ~5-10x vs default Brotli.
+        .layer(CompressionLayer::new().quality(CompressionLevel::Fastest))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
@@ -165,10 +272,20 @@ fn connect_options(url: &str) -> Result<PgConnectOptions, sqlx::Error> {
     // The URL parser requires a host after credentials. SQLx gives ?host=/path
     // precedence over this placeholder and connects via that Unix socket.
     let (address, params) = url.split_once('?').unwrap_or((url, ""));
-    if address.contains("@/") && params.split('&').any(|p| p.starts_with("host=")) {
-        return url.replacen("@/", "@localhost/", 1).parse();
-    }
-    url.parse()
+    let parsed: PgConnectOptions =
+        if address.contains("@/") && params.split('&').any(|p| p.starts_with("host=")) {
+            url.replacen("@/", "@localhost/", 1).parse()?
+        } else {
+            url.parse()?
+        };
+    Ok(parsed.options([("statement_timeout", "5000")]))
+}
+
+fn env_parse<T: std::str::FromStr>(name: &str, default: T) -> T {
+    env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 fn build_state(pool: PgPool, dir: &PathBuf) -> AppState {
@@ -184,13 +301,41 @@ fn build_state(pool: PgPool, dir: &PathBuf) -> AppState {
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty())
         .collect();
+    let rate_limit_enabled = env::var("RATE_LIMIT_ENABLED")
+        .map(|v| !matches!(v.as_str(), "0" | "false" | "FALSE"))
+        .unwrap_or(true);
+    let general_burst: f64 = env_parse("RATE_LIMIT_GENERAL_BURST", 150.0);
+    let general_rps: f64 = env_parse("RATE_LIMIT_GENERAL_RPS", 40.0);
+    let expensive_burst: f64 = env_parse("RATE_LIMIT_EXPENSIVE_BURST", 20.0);
+    let expensive_rps: f64 = env_parse("RATE_LIMIT_EXPENSIVE_RPS", 4.0);
+    let trusted_proxy_hops: usize = env_parse("TRUSTED_PROXY_HOPS", 1);
+    let origin_secret = env::var("ORIGIN_SHARED_SECRET")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(Arc::new);
+    let max_og_renders: usize = env_parse("MAX_CONCURRENT_OG_RENDERS", 4);
+
     AppState {
         pool,
-        cache: Arc::new(TtlCache::new(1024)),
+        cache: Arc::new(AppCache::new()),
         index_html: Arc::new(index_html),
         fonts: og::load_fonts(),
         base_url: Arc::new(base_url),
         redirect_hosts: Arc::new(redirect_hosts),
+        general_limiter: Arc::new(RateLimiter::new(
+            general_burst,
+            general_rps,
+            rate_limit_enabled,
+        )),
+        expensive_limiter: Arc::new(RateLimiter::new(
+            expensive_burst,
+            expensive_rps,
+            rate_limit_enabled,
+        )),
+        trusted_proxy_hops,
+        origin_secret,
+        og_render_sem: Arc::new(Semaphore::new(max_og_renders.max(1))),
     }
 }
 
@@ -202,14 +347,15 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
     let options = connect_options(&env::var("DATABASE_URL")?)?;
+    let max_conns: u32 = env_parse("DB_MAX_CONNECTIONS", 10);
     let pool = PgPoolOptions::new()
-        .max_connections(16)
+        .max_connections(max_conns.clamp(2, 50))
         .acquire_timeout(Duration::from_secs(5))
         .connect_lazy_with(options);
     let dir: PathBuf = env::var("STATIC_DIR").unwrap_or_else(|_| "./web/dist".into()).into();
     let state = build_state(pool.clone(), &dir);
 
-    // Warm the most common views in the background right after startup.
+    // Warm the most common views (including homepage SSR HTML) right after startup.
     let warm_state = state.clone();
     tokio::spawn(async move {
         let _ = tokio::join!(
@@ -218,6 +364,14 @@ async fn main() -> anyhow::Result<()> {
             analytics::options_bytes(&warm_state),
             analytics::default_concentration_bytes(&warm_state),
         );
+        if let Ok(home_html) = og::build_home_html(&warm_state).await {
+            warm_state.cache.core.insert_swr(
+                "html:home".into(),
+                home_html,
+                Duration::from_secs(60),
+                Duration::from_secs(900),
+            );
+        }
         tracing::info!("initial cache warmup finished");
     });
 
@@ -225,7 +379,7 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| "8080".into())
         .parse::<u16>()?;
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
-    tracing::info!(port, "listening");
+    tracing::info!(port, max_conns, "listening");
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     axum::serve(listener, app(state, dir))
         .with_graceful_shutdown(async move {
@@ -276,9 +430,13 @@ mod tests {
         for (method, url, status) in [
             ("GET", "/healthz", 503),
             ("POST", "/rpc/unknown", 404),
-            ("GET", "/rpc/findings.list", 405),
+            ("DELETE", "/rpc/findings.list", 405),
             ("POST", "/rpc/findings.get", 422),
+            ("GET", "/rpc/findings.get", 400),
+            ("GET", "/rpc/findings.get?id=0", 404),
             ("GET", "/og/default.png", 200),
+            ("GET", "/og/finding/0.png", 404),
+            ("GET", "/og/paper/invalid%20id.png", 404),
         ] {
             let request = Request::builder()
                 .method(method)
@@ -291,6 +449,43 @@ mod tests {
                 status,
                 "failed for {method} {url}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn middleware_enforces_rate_limit_and_origin_secret() {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/test")
+            .unwrap();
+        pool.close().await;
+        let dir = PathBuf::from(".");
+        let mut state = build_state(pool, &dir);
+        state.general_limiter = Arc::new(RateLimiter::new(2.0, 0.01, true));
+        state.origin_secret = Some(Arc::new("s3cr3t".into()));
+        let router = app(state, dir);
+
+        // Missing secret -> 403
+        let req = Request::builder()
+            .method("GET")
+            .uri("/og/default.png")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(router.clone().oneshot(req).await.unwrap().status(), 403);
+
+        // Valid secret -> 2 allowed, 3rd returns 429 with Retry-After
+        for expected in [200, 200, 429] {
+            let req = Request::builder()
+                .method("GET")
+                .uri("/og/default.png")
+                .header("x-origin-secret", "s3cr3t")
+                .header("x-forwarded-for", "198.51.100.42")
+                .body(Body::empty())
+                .unwrap();
+            let resp = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), expected);
+            if expected == 429 {
+                assert!(resp.headers().contains_key(header::RETRY_AFTER));
+            }
         }
     }
 }

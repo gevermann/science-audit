@@ -1,12 +1,20 @@
-use crate::{ApiError, AppState, RawJson, findings::severities, json_response};
-use axum::{Json, extract::State};
+use crate::{
+    ApiError, AppState, RawJson, cache::get_or_load_swr, findings::severities,
+    json_response_cached,
+};
+use axum::{
+    Json,
+    extract::{RawQuery, State},
+};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use std::time::Duration;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+const CACHE_ANALYTICS_HEADER: &str = "public, max-age=60, s-maxage=300, stale-while-revalidate=3600";
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Selection {
     severities: Option<Vec<String>>,
     exclude_legacy_cell_lines: Option<bool>,
@@ -135,6 +143,27 @@ impl Selection {
         let explicit = self.severities.is_some();
         severities(self.severities, explicit)
     }
+
+    fn from_raw_query(raw: Option<&str>) -> Result<Self, ApiError> {
+        let mut s = Selection::default();
+        let Some(raw) = raw else {
+            return Ok(s);
+        };
+        let mut sevs = Vec::new();
+        for (k, v) in form_urlencoded::parse(raw.as_bytes()) {
+            match k.as_ref() {
+                "severities" => sevs.push(v.into_owned()),
+                "exclude_legacy_cell_lines" => {
+                    s.exclude_legacy_cell_lines = Some(matches!(v.as_ref(), "1" | "true" | "TRUE"));
+                }
+                _ => return Err(ApiError::BadRequest("Unknown analytics parameter")),
+            }
+        }
+        if !sevs.is_empty() {
+            s.severities = Some(sevs);
+        }
+        Ok(s)
+    }
 }
 
 pub async fn concentration_bytes(
@@ -143,24 +172,51 @@ pub async fn concentration_bytes(
 ) -> Result<Bytes, ApiError> {
     let exclude_legacy = request.exclude_legacy_cell_lines.unwrap_or(true);
     let levels = request.levels()?;
+    let is_default = exclude_legacy && levels == ["critical", "high"];
     let cache_key = format!(
         "rpc:analytics.concentration:{}:{}",
         levels.join(","),
         exclude_legacy
     );
-    if let Some(hit) = state.cache.get(&cache_key) {
-        return Ok(hit);
+    let pool = state.pool.clone();
+    if is_default {
+        return get_or_load_swr(
+            &state.cache.core,
+            &cache_key,
+            Duration::from_secs(120),
+            Duration::from_secs(900),
+            move || async move {
+                let row: Concentration = sqlx::query_as(include_str!("concentration.sql"))
+                    .bind(levels)
+                    .bind(exclude_legacy)
+                    .fetch_one(&pool)
+                    .await?;
+                Ok(Bytes::from(
+                    serde_json::to_vec(&row).unwrap_or_else(|_| b"{}".to_vec()),
+                ))
+            },
+        )
+        .await;
     }
-    let row: Concentration = sqlx::query_as(include_str!("concentration.sql"))
-        .bind(levels)
-        .bind(exclude_legacy)
-        .fetch_one(&state.pool)
-        .await?;
-    let bytes = Bytes::from(serde_json::to_vec(&row).unwrap_or_else(|_| b"{}".to_vec()));
     state
         .cache
-        .insert(cache_key, bytes.clone(), Duration::from_secs(120));
-    Ok(bytes)
+        .queries
+        .get_or_try_load(
+            &cache_key,
+            Duration::from_secs(120),
+            Duration::from_secs(300),
+            move || async move {
+                let row: Concentration = sqlx::query_as(include_str!("concentration.sql"))
+                    .bind(levels)
+                    .bind(exclude_legacy)
+                    .fetch_one(&pool)
+                    .await?;
+                Ok(Bytes::from(
+                    serde_json::to_vec(&row).unwrap_or_else(|_| b"{}".to_vec()),
+                ))
+            },
+        )
+        .await
 }
 
 pub async fn default_concentration_bytes(state: &AppState) -> Result<Bytes, ApiError> {
@@ -178,7 +234,21 @@ pub async fn concentration(
     State(state): State<AppState>,
     Json(request): Json<Selection>,
 ) -> RawJson {
-    Ok(json_response(concentration_bytes(&state, request).await?))
+    Ok(json_response_cached(
+        concentration_bytes(&state, request).await?,
+        CACHE_ANALYTICS_HEADER,
+    ))
+}
+
+pub async fn concentration_get(
+    State(state): State<AppState>,
+    RawQuery(raw): RawQuery,
+) -> RawJson {
+    let request = Selection::from_raw_query(raw.as_deref())?;
+    Ok(json_response_cached(
+        concentration_bytes(&state, request).await?,
+        CACHE_ANALYTICS_HEADER,
+    ))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -201,21 +271,29 @@ pub struct Facets {
 
 pub async fn options_bytes(state: &AppState) -> Result<Bytes, ApiError> {
     const KEY: &str = "rpc:filters.options";
-    if let Some(hit) = state.cache.get(KEY) {
-        return Ok(hit);
-    }
-    let row: Facets = sqlx::query_as(include_str!("options.sql"))
-        .fetch_one(&state.pool)
-        .await?;
-    let bytes = Bytes::from(serde_json::to_vec(&row).unwrap_or_else(|_| b"{}".to_vec()));
-    state
-        .cache
-        .insert(KEY.to_owned(), bytes.clone(), Duration::from_secs(300));
-    Ok(bytes)
+    let pool = state.pool.clone();
+    get_or_load_swr(
+        &state.cache.core,
+        KEY,
+        Duration::from_secs(300),
+        Duration::from_secs(1800),
+        move || async move {
+            let row: Facets = sqlx::query_as(include_str!("options.sql"))
+                .fetch_one(&pool)
+                .await?;
+            Ok(Bytes::from(
+                serde_json::to_vec(&row).unwrap_or_else(|_| b"{}".to_vec()),
+            ))
+        },
+    )
+    .await
 }
 
 pub async fn options(State(state): State<AppState>) -> RawJson {
-    Ok(json_response(options_bytes(&state).await?))
+    Ok(json_response_cached(
+        options_bytes(&state).await?,
+        CACHE_ANALYTICS_HEADER,
+    ))
 }
 
 #[cfg(test)]
@@ -228,6 +306,6 @@ mod tests {
         assert_eq!(default.levels().unwrap(), ["critical", "high"]);
         let explicit: Selection =
             serde_json::from_str(r#"{"severities":["medium","low"]}"#).unwrap();
-        assert_eq!(explicit.levels().unwrap(), ["medium", "low"]);
+        assert_eq!(explicit.levels().unwrap(), ["low", "medium"]);
     }
 }

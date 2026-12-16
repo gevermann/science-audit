@@ -194,6 +194,41 @@ function hydrateInitialData() {
 }
 hydrateInitialData()
 
+function buildRpcUrl<K extends keyof Methods>(method: K, request: Methods[K][0]): string {
+  const base = '/rpc/' + method
+  if (method === 'stats.overview' || method === 'filters.options') return base
+  const params = new URLSearchParams()
+  if (method === 'findings.get') {
+    params.set('id', String((request as { id: number }).id))
+  } else if (method === 'papers.get') {
+    params.set('pmcid', (request as { pmcid: string }).pmcid)
+  } else if (method === 'findings.list') {
+    const f = request as Filters
+    const appendSorted = (key: string, values?: string[]) => {
+      if (!values?.length) return
+      for (const v of [...values].sort()) {
+        if (v) params.append(key, v)
+      }
+    }
+    if (!f.exclude_legacy_cell_lines) params.set('exclude_legacy_cell_lines', '0')
+    appendSorted('fields', f.fields)
+    appendSorted('impact_grades', f.impact_grades)
+    appendSorted('issue_types', f.issue_types)
+    appendSorted('journals', f.journals)
+    if (f.min_citations) params.set('min_citations', String(f.min_citations))
+    if (f.only_outcome_changing) params.set('only_outcome_changing', '1')
+    if (f.only_with_visuals) params.set('only_with_visuals', '1')
+    if (f.page > 1) params.set('page', String(f.page))
+    const q = f.q?.trim()
+    if (q) params.set('q', q)
+    appendSorted('severities', f.severities)
+    if (f.sort && f.sort !== 'impact') params.set('sort', f.sort)
+    appendSorted('venue_tiers', f.venue_tiers)
+  }
+  const qs = params.toString()
+  return qs ? `${base}?${qs}` : base
+}
+
 async function fetchRpc<K extends keyof Methods>(
   method: K,
   request: Methods[K][0],
@@ -205,18 +240,19 @@ async function fetchRpc<K extends keyof Methods>(
   const pending = inflight.get(key)
   if (pending) return pending as Promise<Methods[K][1]>
 
-  const body = JSON.stringify(request)
-  const promise = fetch('/rpc/' + method, {
-    method: 'POST',
-    body,
-    headers: { 'Content-Type': 'application/json' },
+  const url = buildRpcUrl(method, request)
+  const promise = fetch(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
   })
     .then(async (response) => {
       if (!response.ok) {
         throw new Error(
           response.status === 404
             ? 'We couldn’t find this record.'
-            : 'Couldn’t load the audit data. Please try again.',
+            : response.status === 429
+              ? 'Too many requests. Please wait a moment and try again.'
+              : 'Couldn’t load the audit data. Please try again.',
         )
       }
       const data = (await response.json()) as Methods[K][1]
