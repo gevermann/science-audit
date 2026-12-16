@@ -38,7 +38,8 @@ echo "Checking $revision at $url"
 fetch() {
   curl --fail --silent --show-error --max-time 30 --retry 3 --retry-all-errors "$@"
 }
-fetch "$url/healthz" >/dev/null
+# The public Cloud Run frontend returns 404 for /healthz. Check the live database through the app.
+fetch "$url/rpc/stats.overview" --json '{}' | jq -e '.total_papers > 0 and .confirmed_high >= 0 and .confirmed_critical >= 0' >/dev/null
 fetch "$url/" > "$stage/home"
 grep -q 'og:site_name" content="Audit Science"' "$stage/home"
 fetch "$url/favicon.svg" | grep -q '<svg'
