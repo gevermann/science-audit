@@ -14,6 +14,14 @@ export const streamsCatalog: Record<number, string> = {
   4620: 'PMC12246429',
   4691: 'PMC13597485',
   4634: 'PMC11718251',
+  4676: 'PMC13482620',
+  4646: 'PMC12518840',
+  4690: 'PMC13473146',
+  4675: 'PMC13408660',
+  4661: 'PMC12574955',
+  4685: 'PMC13315708',
+  4680: 'PMC13793288',
+  4679: 'PMC13736489',
 }
 
 const orange = '#cb3916'
@@ -40,6 +48,7 @@ type Example = {
   scope: string
 }
 
+const numpyNormal42: Samples = [0.4967141530112327, -0.13826430117118466, 0.6476885381006925, 1.5230298564080254]
 const uniform5489: Samples = [0.8147236863931789, 0.9057919370756192, 0.12698681629350606, 0.9133758561390194]
 
 function matchedBlocks(sizes: number[]): Example['blocks'] {
@@ -272,6 +281,115 @@ const examples: Partial<Record<number, Example>> = {
     result: '80 wood strengths match at eight decimals',
     scope: 'Three groups share draws 1–20 · one uses 21–40',
   },
+  // PMC13482620 41467_2026_74985_MOESM4_ESM.xlsx, Fig5d A2:A5
+  // (Group1), NumPy RandomState(2023) standard normal draws 1–4.
+  4676: {
+    generator: 'NumPy · seed 2023', source: 'Fig. 5d · CD8 cells/mm²', column: 'A', firstRow: 2,
+    offset: 105.6, scale: 11.3, decimals: 1,
+    draws: [0.7116735302628457, -0.3244849560916726, -1.0018706386598804, 0.23625079403025182],
+    published: [113.6, 101.9, 94.3, 108.3],
+    // A2:A161 uses draws 1–160. B2:B161 continues with 81.3 + 8.1 × draws 161–320.
+    blocks: matchedBlocks([160, 160]),
+    result: 'All 320 CD8 densities match in sequence',
+    scope: '160 per group · different offsets and scales',
+  },
+  // PMC12518840 41467_2025_64144_MOESM6_ESM.xlsx, Figure 2 G5:G8
+  // (A8cKO), NumPy RandomState(42) standard normal draws 25–28.
+  4646: {
+    generator: 'NumPy · seed 42', source: 'Fig. 2e · crypt height (µm)', column: 'G', firstRow: 5,
+    offset: 175.9484, scale: 35.352, decimals: 3,
+    draws: [-0.5443827245251827, 0.11092258970986608, -1.1509935774223028, 0.37569801834567196],
+    published: [156.703, 179.870, 135.258, 189.230],
+    // F5:F10 (control) uses 175.7293 + 22.3544 × draws 19–24.
+    // G5:G10 (knockout) uses draws 25–30. Both fits round to 0.001 µm.
+    blocks: matchedBlocks([6, 6]),
+    result: 'All 12 crypt heights match at three decimals',
+    scope: '6 per group · offset and scale fitted separately',
+  },
+  // PMC13473146 41467_2026_75091_MOESM3_ESM.xlsx, Figure5 B3:E3
+  // (car), NumPy RandomState(12) uniform draws 1–4. Score numbers
+  // run left to right across B3:G8, one block per heatmap row.
+  4690: {
+    generator: 'NumPy · seed 12', source: 'Fig. 5 · social impact', column: '', firstRow: 1,
+    offset: 0, scale: 1, decimals: 2,
+    draws: [0.15416284237967237, 0.7400496965154048, 0.26331501518513467, 0.5337393933802977],
+    published: [0.15, 0.74, 0.26, 0.53],
+    blocks: matchedBlocks([6, 6, 6, 6, 6, 6]),
+    result: 'All 36 social impact scores match',
+    scope: 'Read across each heatmap row · two decimals',
+  },
+  // PMC13408660 41467_2026_74196_MOESM5_ESM.zip, Source Data_rev/figure4/i/
+  // Complex_based.xlsx, Ours A2150:A2153, NumPy default_rng(55) normal draws 3–6.
+  4675: {
+    generator: 'NumPy PCG64 · seed 55', source: 'Fig. 4i · complex split', column: 'A', firstRow: 2150,
+    offset: 6.2, scale: 1.75, decimals: 2,
+    draws: [-0.30502388059256774, 1.4498879223987968, -1.2439614718565628, 0.053210597715667794],
+    published: [5.67, 8.74, 4.02, 6.29],
+    // Ours A2148:A2367 uses draws 1–220. A2149 and A2321 require
+    // the 1.31 minimum after rounding (0.99 and 1.20 respectively).
+    blocks: matchedBlocks([220]),
+    result: 'The last 220 of 2,366 reference labels match',
+    scope: '218 match directly · 2 need a minimum of 1.31',
+  },
+  // PMC12574955 pbio.3003466.s016.xlsx, Fig 5B D4:D7 (rga7Δ),
+  // NumPy RandomState(42) normal draws 1–4. The fit to D4:D75 with
+  // coefficients shown rounds exactly in 56 rows, all 72 differ by <0.001.
+  4661: {
+    generator: 'NumPy · seed 42', source: 'Fig. 5B · rga7Δ fluorescence', column: 'D', firstRow: 4,
+    offset: 3726.8225, scale: 1399.1592, decimals: 3,
+    draws: numpyNormal42,
+    published: [4421.805, 3533.369, 4633.042, 5857.784],
+    blocks: matchedBlocks([72]),
+    result: 'All 72 readings agree within 0.001',
+    scope: '56 round to the same three decimals with this fit',
+  },
+  // PMC13315708 41467_2026_72203_MOESM4_ESM.xlsx, Fig5 A11:A14
+  // (control, day 0), NumPy RandomState(42) normal draws 1–4.
+  4685: {
+    generator: 'NumPy · seed 42', source: 'Fig. 5e · mouse weight (g)', column: 'A', firstRow: 11,
+    offset: 13.765, scale: 0.759, decimals: 2,
+    draws: numpyNormal42,
+    published: [14.14, 13.66, 14.26, 14.92],
+    // A11:AN22 in column order, excluding P, X and AF (<8 weights).
+    // Fit each column separately. G starts at draw 61. T, AG, AI, AK
+    // and AM use seed 123. The other 18 matches restart seed 42.
+    blocks: [
+      [12, 12], [0, 12], [0, 12], [0, 12], [0, 12], [0, 12], [12, 12], [12, 12],
+      [12, 12], [12, 12], [12, 12], [0, 12], [12, 12], [12, 12], [9, 9],
+      [0, 12], [0, 12], [12, 12], [12, 12], [12, 12], [0, 12], [8, 8],
+      [12, 12], [0, 12], [12, 12], [0, 12], [12, 12], [0, 12], [8, 8],
+      [12, 12], [12, 12], [12, 12], [12, 12], [12, 12], [12, 12], [12, 12], [0, 10],
+    ],
+    result: '277 weights fit in 24 of 37 columns tested',
+    scope: 'Seeds 42 and 123 · within 0.005 g per weight',
+  },
+  // PMC13793288 41467_2026_78646_MOESM2_ESM.xlsx, 1_c B2:B5
+  // (MultiVI), NumPy RandomState(42) normal draws 1–4.
+  4680: {
+    generator: 'NumPy · seed 42', source: 'Fig. 2c · MultiVI accuracy', column: 'B', firstRow: 2,
+    offset: 60.124, scale: 1.602, decimals: 2,
+    draws: numpyNormal42,
+    published: [60.92, 59.90, 61.16, 62.56],
+    // B2:H21 = MOESM8 zip, Source Data Figures 2.xlsx, Fig2_c B2:H21.
+    // Seven consecutive groups of 20, fitted separately. Source Data
+    // Supplementary Figures 1.xlsx, Figs1_b C2:C1001 uses default_rng(42)
+    // with 50 separate fits to eight decimals. C1002:C1101 (Ours) does not.
+    blocks: [...matchedBlocks(Array(57).fill(20)), [0, 20], [0, 20], [0, 20], [0, 20], [0, 20]],
+    result: 'All 140 scores match across seven methods',
+    scope: 'Fig. S1b · 1,000 baselines match · last 100 differ',
+  },
+  // PMC13736489 41592_2026_3255_MOESM4_ESM.xlsx, Fig. 6g A3:A6
+  // (intestine), MATLAB rng(1) randn draws 1–4. A3:A902 fits within
+  // 0.00005 with the coefficients shown. B3:B902 (liver) does not fit.
+  4679: {
+    generator: 'MATLAB · seed 1', source: 'Fig. 6g · intestine (a.u.)', column: 'A', firstRow: 3,
+    offset: 7029.5686, scale: 703.4964, decimals: 3,
+    draws: [-0.6490137651912407, 1.1811660419655339, -0.7584532972836876, -1.109613038501524],
+    published: [6572.98971289262, 7860.514626129, 6495.99939559649, 6248.95978037639],
+    blocks: matchedBlocks([900]),
+    result: 'All 900 control readings fit within 0.00005',
+    scope: 'The liver trace does not match this sequence',
+  },
 }
 
 function Coverage({ blocks, progress }: { blocks: Example['blocks']; progress: number }) {
@@ -312,7 +430,7 @@ function Replay({ example, progress }: { example: Example; progress: number }) {
     <g>
       <text x="18" y="24" fontWeight="700">{generator}</text>
       <text x="342" y="24" textAnchor="end" fill={muted}>{source}</text>
-      <g fontFamily={mono}>
+      <g fontFamily={mono} fontSize={recipe.length > 19 ? 12 : undefined}>
         <text x="18" y="49">
           {recipe}<tspan fill={orange}>{draw === undefined ? 'draw' : String(draw).slice(0, 7) + '…'}</tspan>
         </text>

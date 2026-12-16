@@ -1,9 +1,12 @@
 import {
-  conversionEnd, diffraction, durability, filmLines, films, oxygenSpectra, recordings, scaled, segments, series,
-  stationary, switching, type Trace,
+  conversionEnd, diffraction, durability, fiberRatios, filmLines, films, nerveRatios, oxygenSpectra,
+  poplarBlocks, recordings, scaled, segments, series, stationary, switching, type Trace,
 } from './SeriesData'
 
 export const seriesCatalog: Record<number, string> = {
+  3913: 'PMC10923831',
+  4688: 'PMC13287712',
+  4682: 'PMC13272650',
   4618: 'PMC11528051',
   4391: 'PMC12475134',
   4659: 'PMC12695927',
@@ -448,7 +451,144 @@ function Switching({ progress }: { progress: number }) {
   )
 }
 
+const fiberTotal = fiberRatios.reduce((sum, row) => sum + row.count, 0).toLocaleString('en-US')
+
+function Fibers({ progress }: { progress: number }) {
+  const rotate = ease(progress, 0.36, 0.60)
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label="DNA fiber ratios. All 228 HU-treated HeLa and untreated HAP-1 values match in Figs. 1c and S4d. In Figs. 1g and S4e all 835 values match. Both Mirin groups put the last HeLa value first in HAP-1. Eight examples per pair."
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="18" y="21" fontWeight="650">DNA fiber ratios · 8 examples per pair</text>
+      <g fontSize="13" fontWeight="600">
+        <text x="18" y="42">Treatment</text>
+        <text x="155" y="42" textAnchor="middle" fill={teal}>HeLa · Fig. 1</text>
+        <text x="248" y="42" textAnchor="middle" fill="#cb3916">HAP-1 · S4</text>
+        <text x="342" y="42" textAnchor="end">Matches</text>
+      </g>
+      {fiberRatios.map(({ label, values, count, rotate: mirin }, i) => {
+        const start = mirin ? 0.60 : 0.09 + 0.08 * i
+        const align = ease(progress, start, start + 0.12) - ease(progress, start + 0.15, start + 0.25)
+        return (
+          <g key={label} transform={`translate(0 ${61 + i * 29})`}>
+            <path d="M18 -14H342" stroke="#dfd8cd" />
+            <text x="18" y="5" fontSize="13">{label}</text>
+            {values.map((v, j) => {
+              // Mirin samples are HeLa's first seven and last, in HAP-1 order.
+              const from = mirin ? (j + values.length - 1) % values.length : j
+              const y = (1 - v) * 13
+              const wrap = mirin && j === 0
+              return (
+                <g key={j}>
+                  <circle cx={120 + 10 * (from + (j - from) * rotate)}
+                    cy={y - (wrap ? 9 * Math.sin(Math.PI * rotate) : 0)} r={wrap ? 4 : 2.6 + align} fill={teal} />
+                  <circle cx={213 - 93 * align + 10 * j} cy={y}
+                    r={wrap ? 3.1 : 2.2} fill={orange} />
+                </g>
+              )
+            })}
+            <text x="342" y="5" textAnchor="end" fill={teal} fontWeight="650"
+              opacity={ease(progress, start + 0.12, start + 0.18)}>{count}</text>
+          </g>
+        )
+      })}
+      <path d="M18 192H342" stroke="#d4cdbc" />
+      <text x="18" y="209" fontSize="13">
+        {progress < 0.36 ? '1c vs S4d · Both lists start with 1.105, 1.033' : 'For Mirin, the last HeLa ratio comes first in HAP-1'}
+      </text>
+      <text x="18" y="229" fill={teal} fontWeight="650" opacity={ease(progress, 0.76, 0.86)}>
+        All {fiberTotal} readings match across the five pairs
+      </text>
+    </svg>
+  )
+}
+
+function Poplar({ progress }: { progress: number }) {
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label="Poplar source data. Example blocks in row order. Later values differ from earlier ones by −0.0292 for 13 wall thicknesses, +0.078 for 31 cell sizes and −0.0246 for 64 root lengths, within 10⁻¹³. Shifted runs occur in 5 of 6, 6 of 6 and 3 of 3 groups respectively."
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="18" y="21" fontWeight="650">Poplar · One block per panel</text>
+      <g fontSize="13" fontWeight="600">
+        <text x="221" y="21" fill={teal}>● Earlier</text>
+        <text x="289" y="21" fill="#cb3916">● Later</text>
+      </g>
+      {poplarBlocks.map(({ label, shift, matches, count, rise, dots }, i) => {
+        const start = 0.1 + 0.19 * i
+        const align = ease(progress, start, start + 0.20)
+        return (
+          <g key={label} transform={`translate(0 ${42 + 56 * i})`}>
+            <text x="18" fontSize="13" fontWeight="600">{label}</text>
+            <text x="265" textAnchor="end" fontFamily="IBM Plex Mono, monospace" fill="#cb3916">
+              {shift > 0 ? '+' : '−'}{Math.abs(shift)}
+            </text>
+            <text x="342" textAnchor="end" fill={teal} fontWeight="650"
+              opacity={ease(progress, start + 0.17, start + 0.23)}>{matches} / {count}</text>
+            <g strokeLinecap="round" transform="translate(22 21) scale(1 -1)">
+              <path d={dots[0]} stroke={teal} strokeWidth={3 + 1.6 * align} />
+              <path d={dots[1]} stroke={orange} strokeWidth="2.4"
+                transform={`translate(0 ${-18 * (1 - align) - rise * align})`} />
+            </g>
+          </g>
+        )
+      })}
+      <path d="M18 199H342" stroke="#d4cdbc" />
+      <g fontSize="13">
+        <text x="18" y="213">Later minus earlier · shifts agree within 10⁻¹³</text>
+        <text x="18" y="230" fill={teal} fontWeight="650" opacity={ease(progress, 0.7, 0.84)}>
+          Groups with shifts · 2j 5/6 · 2k 6/6 · 6i 3/3
+        </text>
+      </g>
+    </svg>
+  )
+}
+
+function Nerves({ progress }: { progress: number }) {
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label="Fig. 3c. In two sciatic nerve G-ratio blocks, 7 of 10 wild-type values repeat exactly and three rise by 0.1, 0.2 and 0.1. Five of seven mutant values repeat exactly and two change by −0.2 and +0.3."
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="18" y="21" fontWeight="650">Fig. 3c · Sciatic nerve G-ratios</text>
+      <text x="18" y="41" fill={teal}>● First block</text>
+      <text x="125" y="41" fill="#cb3916">● Later block</text>
+      <text x="342" y="41" textAnchor="end" fill={muted} fontSize="13">In row order</text>
+      {nerveRatios.map(({ label, ranges, first, later }, i) => {
+        const matches = first.filter((v, j) => v === later[j]).length
+        const reveal = ease(progress, 0.10 + i * 0.36, 0.44 + i * 0.36)
+        return (
+          <g key={label} transform={`translate(0 ${65 + i * 92})`}>
+            <path d="M18 -16H342" stroke="#dfd8cd" />
+            <text x="18" fontWeight="650">{label}</text>
+            <text x="186" textAnchor="middle" fontSize="13" fill={muted}>{ranges}</text>
+            <text x="342" textAnchor="end" fontWeight="650" fill={teal} opacity={ease(reveal, 0.9, 1)}>
+              {matches}/{first.length} exact
+            </text>
+            {first.map((value, j) => {
+              const delta = later[j] - value
+              const shown = ease(reveal * first.length - j, 0, 1)
+              return (
+                <g key={j} transform={`translate(${34 + j * 292 / (first.length - 1)} 0)`}>
+                  <circle cy={84 - 80 * value} r="4.7" fill={teal} />
+                  <g opacity={shown}>
+                    <circle cy={84 - 80 * later[j]} r="2.8" fill={orange} />
+                    <text y="70" fontSize="13" textAnchor="middle" fontWeight="600" fill={delta ? '#cb3916' : teal}>
+                      {delta ? (delta > 0 ? '+' : '−') + Math.abs(delta).toFixed(1) : '='}
+                    </text>
+                  </g>
+                </g>
+              )
+            })}
+          </g>
+        )
+      })}
+    </svg>
+  )
+}
+
 export function Series({ id, progress }: { id: number; progress: number }) {
+  if (id === 3913) return <Fibers progress={progress} />
+  if (id === 4688) return <Poplar progress={progress} />
+  if (id === 4682) return <Nerves progress={progress} />
   if (id === 4659) return <OxygenSpectra progress={progress} />
   if (id === 4638) return <Diffraction progress={progress} />
   if (id === 4749) return <Switching progress={progress} />
