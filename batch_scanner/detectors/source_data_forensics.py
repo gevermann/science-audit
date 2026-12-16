@@ -12,6 +12,7 @@ from itertools import islice
 import numpy as np
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.formula import ArrayFormula
 from scipy.special import ndtri
 
 SUMMARY = re.compile(
@@ -307,6 +308,8 @@ def _prng_stream(method, seed, n):
     if method == "Python random.uniform":
         rng = random.Random(seed)
         return np.array([rng.random() for _ in range(n)], dtype=np.float64)
+    if method == "R uniform":
+        return r_draws(seed, n)[0]
     if method == "R normal":
         return r_draws(seed, n)[1]
     if method == "MATLAB normal":
@@ -320,35 +323,48 @@ def _unit_vec(v):
     return c / n if n > 1e-12 else None
 
 
+PRNG_METHODS = (
+    "numpy RandomState normal", "numpy Generator normal",
+    "numpy/MATLAB uniform", "numpy Generator uniform",
+    "Python random.gauss", "Python random.uniform",
+    "R uniform", "R normal", "MATLAB normal",
+)
+EXACT_SEEDS = range(5001)
+PREFIX_LENGTH = 256
+
+
+@cache
+def prefix_bank():
+    """Stream-major float32 prefilter. Regenerate candidates in double precision."""
+    meta = [(method, seed) for seed in PRNG_SEEDS for method in PRNG_METHODS]
+    bank = np.empty((len(meta), PREFIX_LENGTH), dtype=np.float32)
+    for i, (method, seed) in enumerate(meta):
+        bank[i] = _prng_stream(method, seed, PREFIX_LENGTH)
+    return meta, bank
+
+
 @cache
 def affine_prng_bank():
-    """Precompute unit-normalized L=16 PRNG prefixes across 8 families and ~1,060 seeds."""
-    L = PRNG_WINDOW
-    meta = []
-    vecs = []
-    methods_all = (
-        "numpy RandomState normal",
-        "numpy Generator normal",
-        "numpy/MATLAB uniform",
-        "numpy Generator uniform",
-        "Python random.gauss",
-        "Python random.uniform",
-    )
-    # R and MATLAB Ziggurat are slower per seed, so cover 0..300 + key human seeds.
-    rm_seeds = set(range(301)) | (set(PRNG_SEEDS) - set(range(1001)))
-    for seed in PRNG_SEEDS:
-        for method in methods_all:
-            u = _unit_vec(_prng_stream(method, seed, L))
-            if u is not None:
-                meta.append((method, seed))
-                vecs.append(u)
-        if seed in rm_seeds:
-            for method in ("R normal", "MATLAB normal"):
-                u = _unit_vec(_prng_stream(method, seed, L))
-                if u is not None:
-                    meta.append((method, seed))
-                    vecs.append(u)
-    return meta, np.asarray(vecs, dtype=np.float32)
+    meta, prefixes = prefix_bank()
+    bank = prefixes[:, :PRNG_WINDOW].copy()
+    bank -= bank.mean(axis=1, keepdims=True)
+    bank /= np.linalg.norm(bank, axis=1, keepdims=True)
+    return meta, bank
+
+
+def _transforms(x):
+    yield "identity", x
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        if x.min() > 0:
+            yield "log", np.log(x)
+            if x.max() < 1:
+                yield "logit", np.log(x) - np.log1p(-x)
+        if x.min() >= 0:
+            yield "sqrt", np.sqrt(x)
+        if x.min() >= 0 or x.max() <= 0:
+            yield "square", np.square(x)
+        if x.min() > 0 or x.max() < 0:
+            yield "reciprocal", np.reciprocal(x)
 
 
 def _is_monotonic(x):
@@ -371,7 +387,18 @@ def _is_unit_factor(k):
     return any(abs(ak - f) <= 1e-5 * f for f in UNIT_FACTORS)
 
 
-def _detect_affine_prng(x, row_nums):
+def _rank_codes(x):
+    # Pack the permutation of ten values in 40 bits.
+    return np.argsort(x[:, :10], axis=1) @ (16 ** np.arange(10))
+
+
+@cache
+def _prefix_ranks():
+    _, bank = affine_prng_bank()
+    return np.unique(np.r_[_rank_codes(bank), _rank_codes(-bank)])
+
+
+def _detect_affine_prng(x, row_nums, *, transformed=False):
     """Sliding-window affine-invariant PRNG detector (catches normal(mu, sd), rounded & appended runs)."""
     L = PRNG_WINDOW
     n = len(x)
@@ -392,6 +419,14 @@ def _detect_affine_prng(x, row_nums):
         offsets = np.array(sorted(cand), dtype=np.int64)
 
     windows = np.lib.stride_tricks.sliding_window_view(x, L)[offsets]
+    if transformed:
+        # Strictly monotone warps preserve or reverse the order of a prefix.
+        # Always retain the first window, including ties from rounding.
+        ranks = _prefix_ranks()
+        codes = _rank_codes(windows)
+        index = np.minimum(np.searchsorted(ranks, codes), len(ranks) - 1)
+        candidates = (offsets == 0) | (ranks[index] == codes)
+        offsets, windows = offsets[candidates], windows[candidates]
     # Skip monotonic or near-constant windows
     diffs = np.diff(windows, axis=1)
     non_mono = np.any(diffs > 1e-12, axis=1) & np.any(diffs < -1e-12, axis=1)
@@ -401,7 +436,7 @@ def _detect_affine_prng(x, row_nums):
     windows = windows[non_mono].astype(np.float64)
     W = windows - windows.mean(axis=1, keepdims=True)
     norms = np.linalg.norm(W, axis=1, keepdims=True)
-    valid = (norms[:, 0] > 1e-9)
+    valid = norms[:, 0] > 0
     if not np.any(valid):
         return None
     offsets = offsets[valid]
@@ -410,11 +445,11 @@ def _detect_affine_prng(x, row_nums):
     # Batched BLAS matmul to keep peak memory small
     best_hit = None
     best_rank = (-1.0, -1)
-    chunk = 512
+    chunk = 96
     for start in range(0, len(Wn), chunk):
         corrs = Wn[start : start + chunk] @ bank.T  # (B, M)
-        # Positive slope only (scale > 0): threshold 0.945 triggers exact verification
-        wi, mi = np.where(corrs >= 0.945)
+        np.abs(corrs, out=corrs)
+        wi, mi = np.divmod(np.flatnonzero(corrs >= 0.945), len(bank))
         for w_local, m_idx in zip(wi.tolist(), mi.tolist()):
             off = int(offsets[start + w_local])
             method, seed = meta[m_idx]
@@ -425,15 +460,15 @@ def _detect_affine_prng(x, row_nums):
             if np.std(z_init) < 1e-12:
                 continue
             r_init = float(np.corrcoef(seg_init, z_init)[0, 1])
-            if not math.isfinite(r_init) or r_init < 0.945:
+            if not math.isfinite(r_init) or abs(r_init) < 0.945:
                 continue
             slope_init, loc_init = np.polyfit(z_init, seg_init, 1)
-            if slope_init <= 1e-12:
+            if slope_init == 0:
                 continue
 
             # Mode A: Exact / rounded contiguous run from off
             step = _quant_step(seg_init)
-            tol = max(0.55 * step, 1e-4 * slope_init)
+            tol = max(0.55 * step, 1e-4 * abs(slope_init))
             # Extend run while matching within tol (allow up to 1% single-point glitches after 30 pts)
             run_len = L
             mismatches = 0
@@ -454,16 +489,16 @@ def _detect_affine_prng(x, row_nums):
             within_frac = float(np.mean(resid_a <= tol_a))
             max_resid = float(np.max(resid_a))
             mode_a_ok = (
-                slope_a > 0
+                slope_a != 0
                 and run_len >= L
                 and within_frac >= 0.95
                 and (
-                    (run_len >= 24 and r_a >= 0.9985)
-                    or (run_len >= L and r_a >= 0.9995 and max_resid <= max(0.65 * step_a, 5e-4 * slope_a))
+                    (run_len >= 24 and abs(r_a) >= 0.9985)
+                    or (run_len >= L and abs(r_a) >= 0.9995 and max_resid <= max(0.65 * step_a, 5e-4 * abs(slope_a)))
                 )
             )
             if mode_a_ok:
-                rank = (r_a, run_len)
+                rank = (abs(r_a), run_len)
                 if rank > best_rank:
                     best_rank = rank
                     best_hit = dict(
@@ -472,8 +507,8 @@ def _detect_affine_prng(x, row_nums):
                         match_mode="exact_or_rounded",
                         offset=off,
                         n=run_len,
-                        loc=round(float(loc_a), 6),
-                        scale=round(float(slope_a), 6),
+                        loc=float(loc_a),
+                        scale=float(slope_a),
                         r=round(r_a, 8),
                         max_residual=round(max_resid, 6),
                         within_quantum_frac=round(within_frac, 4),
@@ -494,17 +529,17 @@ def _detect_affine_prng(x, row_nums):
                         continue
                     z_b = z_full[:cand_m]
                     rb = float(np.corrcoef(seg_b, z_b)[0, 1])
-                    if not math.isfinite(rb) or rb < 0.88 or rb >= 1.0:
+                    if not math.isfinite(rb) or not 0.88 <= abs(rb) < 1.0:
                         continue
-                    tb = rb * math.sqrt((cand_m - 2) / max(1.0 - rb * rb, 1e-15))
+                    tb = abs(rb) * math.sqrt((cand_m - 2) / max(1.0 - rb * rb, 1e-15))
                     if tb >= 16.0 and tb > best_tb:
                         best_m, best_rb, best_tb = cand_m, rb, tb
                 if best_m >= 40:
                     seg_b = x[off : off + best_m]
                     z_b = z_full[:best_m]
                     slope_b, loc_b = np.polyfit(z_b, seg_b, 1)
-                    if slope_b > 0:
-                        rank = (best_rb, best_m)
+                    if slope_b != 0:
+                        rank = (abs(best_rb), best_m)
                         if rank > best_rank:
                             best_rank = rank
                             best_hit = dict(
@@ -513,8 +548,8 @@ def _detect_affine_prng(x, row_nums):
                                 match_mode="jittered_stream",
                                 offset=off,
                                 n=best_m,
-                                loc=round(float(loc_b), 6),
-                                scale=round(float(slope_b), 6),
+                                loc=float(loc_b),
+                                scale=float(slope_b),
                                 r=round(best_rb, 8),
                                 t_stat=round(best_tb, 2),
                                 rows=row_nums[off : off + min(best_m, 10)],
@@ -550,6 +585,7 @@ def _detect_partial_linear_pairs(
     if len(usable) > 40:
         usable = usable[:40]
 
+    precision = {}
     for i_idx in range(len(usable)):
         ja, la, ca = usable[i_idx]
         for j_idx in range(i_idx + 1, len(usable)):
@@ -582,16 +618,15 @@ def _detect_partial_linear_pairs(
             if max(dec_a, dec_b) < 0.5 and len(common) < 25:
                 continue
 
-            # Tolerances per overlapping row
-            tols = np.array(
-                [
-                    max(
-                        1e-8 * max(abs(b[k]), abs(a[k]), 1.0),
-                        1.5 * _half_ulp(b[k], seg_raw[(jb, seg)].get(common[k])),
-                    )
-                    for k in range(len(common))
-                ],
-                dtype=np.float64,
+            # Decimal precision is a property of the cell, shared by every pair.
+            if jb not in precision:
+                precision[jb] = {
+                    r: 1.5 * _half_ulp(float(value), seg_raw[(jb, seg)].get(r))
+                    for r, value in cb.items()
+                }
+            tols = np.maximum(
+                np.maximum(np.maximum(abs(a), abs(b)), 1.0) * 1e-8,
+                [precision[jb][r] for r in common],
             )
             req_frac = 1.0 if len(common) < 25 else 0.98
 
@@ -696,7 +731,7 @@ def _detect_partial_linear_pairs(
 def seeds():
     # Same uniform stream for MATLAB rand and numpy RandomState except seed zero.
     index = defaultdict(list)
-    for seed in range(5001):
+    for seed in EXACT_SEEDS:
         old = np.random.RandomState(seed)
         new = np.random.default_rng(seed)
         streams = {
@@ -896,6 +931,10 @@ def sheets(path):
     with zipfile.ZipFile(path) as z:
         if sum(i.file_size for i in z.infolist()) > 256 << 20:
             raise ValueError("oversize workbook")
+        # openpyxl loads these non-streaming parts twice, even in read-only mode.
+        if sum(i.file_size for i in z.infolist() if i.filename in
+               {"xl/sharedStrings.xml", "xl/styles.xml"}) > 16 << 20:
+            raise ValueError("oversize workbook metadata")
     books = [
         load_workbook(path, read_only=True, data_only=b, keep_links=False)
         for b in (False, True)
@@ -909,6 +948,22 @@ def sheets(path):
 
 
 def scan(path):
+    return scan_paper([path])
+
+
+def scan_paper(paths, *, disclosed=()):
+    """Share only bounded v8 evidence across the workbooks of one paper."""
+    from .source_data_forensics_v8 import Paper
+
+    paper = Paper()
+    hits = []
+    for path in paths:
+        hits.extend(_scan_book(path, paper, path.name in disclosed))
+    hits.extend(paper.finish())
+    return hits
+
+
+def _scan_book(path, paper, disclosed):
     hits = []
     seen = defaultdict(list)
     replicate_rows = {}
@@ -936,7 +991,13 @@ def scan(path):
             )
         )
 
-    for sheet, rows, cached in sheets(path):
+    # Bound the four per-cell dictionaries, including sparse rows/columns.
+    remaining = 120_000
+    text_budget = 8 << 20
+    for sheet, rows, cached in islice(sheets(path), 64):
+        if remaining <= 0:
+            break
+        simulation = disclosed or paper.disclosed(sheet) or paper.disclosed(path.stem)
         labels = {}
         summaries = set()
         id_column = None
@@ -954,11 +1015,17 @@ def scan(path):
         seg_raw = defaultdict(dict)
         seg_avg_cols = set()
         seg_formula_exprs = defaultdict(list)
-        count = 0
         last_cached = 0
         previous = ()
         block = None
-        for r, raw in enumerate(rows, 1):
+        for r, raw in enumerate(islice(rows, 8192), 1):
+            if remaining <= 0:
+                break
+            raw = raw[:256]
+            if r <= 5 and not simulation:
+                texts = [v for v in raw if isinstance(v, str) and v.strip()]
+                if len(texts) == 1 and paper.disclosed(texts[0]):
+                    simulation = True
             numbered = []
             if r <= 10 and raw and isinstance(raw[0], str):
                 master |= bool(MASTER.search(normalized(raw[0])))
@@ -985,11 +1052,18 @@ def scan(path):
             for j, v in enumerate(raw, 1):
                 if v is None:
                     continue
+                if cached is not None and isinstance(v, ArrayFormula):
+                    v = v.text or ""
                 if isinstance(v, str) and NUMBERED.fullmatch(v.strip()):
                     numbered.append(j)
-                count += 1
-                if count > 15_000_000:
-                    raise ValueError("sheet limit")
+                if remaining <= 0:
+                    break
+                remaining -= 1
+                if isinstance(v, str):
+                    text_budget -= len(v)
+                    if text_budget < 0:
+                        remaining = 0
+                        break
                 seg = col_seg[j]
                 value = v
                 if isinstance(v, str) and v.startswith("="):
@@ -1027,7 +1101,7 @@ def scan(path):
                             if SUMMARY.search(clean_lbl) or INTERVAL.search(clean_lbl):
                                 seg_summaries.add((j, seg))
                     continue
-                if math.isfinite(num):
+                if math.isfinite(num) and abs(num) <= 1e100:
                     data[j][r] = num
                     raw_values[j][r] = value
                     seg_data[(j, seg)][r] = num
@@ -1091,16 +1165,16 @@ def scan(path):
                     formula_count=len(exprs),
                 )
 
+        seeded = set()
         for j, col in sorted(data.items()):
             label = labels.get(j, "")
-            if j == id_column or SUMMARY.search(label):
-                continue
             x = np.array(list(col.values()))
-            if len(x) >= 8 and len(np.unique(x)) >= 8:
-                exact_seeded = False
+            if len(x) < 8 or len(np.unique(x)) < 8:
+                continue
+            if not simulation and not paper.disclosed(label):
                 for method, seed, draws in seeds().get(round(float(x[0]), 8), []):
                     if np.allclose(x[:8], draws, rtol=0, atol=1e-12):
-                        exact_seeded = True
+                        seeded.add(j)
                         add(
                             "seeded_stream",
                             column=ref(j),
@@ -1108,16 +1182,30 @@ def scan(path):
                             seed=seed,
                             rows=list(col)[:8],
                         )
-                if not exact_seeded and len(x) >= PRNG_WINDOW:
-                    aff = _detect_affine_prng(x, list(col.keys()))
-                    if aff is not None:
-                        add("seeded_stream_affine", column=ref(j), **aff)
+                if j not in seeded and len(x) >= PRNG_WINDOW and not _is_monotonic(x):
+                    best = None
+                    for transform, values in _transforms(x):
+                        if not np.isfinite(values).all() or np.max(abs(values)) > 1e100:
+                            continue
+                        aff = _detect_affine_prng(values, list(col), transformed=transform != "identity")
+                        if aff and (best is None or aff["match_mode"] == "exact_or_rounded"
+                                    or abs(aff["r"]) > abs(best["r"])):
+                            best = dict(aff, transform=transform)
+                            if aff["match_mode"] == "exact_or_rounded":
+                                break
+                    if best:
+                        seeded.add(j)
+                        add("seeded_stream_affine", column=ref(j), **best)
+            if j != id_column and not SUMMARY.search(label):
                 # Index by the shape of eight spaced measurements, then verify
                 # the complete series. Exclude linear ramps and integer axes.
                 if precise_series(x, label) and np.std(np.diff(x)) > 1e-7:
                     z = x[np.linspace(0, len(x) - 1, 8, dtype=int)] - x[0]
                     key = (len(x), tuple(np.round(z / (abs(z).max() or 1), 7)))
                     samples = tuple(ids.get(row) for row in col)
+                    # A repeated template can otherwise create millions of pairs.
+                    if len(seen[key]) >= XSHEET_PER_SHEET:
+                        continue
                     for other, y, other_samples, other_master in seen[key]:
                         if other[0] == sheet and (
                             not label or not other[2] or label == other[2]
@@ -1155,6 +1243,12 @@ def scan(path):
                                 factor=factor,
                             )
                     seen[key].append((ref(j), x, samples, master))
+
+        if not simulation:
+            paper.sheet(
+                path.name, sheet, seg_data, seg_labels, seg_formula_exprs,
+                ids=ids, master=master, seeded=seeded, xlsx=cached is not None,
+            )
 
         # Segment-local replicate forensics (v5):
         # 1) Adjacent SD/SE columns identify the preceding column as a summary mean.

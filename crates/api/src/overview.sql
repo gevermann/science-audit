@@ -4,7 +4,14 @@ WITH confirmed AS (
     FROM findings WHERE effective_verdict = 'confirmed' AND issue_type <> 'legacy_cell_line'
 )
 SELECT
-    (SELECT count(*) FROM papers) AS total_papers,
+    (
+        (SELECT count(*) FROM grade_s_candidates WHERE scan_status IN ('scanned_clean', 'flagged'))
+        + (SELECT count(*) FROM papers p
+           WHERE NOT EXISTS (
+               SELECT 1 FROM grade_s_candidates c
+               WHERE c.pmcid = p.pmcid AND c.scan_status IN ('scanned_clean', 'flagged')
+           ))
+    ) AS total_papers,
     (SELECT count(*) FROM findings) AS total_findings,
     count(*) FILTER (WHERE effective_severity = 'critical') AS confirmed_critical,
     count(*) FILTER (WHERE effective_severity = 'high') AS confirmed_high,

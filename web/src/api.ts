@@ -74,6 +74,7 @@ export interface Overview {
   grade_s_a_papers: number
   confirmed_critical: number
   confirmed_high: number
+  confirmed_medium_low: number
 }
 export interface Filters {
   page: number
