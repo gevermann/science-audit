@@ -9,6 +9,8 @@ import { Formula } from './Formula'
 import { Curves } from './Curves'
 import { Series } from './Series'
 import { Streams } from './Streams'
+import { Staining } from './Staining'
+import { Fixations } from './Fixations'
 import { Averages } from './Averages'
 import { Survival } from './Survival'
 import { PairedCrops } from './PairedCrops'
@@ -26,7 +28,7 @@ const catalog: Record<number, [string, Scene | 'pair']> = {
   3297: ['PMC6728375', Averages],
   3305: ['PMC6883167', Series],
   3340: ['PMC6675628', Tumors],
-  4042: ['PMC12095463', Streams],
+  4042: ['PMC12095463', Fixations],
   3356: ['PMC10066039', Series],
   3267: ['PMC8131593', Averages],
   3779: ['PMC6794326', 'pair'],
@@ -49,7 +51,7 @@ const catalog: Record<number, [string, Scene | 'pair']> = {
   3382: ['PMC5862886', 'pair'],
   774: ['PMC9849227', Series],
   3274: ['PMC6940392', Averages],
-  4266: ['PMC10724067', Streams],
+  4266: ['PMC10724067', Staining],
   3448: ['PMC6715656', Series],
   3452: ['PMC10984943', Series],
   3916: ['PMC6277446', Averages],

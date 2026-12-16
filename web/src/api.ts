@@ -56,6 +56,7 @@ export interface Item extends Publication {
   visual_proofs: Proof[]
 }
 interface Finding extends Item {
+  cross_model_verified: boolean
   evidence_json: unknown
   verification_script: string | null
   verification_output: string | null

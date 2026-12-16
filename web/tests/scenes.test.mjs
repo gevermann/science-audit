@@ -13,7 +13,8 @@ for (const [name, ids] of Object.entries({
   Seed: [3944], Formula: [1043], Curves: [3477], Survival: [2233],
   Averages: [3454, 3854, 3853, 3267, 3462, 3363, 3761, 3762, 3274, 3807, 1347, 3916, 4130, 3297, 3808],
   Series: [3261, 3356, 3428, 3452, 3305, 1162, 774, 3448, 3316, 3476], Gut: [3268], Tumors: [3340],
-  Streams: [4042, 4049, 3855, 4468, 4074, 4266, 3872],
+  Staining: [4266], Fixations: [4042],
+  Streams: [4049, 3855, 4468, 4074, 3872],
   PairedCrops: [3777, 3778, 3779, 4051, 3323, 3342, 3382, 2191, 3272, 3226, 1147, 2944, 3355],
 })) {
   test(name + ' renders accessible, finite frames and animates the evidence', async () => {
@@ -58,4 +59,30 @@ test('the full source traces agree within the stated tolerances', async () => {
   }
   assert.deepEqual([...growth, ...neurons, ...oxygen, ...uptake].map(row => row.length),
     [49, 49, 49, 87, 87, 87, 68, 68, 32, 43, 34])
+})
+
+test('staining values use both scales and include all 15 people', async () => {
+  const { module: { Staining, stainingBands } } = await runnerImport('./src/components/featured/Staining.tsx')
+  assert.equal(stainingBands.length, 15)
+  assert.deepEqual([0, 1].map(i => stainingBands.reduce((n, row) => n + row[i], 0)), [2648336, 146043])
+  const frame = renderToStaticMarkup(createElement(Staining, { progress: 1 }))
+  assert.equal(frame.match(/>815<|>54,894</g).length, 4)
+  assert.match(frame, /2,794,379 of 2,794,379 values match/)
+})
+
+test('both eye-tracking phases show observed and fitted counts, including residuals', async () => {
+  const { fixationPhases } = await import('../src/components/featured/FixationData.ts')
+  assert.deepEqual(fixationPhases.map(rows => rows.length), [400, 400])
+  const { module: { Fixations } } = await runnerImport('./src/components/featured/Fixations.tsx')
+  const frame = renderToStaticMarkup(createElement(Fixations, { progress: 1 }))
+  assert.match(frame, />13\.50%<.*>99\.04%<.*>9\.93%<.*>99\.19%</)
+  assert.doesNotMatch(frame, /100% of/)
+})
+
+test('the neuron example uses four published cells and reports the five-panel scope', async () => {
+  const { module: { Streams } } = await runnerImport('./src/components/featured/Streams.tsx')
+  const frame = renderToStaticMarkup(createElement(Streams, { id: 3855, progress: 1 }))
+  assert.match(frame, /A2.*98\.36270.*98\.36270.*A5.*98\.64879.*98\.64879/)
+  assert.match(frame, /394 of 394 values match at five decimals/)
+  assert.match(frame, /33 columns with separate scales and offsets/)
 })

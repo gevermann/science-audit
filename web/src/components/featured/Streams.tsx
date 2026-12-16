@@ -86,20 +86,6 @@ const examples: Partial<Record<number, Example>> = {
     result: '27,117 of 28,000 scores match directly',
     scope: 'The other 883 match after a further shift',
   },
-  // PMC10724067 MOESM11, Extended Data Fig 2c F2:F5, low block.
-  4266: {
-    generator: 'MT19937 · seed 5489', source: 'Ext. Fig. 2c', column: 'F', firstRow: 2,
-    offset: 0, scale: 1000, decimals: 0,
-    draws: uniform5489,
-    published: [815, 906, 127, 913],
-    blocks: [
-      [216329, 216329], [180236, 180236], [153542, 153542], [236687, 236687], [192879, 192879], [202275, 202275],
-      [310775, 310775], [104991, 104991], [133901, 133901], [150718, 150718], [224470, 224470], [223122, 223122],
-      [139311, 139311], [191409, 191409], [133734, 133734],
-    ],
-    result: 'All 2,794,379 intensities match',
-    scope: '15 columns · two scales split at 1,000',
-  },
   // PMC11443074 MOESM11, Figure S7 K111:K114, normal draws 73–76.
   3872: {
     generator: 'NumPy · seed 42', source: 'Fig. S7b', column: 'K', firstRow: 111,
@@ -205,56 +191,14 @@ function Replay({ example, progress }: { example: Example; progress: number }) {
   )
 }
 
-// PMC12095463 MOESM4, Fig3a D355:E754. Compare least-squares fits with
-// experience groups and disagreement, then add NumPy seed-50 uniform draws.
-const phases = [
-  { label: 'AI', before: 13.5, after: 99.04 },
-  { label: 'Explainable AI', before: 9.93, after: 99.19 },
-]
-
-function EyeTracking({ progress }: { progress: number }) {
-  return (
-    <g>
-      <text x="18" y="25" fontWeight="700">Variation in fixation counts explained</text>
-      <text x="18" y="46" fill={muted}>Fig. 3a · 400 observations per phase</text>
-      {phases.map(({ label, before, after }, i) => {
-        const t = clamp((progress - 0.1 - 0.34 * i) / 0.32)
-        return (
-          <g key={label} transform={`translate(18 ${71 + 62 * i})`}>
-            <text fontWeight="600">{label}</text>
-            {[before, after].map((value, j) => {
-              const color = j ? teal : muted
-              return (
-                <g key={j} transform={`translate(0 ${8 + 17 * j})`}>
-                  <rect width="250" height="10" fill="#eee9df" />
-                  <rect width={2.5 * value * (j ? t * t * (3 - 2 * t) : 1)} height="10" fill={color} />
-                  <text x="324" y="10" textAnchor="end" fill={color} fontFamily={mono} opacity={j ? t : 1}>
-                    {value.toFixed(2)}%
-                  </text>
-                </g>
-              )
-            })}
-          </g>
-        )
-      })}
-      <path d="M18 181H342" stroke="#d4cdbc" />
-      <path d="M18 198h14" stroke={muted} strokeWidth="8" />
-      <text x="40" y="203">Experience and disagreement with AI</text>
-      <path d="M18 219h14" stroke={teal} strokeWidth="8" />
-      <text x="40" y="224" fontWeight="600">Same model + <tspan fill={orange}>seed 50</tspan> random draws</text>
-    </g>
-  )
-}
-
 export function Streams({ id, progress }: { id: number; progress: number }) {
   const example = examples[id]
-  if (!example && id !== 4042) return null
+  if (!example) return null
   return (
     <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
-      aria-label={example ? `${example.generator}. ${example.result}. ${example.scope}.`
-        : 'Adding seed-50 draws increases explained variation in fixation counts from 13.50% to 99.04% with AI and from 9.93% to 99.19% with explainable AI.'}
+      aria-label={`${example.generator}. ${example.result}. ${example.scope}.`}
       fontFamily='"DM Sans", sans-serif' fontSize="14" fill="#21172a">
-      {example ? <Replay example={example} progress={progress} /> : <EyeTracking progress={progress} />}
+      <Replay example={example} progress={progress} />
     </svg>
   )
 }
