@@ -46,7 +46,7 @@ function AuditTotals({ overview }: { overview?: Overview }) {
         <span>Papers audited</span>
       </div>
       <ForesightLink to="/#findings">
-        {count(overview && overview.confirmed_critical + overview.confirmed_high + overview.confirmed_medium_low)}
+        {count(overview?.confirmed_findings)}
         <span>Findings <ArrowDownRight size={19} aria-hidden="true" /></span>
       </ForesightLink>
     </div>

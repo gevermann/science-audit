@@ -126,6 +126,7 @@ struct Counts {
 pub struct Overview {
     #[serde(flatten)]
     counts: Counts,
+    confirmed_findings: i64,
     featured_findings: Vec<Item>,
 }
 
@@ -157,6 +158,10 @@ pub async fn overview_bytes(state: &AppState) -> Result<Bytes, ApiError> {
             let (counts, featured_findings) = tokio::try_join!(counts_fut, featured_fut)?;
             Ok(Bytes::from(
                 serde_json::to_vec(&Overview {
+                    // The homepage and its social image share the same public total.
+                    confirmed_findings: counts.confirmed_critical
+                        + counts.confirmed_high
+                        + counts.confirmed_medium_low,
                     counts,
                     featured_findings,
                 })

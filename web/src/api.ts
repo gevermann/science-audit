@@ -72,9 +72,7 @@ interface Review {
 export interface Overview {
   total_papers: number
   grade_s_a_papers: number
-  confirmed_critical: number
-  confirmed_high: number
-  confirmed_medium_low: number
+  confirmed_findings: number
 }
 export interface Filters {
   page: number

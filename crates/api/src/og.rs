@@ -210,17 +210,17 @@ fn html_bytes_response(status: StatusCode, body: Bytes, cache_control: &'static 
 #[derive(serde::Deserialize)]
 struct AuditCounts {
     total_papers: i64,
-    confirmed_critical: i64,
+    confirmed_findings: i64,
 }
 
 impl AuditCounts {
     fn parse(bytes: &[u8]) -> Option<Self> {
         let counts: Self = serde_json::from_slice(bytes).ok()?;
-        (counts.total_papers > 0 && counts.confirmed_critical >= 0).then_some(counts)
+        (counts.total_papers > 0 && counts.confirmed_findings >= 0).then_some(counts)
     }
 
     fn version(&self) -> String {
-        format!("{}-{}", self.total_papers, self.confirmed_critical)
+        format!("{}-{}", self.total_papers, self.confirmed_findings)
     }
 }
 
@@ -236,9 +236,9 @@ fn home_meta(base_url: &str, counts: Option<&AuditCounts>) -> Meta<'static> {
     if let Some(counts) = counts {
         meta.image.push_str(&format!("?v={}", counts.version()));
         meta.image_alt = format!(
-            "{SITE_NAME} — {} papers audited, {} critical findings",
+            "{SITE_NAME} — {} papers audited, {} findings",
             format_number(counts.total_papers),
-            format_number(counts.confirmed_critical),
+            format_number(counts.confirmed_findings),
         );
     }
     meta
@@ -745,9 +745,9 @@ fn home_card_svg(counts: Option<&AuditCounts>) -> String {
         );
     };
     let papers = format_number(counts.total_papers);
-    let critical = format_number(counts.confirmed_critical);
+    let findings = format_number(counts.confirmed_findings);
     // Keep the two rows aligned as the counts gain digits and commas.
-    let size = 111 * 7 / papers.len().max(critical.len()).max(7);
+    let size = 111 * 7 / papers.len().max(findings.len()).max(7);
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
  <rect width="1200" height="630" fill="#fcf9ee"/>
@@ -757,11 +757,11 @@ fn home_card_svg(counts: Option<&AuditCounts>) -> String {
   <path d="M72 216H830M72 365H830" stroke="#b8afa6" stroke-width="3"/>
   <g font-family="Liberation Serif, serif" font-size="{size}" font-weight="400" letter-spacing="-5">
     <text x="66" y="324">{papers}</text>
-    <text x="66" y="473" fill="#dc411c">{critical}</text>
+    <text x="66" y="473" fill="#dc411c">{findings}</text>
   </g>
   <g font-size="51" font-weight="400" letter-spacing="-1">
     <text x="475" y="310">Papers audited</text>
-    <text x="475" y="459">Critical findings</text>
+    <text x="475" y="459">Findings</text>
   </g>
  </g>
 </svg>"##
@@ -1124,9 +1124,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn home_preview_uses_confirmed_critical_only_and_tracks_changes() {
+    fn home_preview_uses_public_findings_total_and_tracks_changes() {
         let counts = AuditCounts::parse(
-            br#"{"total_papers":252595,"confirmed_critical":300,"confirmed_high":433}"#,
+            br#"{"total_papers":252595,"confirmed_findings":4035,"confirmed_critical":311,"total_findings":4636}"#,
         )
         .unwrap();
         let meta = home_meta("https://example.org", Some(&counts));
@@ -1136,12 +1136,12 @@ mod tests {
         assert!(html.contains(&format!("<title>{DEFAULT_TITLE}</title>")));
         assert_eq!(html.matches(r#"content="What peer review missed""#).count(), 2);
         assert_eq!(html.matches("name=\"description\"").count(), 1);
-        assert_eq!(html.matches("default.png?v=252595-300").count(), 2);
-        assert_eq!(html.matches("252,595 papers audited, 300 critical findings").count(), 2);
+        assert_eq!(html.matches("default.png?v=252595-4035").count(), 2);
+        assert_eq!(html.matches("252,595 papers audited, 4,035 findings").count(), 2);
         let svg = home_card_svg(Some(&counts));
-        assert!(svg.contains(">252,595</text>") && svg.contains(">300</text>"));
-        assert!(!svg.contains("433"));
-        let next = AuditCounts { confirmed_critical: 301, ..counts };
+        assert!(svg.contains(">252,595</text>") && svg.contains(">4,035</text>"));
+        assert!(svg.contains(">Findings</text>"));
+        let next = AuditCounts { confirmed_findings: 4036, ..counts };
         assert_ne!(meta.image, home_meta("https://example.org", Some(&next)).image);
         let png = render_svg_to_png(&svg, &load_fonts()).unwrap();
         let image = tiny_skia::Pixmap::decode_png(&png).unwrap();
@@ -1151,7 +1151,7 @@ mod tests {
     #[test]
     fn missing_stats_never_imply_zero_findings() {
         assert!(AuditCounts::parse(br#"{"total_papers":252595}"#).is_none());
-        assert!(AuditCounts::parse(br#"{"total_papers":0,"confirmed_critical":0}"#).is_none());
+        assert!(AuditCounts::parse(br#"{"total_papers":0,"confirmed_findings":0}"#).is_none());
         let svg = home_card_svg(None);
         assert!(svg.contains(SITE_NAME));
         assert!(!svg.contains("Critical findings"));
