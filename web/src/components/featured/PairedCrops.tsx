@@ -45,6 +45,7 @@ export const pairedCropsCatalog: Record<number, string> = {
   4034: 'PMC11994402',
   3984: 'PMC5520712',
   3902: 'PMC5948206',
+  4035: 'PMC12375214',
 }
 
 // The two sources are the same unannotated crops shown on the detail page.
@@ -94,6 +95,7 @@ const pairs: Record<number, [string, string, boolean]> = {
   4034: ['6H · CLP', '10F · CLP + PD', false],
   3984: ['2c · SW480', '5b · SW620', false],
   3902: ['3c · SGC7901 invasion', '6d · SGC7901 migration', true],
+  4035: ['1C · IR 48 h', '7F · IR 6 h + DFO', false],
 }
 
 function ease(p: number, a: number, b: number) {

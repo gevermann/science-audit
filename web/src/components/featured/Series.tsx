@@ -1,8 +1,14 @@
 import {
-  conversionEnd, durability, filmLines, films, recordings, scaled, segments, series, stationary, type Trace,
+  conversionEnd, diffraction, durability, filmLines, films, oxygenSpectra, recordings, scaled, segments, series,
+  stationary, switching, type Trace,
 } from './SeriesData'
 
 export const seriesCatalog: Record<number, string> = {
+  4618: 'PMC11528051',
+  4391: 'PMC12475134',
+  4659: 'PMC12695927',
+  4638: 'PMC12868667',
+  4749: 'PMC13381748',
   4748: 'PMC12089319',
   4641: 'PMC10356781',
   4573: 'PMC11696154',
@@ -133,13 +139,28 @@ function Recordings({ data, progress }: { data: NonNullable<typeof recordings[nu
   )
 }
 
+function ScaledLines({ lines, scales, last, low, high, align, width = 148, height = 86 }: {
+  lines: string[]; scales: number[]; last: number; low: number; high: number; align: number
+  width?: number; height?: number
+}) {
+  return lines.map((points, j) => {
+    const factor = 1 + align * (scales[j] - 1)
+    return (
+      <polyline key={j} points={points} fill="none" stroke={j ? orange : teal}
+        transform={`scale(${width / last} ${height / (high - low)}) translate(0 ${high}) scale(1 ${-factor})`}
+        strokeWidth={j ? 1.65 : 2.5 + 2 * align} vectorEffect="non-scaling-stroke"
+        strokeLinejoin="round" strokeLinecap="round" />
+    )
+  })
+}
+
 function Scaled({ data, progress }: { data: NonNullable<typeof scaled[number]>; progress: number }) {
   const align = ease(progress, 0.2, 0.64)
   const scan = ease(progress, 0.64, 0.85)
   const { title, a, b, operation, result, tolerance, scales, plots } = data
   return (
     <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
-      aria-label={`${title}. ${a} and ${b}. ${operation}. ${result}. ${tolerance}.`}
+      aria-label={`${title}. ${a} and ${b}. ${operation}. ${plots.map(p => p.label).join(', ')}. ${result}. ${tolerance}.`}
       fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
       <text x="20" y="24" fontSize="15" fontWeight="650">{title}</text>
       <path d="M20 45h18" stroke={teal} strokeWidth="3" />
@@ -150,15 +171,8 @@ function Scaled({ data, progress }: { data: NonNullable<typeof scaled[number]>; 
         <g key={label} transform={`translate(${20 + i * 172} 65)`}>
           <path d="M0 0V86H148" stroke="#d4cdbc" fill="none" />
           <path d="M0 43H148" stroke="#dfd8cd" strokeDasharray="2 4" />
-          {lines.map((points, j) => {
-            const factor = 1 + align * (scales[j] - 1)
-            return (
-              <polyline key={j} points={points} fill="none" stroke={j ? orange : teal}
-                transform={`scale(${148 / last} ${86 / (high - low)}) translate(0 ${high}) scale(1 ${-factor})`}
-                strokeWidth={j ? 1.65 : 2.5 + 2 * align} vectorEffect="non-scaling-stroke"
-                strokeLinejoin="round" strokeLinecap="round" />
-            )
-          })}
+          <ScaledLines lines={lines} last={last} low={low} high={high} align={align}
+            scales={typeof scales === 'function' ? scales(i) : scales} />
           {scan > 0 && scan < 1 && <path d={`M${148 * scan} 0v86`} stroke="#21172a" />}
           <text x="74" y="106" textAnchor="middle" fontSize="13" fill={muted}>{label}</text>
         </g>
@@ -168,6 +182,83 @@ function Scaled({ data, progress }: { data: NonNullable<typeof scaled[number]>; 
         strokeDasharray="1" strokeDashoffset={1 - ease(progress, 0, 0.85)} />
       <text x="20" y="205" fontWeight="600" fill={scan === 1 ? teal : muted}>{scan === 1 ? result : operation}</text>
       <text x="20" y="225" fontSize="13" opacity={scan}>{tolerance}</text>
+    </svg>
+  )
+}
+
+function OxygenSpectra({ progress }: { progress: number }) {
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label="O 1s spectra. Fig. 1C e-CN times 1.05 and 1.02 matches dark e-FCN and dark e-CN. Fig. 1C e-FCN times 0.95 and 0.92 matches light e-FCN and light e-CN. Each matches at 667 energies within 0.000501."
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="20" y="22" fontWeight="650">O 1s</text>
+      <path d="M68 17h16" stroke={orange} strokeWidth="3" />
+      <text x="90" y="22">Fig. 1C × factor</text>
+      <path d="M198 17h16" stroke={teal} strokeWidth="4" />
+      <text x="220" y="22">Dark or light test</text>
+      <g textAnchor="middle" fontWeight="600">
+        <text x="144" y="45">e-CN → dark</text>
+        <text x="278" y="45">e-FCN → light</text>
+      </g>
+      {['e-FCN', 'e-CN'].map((label, i) => (
+        <g key={label} transform={`translate(20 ${78 + 68 * i})`}>
+          <text fontSize="13" fill={muted}>{i ? 'S20C' : 'Fig. 5E'}</text>
+          <text y="18" fontWeight="600">{label}</text>
+        </g>
+      ))}
+      {oxygenSpectra.map(({ factor, low, high, lines }, i) => {
+        const start = 0.1 + i * 0.14
+        const align = ease(progress, start, start + 0.28)
+        return (
+          <g key={factor} transform={`translate(${84 + 134 * (i % 2)} ${65 + 68 * Math.floor(i / 2)})`}>
+            <path d="M0 44H120" stroke="#d4cdbc" />
+            <ScaledLines lines={lines} scales={[1, factor]} last={666} low={low} high={high}
+              width={120} height={44} align={align} />
+            <text x="60" y="-4" textAnchor="middle" fontWeight="650" fill="#cb3916">× {factor}</text>
+          </g>
+        )
+      })}
+      <path d="M20 186H340" stroke="#d4cdbc" />
+      <text x="20" y="206" fontWeight="600" fill={progress >= 0.8 ? teal : muted}>
+        {progress >= 0.8 ? 'All four spectra match at each of 667 energies' : 'Scale the two Fig. 1C spectra for each test'}
+      </text>
+      <text x="20" y="225" fontSize="13" opacity={ease(progress, 0.76, 0.85)}>Raw intensities agree within 0.000501</text>
+    </svg>
+  )
+}
+
+function Diffraction({ progress }: { progress: number }) {
+  const align = ease(progress, 0.18, 0.60)
+  const scan = ease(progress, 0.60, 0.86)
+  // S and O span one intensity unit each, with a two-unit stacking offset.
+  // Remove that offset and the 0.045° angle difference, then expand both together.
+  const height = 92 / (3 - 2 * scan)
+  const width = 320 / (75 + 0.045)
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label="Fig. 1e. Bleached WO₃. All 3,751 intensities at 15 nm match 60 nm after removing the two-unit stacking offset. The 15 nm angles are 0.045° larger. Only 4 of 3,751 intensities at 30 nm match 60 nm."
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="20" y="23" fontWeight="650">Fig. 1e · Bleached WO₃ diffraction</text>
+      <path d="M20 42h18" stroke={teal} strokeWidth="4" />
+      <text x="44" y="47">60 nm</text>
+      <path d="M118 42h18" stroke={orange} strokeWidth="3" />
+      <text x="142" y="47">15 nm · +2 units, +0.045°</text>
+      {[teal, orange].map((color, i) => (
+        <polyline key={color} points={diffraction} fill="none" stroke={color}
+          transform={`translate(${20 + i * 0.045 * width * (1 - align)} ${151 - i * 2 * height * (1 - align)}) scale(${0.02 * width} ${-height})`}
+          strokeWidth={i ? 1.5 : 2 + 2.5 * align} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      ))}
+      {scan > 0 && scan < 1 && <path d={`M${20 + 320 * scan} 56v99`} stroke="#21172a" />}
+      <g fill={muted} fontSize="13">
+        <text x="20" y="173">3.738°</text>
+        <text x="180" y="173" textAnchor="middle">60 nm angle scale</text>
+        <text x="340" y="173" textAnchor="end">78.738°</text>
+      </g>
+      <path d="M20 184H340" stroke="#d4cdbc" />
+      <text x="20" y="205" fontWeight="600" fill={scan === 1 ? teal : muted}>
+        {scan === 1 ? 'All 3,751 intensities match after alignment' : 'Subtract 2 intensity units and 0.045° at 15 nm'}
+      </text>
+      <text x="20" y="225" fontSize="13" opacity={scan}>30 nm vs 60 nm · only 4 of 3,751 match</text>
     </svg>
   )
 }
@@ -309,7 +400,58 @@ function Durability({ progress }: { progress: number }) {
   )
 }
 
+function Switching({ progress }: { progress: number }) {
+  const { points, cycles, cycleLag, pairs, lower, higher, other } = switching
+  const last = cycles[0].values.length - 1
+  const index = Math.round(last * ease(progress, 0.32, 0.77))
+  const summary = ease(progress, 0.74, 0.86)
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label="Fig. 4c. Light transmission repeats for 76 consecutive readings across three switching cycles. Cycle 2 is 0.12 percentage points below cycle 1 and cycle 3 is 0.06 above cycle 2. Across all 298 pairs 203 rows apart, 185 drop by 0.12 and 79 rise by 0.06 within 10⁻¹³ points. The other 34 differ."
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="20" y="22" fontWeight="650">Fig. 4c · Light transmission at 633 nm</text>
+      <text x="340" y="22" textAnchor="end" fill={muted} fontSize="13">32.80 s</text>
+      <polyline points={points} fill="none" stroke="#a09995" strokeWidth="1.8" strokeLinejoin="round" />
+      {cycles.map((cycle, i) => {
+        const x = 58 + 122 * i
+        const reveal = i === 0 ? 1 : ease(progress, 0.04 + (i - 1) * 0.14, 0.17 + (i - 1) * 0.14)
+        const [cx, cy] = cycle.points[index].split(',')
+        return (
+          <g key={i}>
+            <text x={x} y="97" textAnchor="middle" fontWeight="600">Cycle {i + 1}</text>
+            <g opacity={reveal}>
+              <polyline points={cycle.points.slice(0, index + 1).join(' ')} stroke={teal} strokeWidth="4" fill="none" />
+              <circle cx={cx} cy={cy} r="3.5" fill={orange} />
+              <g fontFamily="IBM Plex Mono, monospace" textAnchor="middle">
+                {i > 0 && <text x={x - 61} y="97" fill="#cb3916">{i === 1 ? '−0.12' : '+0.06'}</text>}
+                <text x={x} y="119">{cycle.values[0].toFixed(5)}%</text>
+                {index > 0 && <text x={x} y="140" fill={teal}>{cycle.values[index].toFixed(5)}%</text>}
+              </g>
+            </g>
+          </g>
+        )
+      })}
+      <text x="180" y="163" textAnchor="middle" fontWeight="600" fill={teal}>
+        {index === last ? `${last + 1} consecutive readings with the same shifts` : `Reading ${index + 1} of ${last + 1} in each cycle`}
+      </text>
+      <path d="M20 174H340" stroke="#d4cdbc" />
+      <g opacity={summary}>
+        <text x="20" y="191" fill={muted} fontSize="13">All {pairs} pairs of readings {cycleLag} rows apart</text>
+        <g fontWeight="650">
+          <text x="20" y="211" fill={teal}>{lower} at −0.12</text>
+          <text x="180" y="211" textAnchor="middle" fill={teal}>{higher} at +0.06</text>
+          <text x="340" y="211" textAnchor="end">{other} other shifts</text>
+        </g>
+        <text x="20" y="229" fontSize="13" fill={muted}>Shifts match within 10⁻¹³ percentage points</text>
+      </g>
+    </svg>
+  )
+}
+
 export function Series({ id, progress }: { id: number; progress: number }) {
+  if (id === 4659) return <OxygenSpectra progress={progress} />
+  if (id === 4638) return <Diffraction progress={progress} />
+  if (id === 4749) return <Switching progress={progress} />
   if (id === 4748) return <Durability progress={progress} />
   if (id === 4641) return <Coherence progress={progress} />
   if (id === 4573) return <Resistance progress={progress} />

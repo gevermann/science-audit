@@ -11,6 +11,7 @@ export const offsetsCatalog: Record<number, string> = {
   4744: 'PMC13128974',
   4745: 'PMC12402260',
   4746: 'PMC12218581',
+  4750: 'PMC13077005',
 }
 
 type OffsetExample = {
@@ -26,7 +27,11 @@ type OffsetExample = {
   scope: string
 }
 
-const examples: Record<number, OffsetExample> = {
+type ChannelControls = {
+  controls: [orai1: number, orai2: number, orai3: number, ...stim2: [] | [number]][]
+}
+
+const examples: Record<number, OffsetExample | ChannelControls> = {
   // #4643 PMC6981167, 41467_2019_14186_MOESM3_ESM.xlsx, “Fig S4d”.
   // Gapdh M19:M27 vs M43:M51. The first three shifts miss +1 by < 1e-13.
   // M22:M25 vs M46:M49 shown to six decimals, from the six exact pairs.
@@ -232,6 +237,23 @@ const examples: Record<number, OffsetExample> = {
     result: 'pairs share both decimal digits',
     scope: 'N=10 misses at −10 dB. Last 11 at N=20 drop by 16.',
   },
+  // #4750 PMC13077005, 41467_2026_71769_MOESM11_ESM.xlsx, “SI Fig 2”.
+  // E3:E12, N3:N12, V3:V12 and AD3:AD7. Empty vector at −100 mV, pA/pF.
+  // AD8:AD12 are blank. All 25 differences from E are integers at four decimals.
+  4750: {
+    controls: [
+      [-58.9055, -10.9055, -5.9055, -10.9055],
+      [-50.0316, -5.0316, -5.0316, -12.0316],
+      [-41.5076, -4.5076, -8.5076, -7.5076],
+      [-80.8951, -8.8951, -8.8951, -8.8951],
+      [-62.1595, -10.1595, -2.1595, -9.1595],
+      [-53.4853, -5.4853, -5.4853],
+      [-41.5438, -4.5438, -4.5438],
+      [-50.6888, -5.6888, -10.6888],
+      [-60.6998, -6.6998, -10.6998],
+      [-69.5395, -6.5395, -6.5395],
+    ],
+  },
 }
 
 function ease(p: number, start: number, duration: number) {
@@ -243,9 +265,50 @@ const teal = '#007267'
 const muted = '#716772'
 const digitWidth = 16 * 0.6 // IBM Plex Mono
 
+function Channels({ controls, progress }: ChannelControls & { progress: number }) {
+  const index = 1 + Math.round(ease(progress, 0.34, 0.4) * (controls.length - 2))
+  const highlight = ease(progress, 0.05, 0.18)
+  const summary = ease(progress, 0.71, 0.14)
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label="Supplementary Fig. 2. Control current densities at −100 mV. ORAI1, ORAI2 and ORAI3 with STIM1 share all four decimal digits in 10 of 10 rows. ORAI1 with STIM2 shares the first five, its only readings. Differences from ORAI1 with STIM1 range from +33 to +72 pA/pF in whole units."
+      fontFamily="DM Sans, sans-serif" fill="#21172a" fontSize="14">
+      <text x="20" y="23" fontWeight="650">Suppl. Fig. 2 · Controls at −100 mV</text>
+      <text x="340" y="23" textAnchor="end" fill={muted}>pA/pF</text>
+      <path d="M20 34H340" stroke="#d4cdbc" />
+      <text x="20" y="51" fill={muted} fontSize="13">Channel pair</text>
+      {['ORAI1 + STIM1', 'ORAI2 + STIM1', 'ORAI3 + STIM1', 'ORAI1 + STIM2'].map((label, i) =>
+        <text key={label} x="20" y={74 + i * 25} fontSize="13" fontWeight="600">{label}</text>)}
+      {[0, index].map((r, j) => (
+        <g key={j} transform={`translate(${149 + j * 117} 0)`} opacity={j ? ease(progress, 0.21, 0.12) : 1}>
+          <text x="8" y="51" textAnchor="middle" fill={muted} fontSize="13">Row {r + 3}</text>
+          {controls[r].map((value, i) => (
+            <g key={i} transform={`translate(0 ${74 + i * 25})`} fontFamily="IBM Plex Mono, monospace">
+              <rect y="-14" width={42 * highlight} height="19" fill="#d9eee6" rx="3" />
+              <text textAnchor="end">−{Math.trunc(-value)}</text>
+              <text fill={highlight > 0.5 ? teal : undefined}>{value.toFixed(4).slice(-5)}</text>
+              {i > 0 && <text x="49" fill="#cb3916" opacity={highlight}>+{value - controls[r][0]}</text>}
+            </g>
+          ))}
+          {controls[r].length === 3 && <text x="8" y="149" textAnchor="middle" fill={muted} fontSize="13">No reading</text>}
+        </g>
+      ))}
+      <path d="M20 165H340" stroke="#d4cdbc" />
+      <text x="20" y="185" fill={muted} fontSize="13">
+        <tspan fill="#cb3916">Whole-number shifts</tspan> from ORAI1 + STIM1
+      </text>
+      <g opacity={summary}>
+        <text x="20" y="206" fontWeight="650" fill={teal}>All 3 STIM1 groups share 10/10 endings</text>
+        <text x="20" y="226">STIM2 matches in all 5 rows · Shifts +33 to +72</text>
+      </g>
+    </svg>
+  )
+}
+
 export function Offsets({ id, progress }: { id: number; progress: number }) {
   const example = examples[id]
   if (!example) return null
+  if ('controls' in example) return <Channels controls={example.controls} progress={progress} />
   const { title, source, colA, colB, rows, matched, total, result, scope } = example
   const tally = ease(progress, 0.62, 0.22)
   const caption = `${matched} of ${total} ${result}`

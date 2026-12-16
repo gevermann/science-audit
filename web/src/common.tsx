@@ -22,14 +22,14 @@ export function cleanMarkup(text: string): string {
   const mapChars = (s: string, table: Record<string, string>) =>
     [...s].every(c => c in table) ? [...s].map(c => table[c]).join('') : s
   return text
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
     .replace(/<sub>([^<]+)<\/sub>/gi, (_, inner) => mapChars(inner, SUB_MAP))
     .replace(/<sup>([^<]+)<\/sup>/gi, (_, inner) => mapChars(inner, SUP_MAP))
     .replace(/<\/?(?:i|em|b|strong|scp|italic|bold|span|small|sub|sup)[^>]*>/gi, '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
     .replace(/\s+/g, ' ')
     .trim()
 }

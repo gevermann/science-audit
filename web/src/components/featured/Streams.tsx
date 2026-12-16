@@ -10,6 +10,10 @@ export const streamsCatalog: Record<number, string> = {
   4736: 'PMC9622911',
   4737: 'PMC9556596',
   4624: 'PMC11445562',
+  4658: 'PMC12540712',
+  4620: 'PMC12246429',
+  4691: 'PMC13597485',
+  4634: 'PMC11718251',
 }
 
 const orange = '#cb3916'
@@ -210,6 +214,63 @@ const examples: Partial<Record<number, Example>> = {
     blocks: [[150, 150], [365, 365], [90, 100], [30, 30], [130, 180], [440, 600]],
     result: '150 chip values and 69 of 91 sets of 10 match',
     scope: '365 points fit within 0.0000054 after detrending',
+  },
+  // PMC12540712 41467_2025_64380_MOESM8_ESM.xlsx, Fig 2h B2:B5
+  // (siGL2), NumPy RandomState(42) standard normal draws 1–4.
+  4658: {
+    generator: 'NumPy · seed 42', source: 'Fig. 2H · control EdU', column: 'B', firstRow: 2,
+    offset: 1, scale: 0.2, decimals: 6,
+    draws: [0.4967141530112327, -0.13826430117118466, 0.6476885381006925, 1.5230298564080254],
+    published: [1.099343, 0.972347, 1.129538, 1.304606],
+    // B2:D101 uses draws 1–100, 601–700 and 201–300 respectively.
+    blocks: [
+      [20, 20], [0, 1], [50, 50], [0, 1], [5, 5], [0, 1], [13, 13], [0, 2], [7, 7],
+      [100, 100], [100, 100],
+    ],
+    result: '295 of 300 EdU values match at six decimals',
+    scope: 'Exceptions in B22, B73, B79, B93 and B94',
+  },
+  // PMC12246429 41467_2025_61596_MOESM4_ESM.xlsx, Fig 1 D53:D56
+  // (control), R set.seed(123) rnorm draws 1–4.
+  4620: {
+    generator: 'R rnorm · seed 123', source: 'Fig. 1c · cell viability (%)', column: 'D', firstRow: 53,
+    offset: 100, scale: 3, decimals: 2,
+    draws: [-0.5604756465522126, -0.23017748948327996, 1.558708314149124, 0.070508391424576],
+    published: [98.32, 99.31, 104.68, 100.21],
+    // Fig 1 B53:E60 uses draws 1–16 twice. SFig 6 A36:B43, Fig 3 A37:B44
+    // and Fig 6 A194:D199 use draws 113–168. Fig 6 B113:Y116 uses draws
+    // 1–24 and 49–96, except group A at baseline (B113:G113).
+    blocks: [[32, 32], [16, 16], [16, 16], [24, 24], [0, 6], [90, 90]],
+    result: '178 of 184 values match across five panels',
+    scope: 'Fig. 6g · six baseline values do not match',
+  },
+  // PMC13597485 41467_2026_77081_MOESM8_ESM.xlsx, Supplementary Fig. 19
+  // C12:C15 (24 h UV, cycle 1), Python Random(0) uniform draws 1–4.
+  // The fitted coefficients rounded to four decimals still match C12:C17.
+  4691: {
+    generator: 'Python · seed 0', source: 'Fig. S19 · ice adhesion (kPa)', column: 'C', firstRow: 12,
+    offset: 4.0858, scale: 4.9694, decimals: 4,
+    draws: [0.8444218515250481, 0.7579544029403025, 0.420571580830845, 0.25891675029296335],
+    published: [8.2821, 7.8524, 6.1758, 5.3725],
+    // Supplementary Fig. 18c E12:E17 and G12:G17 use NumPy default_rng
+    // normal draws 1–6 (seeds 100 and 101). Supplementary Fig. 19 C12:C17,
+    // E12:E17, G12:G17, C18:C23 and C24:C29 start at Python draws 1, 43, 49, 61 and 67.
+    blocks: matchedBlocks([6, 6, 6, 6, 6, 6, 6]),
+    result: '42 matches in 7 groups · Figs. S18c and S19',
+    scope: 'Python and NumPy · two numbers fitted per group',
+  },
+  // PMC11718251 41467_2024_55782_MOESM3_ESM.xlsx, Fig.6 G3:G6
+  // (SF Densified), NumPy RandomState(834) standard normal draws 1–4.
+  4634: {
+    generator: 'NumPy · seed 834', source: 'Fig. 6b · strength (MPa)', column: 'G', firstRow: 3,
+    offset: 402, scale: 30, decimals: 8,
+    draws: [-1.2598805124025565, 0.4796585972525052, -1.4365158301596874, 0.5823154416975767],
+    published: [364.20358463, 416.38975792, 358.90452510, 419.46946325],
+    // Fig. 6b G3:I22 reuses draws 1–20 at three scales. Fig. 6a B3:B22
+    // uses draws 21–40. The other two Fig. 6a groups are outside this match.
+    blocks: matchedBlocks([20, 20, 20, 20]),
+    result: '80 wood strengths match at eight decimals',
+    scope: 'Three groups share draws 1–20 · one uses 21–40',
   },
 }
 
