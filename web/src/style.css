@@ -138,8 +138,8 @@ p {
 }
 .hero {
   display: grid;
-  grid-template-columns: 45% 49%;
-  gap: 6%;
+  grid-template-columns: 45% 53%;
+  gap: 2%;
   align-items: center;
   padding: 32px 0 38px;
   border-bottom: 2px solid var(--ink);
@@ -215,22 +215,19 @@ p {
   letter-spacing: -0.025em;
 }
 .audit-totals {
-  display: flex;
-  align-items: stretch;
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: 58% 42%;
   padding-top: min(1.8vw, 24px);
   text-align: center;
 }
-.audit-totals > * {
-  flex: 1;
-}
 .audit-totals a {
-  flex: 0.84;
   border-left: 1px solid #bdb6ab;
 }
 .audit-totals strong {
   display: block;
-  font: 450 clamp(50px, 7.6vw, 106px)/1 var(--font-serif);
-  letter-spacing: -0.065em;
+  font: 450 12.5cqi/1 var(--font-serif);
+  letter-spacing: -0.035em;
 }
 .audit-totals a strong {
   color: var(--accent);
@@ -842,12 +839,6 @@ dialog p {
     padding-top: 24px;
     border-top: 1px solid var(--line);
   }
-  .audit-totals a {
-    flex: 1;
-  }
-  .audit-totals strong {
-    font-size: min(15vw, 75px);
-  }
   .featured {
     padding: 21px 0 28px;
   }
@@ -946,6 +937,11 @@ dialog p {
   }
 }
 @media (max-width: 380px) {
+  .mast {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-block: 10px;
+  }
   .brand {
     font-size: 18px;
   }
