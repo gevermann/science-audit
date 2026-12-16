@@ -28,6 +28,7 @@ interface Publication extends Impact {
   pubpeer_url: string | null
 }
 export interface Paper extends Publication {
+  journal_raw?: string | null
   pmcid: string
   title: string
   doi: string | null

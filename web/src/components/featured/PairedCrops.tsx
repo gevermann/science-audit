@@ -3,6 +3,7 @@ import type { ImageCompareData } from '../ImageComparator'
 // The two sources are the same unannotated crops shown on the detail page.
 // Only fade between views that have already been aligned for comparison.
 const pairs: Record<number, [string, string, boolean]> = {
+  3968: ['2E(ii) · HGC27–ESM1', '5G · AGS', true],
   3777: ['2c · Liproxstatin-1', '3d · Clophosome', true],
   3778: ['3f · Vehicle', '4f · Aging control', true],
   3779: ['1b · With TLR7', '6c · Without TLR7', false],

@@ -15,7 +15,7 @@ for (const [name, ids] of Object.entries({
   Series: [3261, 3356, 3428, 3452, 3305, 1162, 774, 3448, 3316, 3476], Gut: [3268], Tumors: [3340],
   Midpoint: [3761], Staining: [4266], Fixations: [4042],
   Streams: [4049, 3855, 4468, 4074, 3872],
-  PairedCrops: [3777, 3778, 3779, 4051, 3323, 3342, 3382, 2191, 3272, 3226, 1147, 2944, 3355],
+  PairedCrops: [3968, 3777, 3778, 3779, 4051, 3323, 3342, 3382, 2191, 3272, 3226, 1147, 2944, 3355],
 })) {
   test(name + ' renders accessible, finite frames and animates the evidence', async () => {
     const { module } = await runnerImport('./src/components/featured/' + name + '.tsx')

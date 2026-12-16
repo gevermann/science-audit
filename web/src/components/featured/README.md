@@ -115,3 +115,26 @@ node --test tests/*.test.mjs
 Open the generated HTML. Inspect the first and last frames and the moments just before and after each handoff. Look for overlapping text, clipped lines, implausible jumps, mismatched counts and misleading precision. Compare the held result with the source check.
 
 Finally test the homepage at 1280 and 390 pixels wide. Watch the full sequence, replay by hover and keyboard, scroll quickly past a panel, then enable reduced motion. Check that each card opens the intended finding, that the caption agrees with the full evidence and that an unavailable or corrected record disappears without blocking the other cards.
+
+## Export an animation to MP4
+
+Run the [video exporter](../../../scripts/export-video.mjs) from `web/` after `pnpm install --frozen-lockfile`. It uses Chromium, FFmpeg with libx264, the public finding API and the same fonts as the site. Override `CHROMIUM` (default `/usr/bin/chromium`), `FFMPEG` (default `ffmpeg`) or `PUBLIC_BASE_URL` if needed.
+
+```sh
+# Optional if FFmpeg is missing
+export FFMPEG="$(uv run --with imageio-ffmpeg python -c 'import imageio_ffmpeg as ff; print(ff.get_ffmpeg_exe())')"
+
+# Review final frames first. Omit IDs to export the entire curated set.
+node scripts/export-video.mjs --preview --out /tmp/audit-clips
+node scripts/export-video.mjs --mode isolated --out /tmp/audit-clips 3761 1043
+node scripts/export-video.mjs --mode integrated --out /tmp/audit-clips 3761
+```
+
+| Mode | Dimensions | Use |
+| --- | --- | --- |
+| `isolated` (default) | 1080 × 1350 | Standalone social clip with the masthead, severity, outcome, takeaway, full paper title, journal, year and finding URL. |
+| `integrated` | 1080 × 720 | Scene alone for a layout that already provides the study and finding context. |
+
+Both modes drive the same SVG through ten seconds at 30 fps. Each file name includes the mode. The exporter only writes local files. To add a clip, register the verified finding ID, PMCID, filename slug, scene, headline and takeaway in [Video.tsx](../../../scripts/Video.tsx). Use `Scene: 'pair'` for an aligned comparison registered in [PairedCrops](PairedCrops.tsx). Check the actual crops and the transition. Never mark up the images.
+
+The exporter reads current labels and paper metadata on each run. It stops on a changed paper identity, missing verification, retraction, expression of concern or unreviewed correction. Only add a correction note after checking the published notice and confirming the API marks the correction as a separate issue. Review the full title and takeaway at phone width, including the longest lines. Check the encoded video at the opening, during the animation and at the final hold before sharing.

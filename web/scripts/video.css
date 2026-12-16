@@ -1,0 +1,19 @@
+* { box-sizing: border-box }
+body { margin: 0; color: #21172a; background: #fffcf4; font: 20px/1.22 'DM Sans', sans-serif }
+article { height: 675px; padding: 0 24px 16px; background: #fcf9ee; display: flex; flex-direction: column }
+article > * { flex: none }
+header, strong, footer div { display: flex; align-items: center; gap: 6px }
+header { height: 61px; border-bottom: 2px solid }
+strong { margin-right: auto; font-size: 23px; letter-spacing: -1.3px; font-weight: 800 }
+strong svg { color: #e74a23; width: 31px; height: 31px }
+.tag { padding: 5px 9px; border-radius: 4px; background: #ece9df; font-weight: 700; font-size: 15px; letter-spacing: -.35px }
+.severity { background: #fae5df; color: #a72c17 }
+h1 { font-size: 31px; line-height: 1.1; letter-spacing: -1.35px; margin: 16px 0 13px }
+article main { background: #fffcf4; border: 1px solid #d8d3c9; border-radius: 7px; overflow: hidden }
+main svg { width: 100%; display: block }
+p { margin: 13px 0 14px; letter-spacing: -.55px; font-weight: 550; text-wrap: pretty }
+footer { border-top: 1px solid #bdb6ac; padding-top: 12px; margin-top: auto }
+footer div { justify-content: space-between; margin-bottom: 9px; font-size: 16px; letter-spacing: -.45px; white-space: nowrap }
+footer span { font: 500 14px 'IBM Plex Mono', monospace; color: #655c66 }
+cite { display: block; font: 450 21px/1.09 Newsreader, serif; text-wrap: pretty }
+small { display: block; font-size: 14px; margin-top: 4px; color: #655c66 }
