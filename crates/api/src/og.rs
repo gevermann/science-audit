@@ -746,27 +746,24 @@ fn home_card_svg(counts: Option<&AuditCounts>) -> String {
     };
     let papers = format_number(counts.total_papers);
     let critical = format_number(counts.confirmed_critical);
-    // Allow an extra comma and digit when the corpus passes a million.
-    let size = (1160 / papers.len()).min(880 / critical.len()).min(174);
+    // Keep the two rows aligned as the counts gain digits and commas.
+    let size = 111 * 7 / papers.len().max(critical.len()).max(7);
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
-  <rect width="1200" height="630" fill="#fcf9ee"/>
-  <g transform="translate(124 126) scale(2.5)">{mark}</g>
-  <g font-family="Liberation Sans, sans-serif" font-weight="700" fill="#21172a">
-    <text x="196" y="155" font-size="86" letter-spacing="-4">{SITE_NAME}</text>
-    <path d="M76 214H1124" stroke="#21172a" stroke-width="3"/>
-    <path d="M660 274V482" stroke="#c5bdb2" stroke-width="3"/>
-    <g text-anchor="middle">
-      <g font-family="Liberation Serif, serif" font-weight="400" font-size="{size}" letter-spacing="-6">
-        <text x="350" y="390">{papers}</text>
-        <text x="906" y="390" fill="#dc411c">{critical}</text>
-      </g>
-      <g font-size="48" letter-spacing="-1">
-        <text x="350" y="478">Papers audited</text>
-        <text x="906" y="478">Critical findings</text>
-      </g>
-    </g>
+ <rect width="1200" height="630" fill="#fcf9ee"/>
+ <g transform="translate(1208 310) scale(17)">{mark}</g>
+ <g font-family="Liberation Sans, sans-serif" font-weight="700" fill="#21172a">
+  <text x="64" y="163" font-size="125" letter-spacing="-7">{SITE_NAME}</text>
+  <path d="M72 216H830M72 365H830" stroke="#b8afa6" stroke-width="3"/>
+  <g font-family="Liberation Serif, serif" font-size="{size}" font-weight="400" letter-spacing="-5">
+    <text x="66" y="324">{papers}</text>
+    <text x="66" y="473" fill="#dc411c">{critical}</text>
   </g>
+  <g font-size="51" font-weight="400" letter-spacing="-1">
+    <text x="475" y="310">Papers audited</text>
+    <text x="475" y="459">Critical findings</text>
+  </g>
+ </g>
 </svg>"##
     )
 }
