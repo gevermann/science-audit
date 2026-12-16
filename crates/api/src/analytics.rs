@@ -1,7 +1,9 @@
-use crate::{Rpc, findings::severities};
+use crate::{ApiError, AppState, RawJson, findings::severities, json_response};
 use axum::{Json, extract::State};
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool};
+use sqlx::FromRow;
+use std::time::Duration;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,19 +137,48 @@ impl Selection {
     }
 }
 
-pub async fn concentration(
-    State(pool): State<PgPool>,
-    Json(request): Json<Selection>,
-) -> Rpc<Concentration> {
+pub async fn concentration_bytes(
+    state: &AppState,
+    request: Selection,
+) -> Result<Bytes, ApiError> {
     let exclude_legacy = request.exclude_legacy_cell_lines.unwrap_or(true);
     let levels = request.levels()?;
-    Ok(Json(
-        sqlx::query_as(include_str!("concentration.sql"))
-            .bind(levels)
-            .bind(exclude_legacy)
-            .fetch_one(&pool)
-            .await?,
-    ))
+    let cache_key = format!(
+        "rpc:analytics.concentration:{}:{}",
+        levels.join(","),
+        exclude_legacy
+    );
+    if let Some(hit) = state.cache.get(&cache_key) {
+        return Ok(hit);
+    }
+    let row: Concentration = sqlx::query_as(include_str!("concentration.sql"))
+        .bind(levels)
+        .bind(exclude_legacy)
+        .fetch_one(&state.pool)
+        .await?;
+    let bytes = Bytes::from(serde_json::to_vec(&row).unwrap_or_else(|_| b"{}".to_vec()));
+    state
+        .cache
+        .insert(cache_key, bytes.clone(), Duration::from_secs(120));
+    Ok(bytes)
+}
+
+pub async fn default_concentration_bytes(state: &AppState) -> Result<Bytes, ApiError> {
+    concentration_bytes(
+        state,
+        Selection {
+            severities: None,
+            exclude_legacy_cell_lines: Some(true),
+        },
+    )
+    .await
+}
+
+pub async fn concentration(
+    State(state): State<AppState>,
+    Json(request): Json<Selection>,
+) -> RawJson {
+    Ok(json_response(concentration_bytes(&state, request).await?))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -168,12 +199,23 @@ pub struct Facets {
     issue_types: Vec<OptionCount>,
 }
 
-pub async fn options(State(pool): State<PgPool>) -> Rpc<Facets> {
-    Ok(Json(
-        sqlx::query_as(include_str!("options.sql"))
-            .fetch_one(&pool)
-            .await?,
-    ))
+pub async fn options_bytes(state: &AppState) -> Result<Bytes, ApiError> {
+    const KEY: &str = "rpc:filters.options";
+    if let Some(hit) = state.cache.get(KEY) {
+        return Ok(hit);
+    }
+    let row: Facets = sqlx::query_as(include_str!("options.sql"))
+        .fetch_one(&state.pool)
+        .await?;
+    let bytes = Bytes::from(serde_json::to_vec(&row).unwrap_or_else(|_| b"{}".to_vec()));
+    state
+        .cache
+        .insert(KEY.to_owned(), bytes.clone(), Duration::from_secs(300));
+    Ok(bytes)
+}
+
+pub async fn options(State(state): State<AppState>) -> RawJson {
+    Ok(json_response(options_bytes(&state).await?))
 }
 
 #[cfg(test)]

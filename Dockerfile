@@ -13,7 +13,7 @@ COPY crates/ crates/
 RUN cargo build --release -p science-audit-api
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=api /src/target/release/science-audit-api /app/science-audit-api

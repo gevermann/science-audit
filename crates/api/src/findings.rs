@@ -1,20 +1,69 @@
-use crate::{ApiError, Rpc};
+use crate::{ApiError, AppState, RawJson, json_response};
 use axum::{Json, extract::State};
+use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use science_audit_core::{FindingListItem, PaperSummary};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, PgPool, Postgres, QueryBuilder};
+use std::time::Duration;
 
+// Omit the large p.impact_evidence JSONB blob on list/overview/sibling rows;
+// full impact_evidence is loaded on the parent paper object in findings.get / papers.get.
 const ITEMS: &str = "SELECT f.id, f.paper_id, p.title AS paper_title, p.doi AS paper_doi,
     p.journal_canonical, p.venue_tier, p.field_canonical, p.year, p.citations,
     p.is_on_pubpeer, p.pubpeer_url, p.pubpeer_comment_count, p.is_retracted, p.is_novel_discovery,
     p.impact_clinical, p.impact_industry, p.impact_academic, p.impact_public,
-    p.impact_score, p.impact_grade, p.impact_summary, p.impact_evidence, p.impact_graded_at,
+    p.impact_score, p.impact_grade, p.impact_summary, '{}'::jsonb AS impact_evidence, p.impact_graded_at,
     f.category_canonical, f.issue_type, f.conclusion_impact, f.effective_severity,
     f.effective_verdict, f.title, f.summary, f.lay_title, f.lay_summary, f.lay_what_happened,
     f.lay_why_it_matters, f.visual_proofs, f.has_visual_proof, f.created_at";
 const JOIN: &str = " FROM findings f JOIN papers p ON f.paper_id = p.pmcid";
+const IMPACT_SCORE: &str = "(
+    CASE f.effective_severity
+        WHEN 'critical' THEN 65.0
+        WHEN 'high' THEN 25.0
+        WHEN 'medium' THEN 10.0
+        WHEN 'low' THEN 4.0
+        ELSE 0.0
+    END
+    + CASE f.issue_type
+        WHEN 'synthetic_or_prng_data' THEN 16.0
+        WHEN 'cross_paper_image_reuse' THEN 10.0
+        WHEN 'unexplained_image_duplication' THEN 6.0
+        WHEN 'vector_or_data_duplication' THEN 6.0
+        WHEN 'impossible_statistics' THEN 3.0
+        ELSE 0.0
+    END
+    + CASE f.conclusion_impact
+        WHEN 'changes_or_invalidates_outcome' THEN 8.0
+        WHEN 'undermines_key_figure' THEN 4.0
+        ELSE 0.0
+    END
+    + COALESCE(p.impact_score, 0) * 0.45
+    + CASE
+        WHEN p.venue_tier = 'flagship'
+            OR p.journal_canonical IN (
+                'Nature','Science','Cell','The Lancet','NEJM','New England Journal of Medicine',
+                'JAMA','BMJ','The BMJ','Nature Medicine','Nature Biotechnology','Nature Immunology',
+                'Nature Methods','Nature Microbiology','Nature Aging','Nature Genetics','Nat Genet',
+                'Nature Cell Biology','Nature Neuroscience','Nature Structural & Molecular Biology',
+                'Nature Biomedical Engineering','Nature Nanotechnology','Cancer Cell','Cell Metabolism',
+                'Immunity','Neuron','The Lancet Oncology','Lancet Oncology',
+                'The Lancet Infectious Diseases','Lancet Infectious Diseases','Circulation',
+                'European Heart Journal','Journal of Hepatology','Gastroenterology','Gut','Hepatology'
+            ) THEN 20.0
+        WHEN p.venue_tier = 'leading_specialty'
+            OR p.journal_canonical IN ('Nature Communications','Nat Commun','Science Advances','PNAS','eLife')
+            THEN 14.0
+        ELSE 0.0
+    END
+    + LEAST(18.0, LN(1.0 + GREATEST(COALESCE(p.citations, 0), 0)) * 3.0)
+    + CASE WHEN p.is_novel_discovery THEN 10.0 ELSE 0.0 END
+    - CASE WHEN p.is_retracted THEN 15.0 ELSE 0.0 END
+    + CASE WHEN f.has_visual_proof THEN 2.0 ELSE 0.0 END
+    + CASE WHEN f.cross_model_verified THEN 3.0 ELSE 0.0 END
+)";
 const IMPACT: &str =
     " ORDER BY (f.effective_severity = 'critical') DESC, COALESCE(p.impact_score, 0) DESC,
     CASE f.effective_severity WHEN 'high' THEN 2
@@ -55,26 +104,53 @@ pub struct Overview {
     featured_findings: Vec<Item>,
 }
 
-pub async fn overview(State(pool): State<PgPool>) -> Rpc<Overview> {
-    let counts = sqlx::query_as::<_, Counts>(include_str!("overview.sql"))
-        .fetch_one(&pool)
-        .await?;
-    let featured_findings = sqlx::query_as(&format!(
-        "{ITEMS}{JOIN}
-        WHERE f.effective_verdict = 'confirmed' AND f.effective_severity = 'critical'
-        AND f.issue_type <> 'legacy_cell_line'
-        ORDER BY f.has_visual_proof DESC, p.impact_score DESC NULLS LAST,
-            p.is_novel_discovery DESC, p.citations DESC, f.id DESC LIMIT 6"
-    ))
-    .fetch_all(&pool)
-    .await?;
-    Ok(Json(Overview {
-        counts,
-        featured_findings,
-    }))
+pub async fn overview_bytes(state: &AppState) -> Result<Bytes, ApiError> {
+    const KEY: &str = "rpc:stats.overview";
+    if let Some(hit) = state.cache.get(KEY) {
+        return Ok(hit);
+    }
+    let counts_fut = sqlx::query_as::<_, Counts>(include_str!("overview.sql")).fetch_one(&state.pool);
+    let featured_sql = format!(
+        "SELECT * FROM (
+            SELECT DISTINCT ON (f.paper_id)
+                f.id, f.paper_id, p.title AS paper_title, p.doi AS paper_doi,
+                p.journal_canonical, p.venue_tier, p.field_canonical, p.year, p.citations,
+                p.is_on_pubpeer, p.pubpeer_url, p.pubpeer_comment_count, p.is_retracted, p.is_novel_discovery,
+                p.impact_clinical, p.impact_industry, p.impact_academic, p.impact_public,
+                p.impact_score, p.impact_grade, p.impact_summary, '{{}}'::jsonb AS impact_evidence, p.impact_graded_at,
+                f.category_canonical, f.issue_type, f.conclusion_impact, f.effective_severity,
+                f.effective_verdict, f.title, f.summary, f.lay_title, f.lay_summary, f.lay_what_happened,
+                f.lay_why_it_matters, f.visual_proofs, f.has_visual_proof, f.created_at,
+                {IMPACT_SCORE} AS _rank_score
+            {JOIN}
+            WHERE f.effective_verdict = 'confirmed'
+            AND f.effective_severity IN ('critical', 'high')
+            AND f.issue_type <> 'legacy_cell_line'
+            AND f.has_visual_proof
+            ORDER BY f.paper_id, {IMPACT_SCORE} DESC, f.id DESC
+        ) AS featured
+        ORDER BY _rank_score DESC, citations DESC, id DESC LIMIT 6"
+    );
+    let featured_fut = sqlx::query_as::<_, Item>(&featured_sql).fetch_all(&state.pool);
+    let (counts, featured_findings) = tokio::try_join!(counts_fut, featured_fut)?;
+    let bytes = Bytes::from(
+        serde_json::to_vec(&Overview {
+            counts,
+            featured_findings,
+        })
+        .unwrap_or_else(|_| b"{}".to_vec()),
+    );
+    state
+        .cache
+        .insert(KEY.to_owned(), bytes.clone(), Duration::from_secs(120));
+    Ok(bytes)
 }
 
-#[derive(Default, Deserialize)]
+pub async fn overview(State(state): State<AppState>) -> RawJson {
+    Ok(json_response(overview_bytes(&state).await?))
+}
+
+#[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Sort {
     #[default]
@@ -84,7 +160,7 @@ enum Sort {
     Newest,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Filters {
     page: Option<i64>,
@@ -194,44 +270,95 @@ impl Filters {
         }
         query
     }
+    fn list_query<'a>(&'a self, levels: &'a [String], page_size: i64, offset: i64) -> QueryBuilder<'a, Postgres> {
+        let inner_select = format!(
+            "SELECT * FROM (SELECT DISTINCT ON (f.paper_id) \
+            f.id, f.paper_id, p.title AS paper_title, p.doi AS paper_doi, \
+            p.journal_canonical, p.venue_tier, p.field_canonical, p.year, p.citations, \
+            p.is_on_pubpeer, p.pubpeer_url, p.pubpeer_comment_count, p.is_retracted, p.is_novel_discovery, \
+            p.impact_clinical, p.impact_industry, p.impact_academic, p.impact_public, \
+            p.impact_score, p.impact_grade, p.impact_summary, '{{}}'::jsonb AS impact_evidence, p.impact_graded_at, \
+            f.category_canonical, f.issue_type, f.conclusion_impact, f.effective_severity, \
+            f.effective_verdict, f.title, f.summary, f.lay_title, f.lay_summary, f.lay_what_happened, \
+            f.lay_why_it_matters, f.visual_proofs, f.has_visual_proof, f.created_at, \
+            {IMPACT_SCORE} AS _rank_score"
+        );
+        let mut query = self.query(&inner_select, levels);
+        match self.sort {
+            Sort::Newest => {
+                query.push(" ORDER BY f.paper_id, f.created_at DESC, f.id DESC");
+            }
+            _ => {
+                query
+                    .push(" ORDER BY f.paper_id, ")
+                    .push(IMPACT_SCORE)
+                    .push(" DESC, f.id DESC");
+            }
+        }
+        let outer_order = match self.sort {
+            Sort::Impact => " ORDER BY _rank_score DESC, citations DESC, id DESC",
+            Sort::RealWorldImpact => {
+                " ORDER BY impact_score DESC NULLS LAST, _rank_score DESC, citations DESC, id DESC"
+            }
+            Sort::Citations => " ORDER BY citations DESC, _rank_score DESC, id DESC",
+            Sort::Newest => " ORDER BY created_at DESC, id DESC",
+        };
+        query
+            .push(") AS deduped")
+            .push(outer_order)
+            .push(" LIMIT ")
+            .push_bind(page_size)
+            .push(" OFFSET ")
+            .push_bind(offset);
+        query
+    }
 }
 
-pub async fn list(State(pool): State<PgPool>, Json(mut filters): Json<Filters>) -> Rpc<Page> {
+pub async fn list_bytes(state: &AppState, mut filters: Filters) -> Result<Bytes, ApiError> {
     let levels = severities(
         filters.severities.take(),
         filters.include_author_diagnostics,
     )?;
     let (page, page_size, offset) = filters.pagination();
-    let total: i64 = filters
-        .query("SELECT count(*)", &levels)
-        .build_query_scalar()
-        .fetch_one(&pool)
-        .await?;
-    let order = match filters.sort {
-        Sort::Impact => IMPACT,
-        Sort::RealWorldImpact => {
-            " ORDER BY p.impact_score DESC NULLS LAST, p.citations DESC, f.id DESC"
-        }
-        Sort::Citations => " ORDER BY p.citations DESC, f.id DESC",
-        Sort::Newest => " ORDER BY f.created_at DESC, f.id DESC",
-    };
-    let items = filters
-        .query(ITEMS, &levels)
-        .push(order)
-        .push(" LIMIT ")
-        .push_bind(page_size)
-        .push(" OFFSET ")
-        .push_bind(offset)
-        .build_query_as()
-        .fetch_all(&pool)
-        .await?;
-    Ok(Json(Page {
-        items,
-        total,
+    let cache_key = format!(
+        "rpc:findings.list:v2:{}:{}:{}:{}:{}",
         page,
         page_size,
-        total_pages: total / page_size + i64::from(total % page_size != 0),
-    }))
+        levels.join(","),
+        serde_json::to_string(&filters).unwrap_or_default(),
+        filters.exclude_legacy_cell_lines.unwrap_or(true)
+    );
+    if let Some(hit) = state.cache.get(&cache_key) {
+        return Ok(hit);
+    }
+    let mut count_q = filters.query("SELECT count(DISTINCT f.paper_id)", &levels);
+    let mut items_q = filters.list_query(&levels, page_size, offset);
+    let (total, items): (i64, Vec<Item>) = tokio::try_join!(
+        count_q.build_query_scalar().fetch_one(&state.pool),
+        items_q.build_query_as().fetch_all(&state.pool),
+    )?;
+    let bytes = Bytes::from(
+        serde_json::to_vec(&Page {
+            items,
+            total,
+            page,
+            page_size,
+            total_pages: total / page_size + i64::from(total % page_size != 0),
+        })
+        .unwrap_or_else(|_| b"{}".to_vec()),
+    );
+    state
+        .cache
+        .insert(cache_key, bytes.clone(), Duration::from_secs(60));
+    Ok(bytes)
+}
+
+pub async fn default_list_bytes(state: &AppState) -> Result<Bytes, ApiError> {
+    list_bytes(state, Filters::default()).await
+}
+
+pub async fn list(State(state): State<AppState>, Json(filters): Json<Filters>) -> RawJson {
+    Ok(json_response(list_bytes(&state, filters).await?))
 }
 
 #[derive(Serialize, FromRow)]
@@ -319,28 +446,49 @@ async fn related(
     .await
 }
 
-pub async fn detail(
-    State(pool): State<PgPool>,
-    Json(FindingId { id }): Json<FindingId>,
-) -> Rpc<Detail> {
-    let finding: Finding = sqlx::query_as(&format!("{ITEMS}, f.auditor_agent, f.category_raw, f.initial_severity,
+pub async fn detail_bytes(state: &AppState, id: i64) -> Result<Bytes, ApiError> {
+    let cache_key = format!("rpc:findings.get:{id}");
+    if let Some(hit) = state.cache.get(&cache_key) {
+        return Ok(hit);
+    }
+    let finding: Finding = sqlx::query_as(&format!(
+        "{ITEMS}, f.auditor_agent, f.category_raw, f.initial_severity,
         f.initial_confidence, f.evidence_json, f.verification_script, f.verification_output,
-        f.verification_sha256, f.cross_model_verified, f.vlm_visual_verified, f.updated_at{JOIN} WHERE f.id = $1"))
-        .bind(id).fetch_one(&pool).await?;
-    let pmcid = &finding.item.finding.paper_id;
-    let paper = parent(&pool, pmcid).await?;
-    let sibling_findings = related(&pool, pmcid, Some(id)).await?;
-    let reviews =
-        sqlx::query_as("SELECT * FROM reviews WHERE finding_id = $1 ORDER BY created_at, id")
-            .bind(id)
-            .fetch_all(&pool)
-            .await?;
-    Ok(Json(Detail {
-        finding,
-        paper,
-        reviews,
-        sibling_findings,
-    }))
+        f.verification_sha256, f.cross_model_verified, f.vlm_visual_verified, f.updated_at{JOIN} WHERE f.id = $1"
+    ))
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+    let pmcid = finding.item.finding.paper_id.clone();
+    let (paper, sibling_findings, reviews) = tokio::try_join!(
+        parent(&state.pool, &pmcid),
+        related(&state.pool, &pmcid, Some(id)),
+        sqlx::query_as::<_, Review>(
+            "SELECT * FROM reviews WHERE finding_id = $1 ORDER BY created_at, id"
+        )
+        .bind(id)
+        .fetch_all(&state.pool),
+    )?;
+    let bytes = Bytes::from(
+        serde_json::to_vec(&Detail {
+            finding,
+            paper,
+            reviews,
+            sibling_findings,
+        })
+        .unwrap_or_else(|_| b"{}".to_vec()),
+    );
+    state
+        .cache
+        .insert(cache_key, bytes.clone(), Duration::from_secs(120));
+    Ok(bytes)
+}
+
+pub async fn detail(
+    State(state): State<AppState>,
+    Json(FindingId { id }): Json<FindingId>,
+) -> RawJson {
+    Ok(json_response(detail_bytes(&state, id).await?))
 }
 
 #[derive(Serialize)]
@@ -351,24 +499,41 @@ pub struct Dossier {
     inconsequential_findings: Vec<Item>,
 }
 
-pub async fn paper(
-    State(pool): State<PgPool>,
-    Json(PaperId { pmcid }): Json<PaperId>,
-) -> Rpc<Dossier> {
-    let paper = parent(&pool, &pmcid).await?;
-    let (headline_findings, remaining): (Vec<_>, Vec<_>) = related(&pool, &pmcid, None)
-        .await?
+pub async fn paper_bytes(state: &AppState, pmcid: &str) -> Result<Bytes, ApiError> {
+    let cache_key = format!("rpc:papers.get:{pmcid}");
+    if let Some(hit) = state.cache.get(&cache_key) {
+        return Ok(hit);
+    }
+    let (paper, all_related) = tokio::try_join!(
+        parent(&state.pool, pmcid),
+        related(&state.pool, pmcid, None),
+    )?;
+    let (headline_findings, remaining): (Vec<_>, Vec<_>) = all_related
         .into_iter()
         .partition(|i| matches!(i.finding.effective_severity.as_str(), "critical" | "high"));
     let (author_diagnostics, inconsequential_findings) = remaining
         .into_iter()
         .partition(|i| matches!(i.finding.effective_severity.as_str(), "medium" | "low"));
-    Ok(Json(Dossier {
-        paper,
-        headline_findings,
-        author_diagnostics,
-        inconsequential_findings,
-    }))
+    let bytes = Bytes::from(
+        serde_json::to_vec(&Dossier {
+            paper,
+            headline_findings,
+            author_diagnostics,
+            inconsequential_findings,
+        })
+        .unwrap_or_else(|_| b"{}".to_vec()),
+    );
+    state
+        .cache
+        .insert(cache_key, bytes.clone(), Duration::from_secs(120));
+    Ok(bytes)
+}
+
+pub async fn paper(
+    State(state): State<AppState>,
+    Json(PaperId { pmcid }): Json<PaperId>,
+) -> RawJson {
+    Ok(json_response(paper_bytes(&state, &pmcid).await?))
 }
 
 #[cfg(test)]
@@ -435,5 +600,19 @@ mod tests {
                 && sql.contains("AND p.is_novel_discovery")
         );
         assert!(!sql.contains("DROP") && !sql.contains("unsafe"));
+    }
+
+    #[test]
+    fn list_deduplicates_one_finding_per_paper_and_ranks_by_composite_score() {
+        let filters = Filters::default();
+        let levels = severities(None, false).unwrap();
+        let count_sql = filters.query("SELECT count(DISTINCT f.paper_id)", &levels);
+        assert!(count_sql.sql().contains("count(DISTINCT f.paper_id)"));
+        let list_sql = filters.list_query(&levels, 20, 0);
+        let sql = list_sql.sql();
+        assert!(sql.contains("SELECT DISTINCT ON (f.paper_id)"));
+        assert!(sql.contains("changes_or_invalidates_outcome"));
+        assert!(sql.contains("synthetic_or_prng_data"));
+        assert!(sql.contains("ORDER BY _rank_score DESC, citations DESC, id DESC"));
     }
 }
