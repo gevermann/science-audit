@@ -1,6 +1,6 @@
 import { ArrowUpRight, ZoomIn, X, Minus, Plus, Expand } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { ForesightLink } from './components/ForesightLink'
 import { ImpactPreview } from './components/ImpactBadge'
 import type { Item, Proof } from './api'
 
@@ -122,14 +122,14 @@ export function Card({ item: f }: { item: Item }) {
       <div className="min-w-0 flex-1">
         <Badges item={f} />
         <h3>
-          <Link to={'/finding/' + f.id}>
+          <ForesightLink to={'/finding/' + f.id}>
             {title(f)} <ArrowUpRight size={20} />
-          </Link>
+          </ForesightLink>
         </h3>
         <p className="line-clamp-2">{summary(f)}</p>
         <ImpactPreview paper={f} />
         <div className="meta">
-          <Link to={'/paper/' + f.paper_id}>{f.journal_canonical || f.paper_id}</Link>
+          <ForesightLink to={'/paper/' + f.paper_id}>{f.journal_canonical || f.paper_id}</ForesightLink>
           <Tier value={f.venue_tier} />
           {f.year && <span>{f.year}</span>}
           <span>{number(f.citations)} citations</span>

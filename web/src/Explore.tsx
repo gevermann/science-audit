@@ -1,6 +1,7 @@
 import { ImpactBadge, ImpactMeters, ImpactScore } from './components/ImpactBadge'
+import { ForesightLink } from './components/ForesightLink'
+import { ExploreSkeleton } from './components/Skeletons'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
 import { ArrowUpRight } from 'lucide-react'
 import { useRpc, type Analytics } from './api'
 import { number, label, Status, Tier } from './common'
@@ -39,7 +40,7 @@ function ImpactOverview({ data }: { data: Analytics }) {
   const max = Math.max(1, ...grades.map((g) => g.papers))
   const leaders = data.top_real_world_impact_papers.filter((p) => p.impact_score != null)
   const rows = leaders.map((paper, index) => (
-    <Link className="impact-leader" key={paper.pmcid} to={'/paper/' + paper.pmcid}>
+    <ForesightLink className="impact-leader" key={paper.pmcid} to={'/paper/' + paper.pmcid}>
       <span className="font-mono text-sm">{String(index + 1).padStart(2, '0')}</span>
       <div>
         <strong>{paper.title || paper.pmcid} <ArrowUpRight size={14} className="inline" /></strong>
@@ -50,13 +51,13 @@ function ImpactOverview({ data }: { data: Analytics }) {
         </p>
       </div>
       <ImpactScore paper={paper} />
-    </Link>
+    </ForesightLink>
   ))
   return (
     <section className="chart">
-      <h2>Real-World Impact × Verified Errors</h2>
+      <h2>Paper Influence × Verified Errors</h2>
       <p className="sub">
-        Each paper counts once. Grades measure the paper’s reach, from S (highest) to D.
+        Each paper counts once. Grades measure how widely cited and used the paper is, from S (highest) to D.
         The four scores are averages out of 10. A dash means there’s no score available.
       </p>
       <div className="impact-distribution">
@@ -83,8 +84,8 @@ function ImpactOverview({ data }: { data: Analytics }) {
           </div>
         ))}
       </div>
-      <h3>Highest Real-World Impact Audited Papers</h3>
-      <p className="sub">Papers with a confirmed critical or high finding, ranked by impact score.</p>
+      <h3>Most Influential Audited Papers</h3>
+      <p className="sub">Papers with a confirmed critical or high finding, ranked by paper reach and influence.</p>
       {rows.length ? rows.slice(0, 4) : <p className="mt-4">No scored papers in this selection yet.</p>}
       {rows.length > 4 && (
         <details>
@@ -129,7 +130,7 @@ function Charts({ data: d, all }: { data: Analytics; all: boolean }) {
           <span>Citations</span>
         </div>
         {d.by_field.map((f) => (
-          <Link key={f.field} className="chartrow" to={link('field', f.field)}>
+          <ForesightLink key={f.field} className="chartrow" to={link('field', f.field)}>
             <strong>
               {label(f.field)} <ArrowUpRight size={14} />
             </strong>
@@ -146,7 +147,7 @@ function Charts({ data: d, all }: { data: Analytics; all: boolean }) {
             </div>
             <span>{number(f.papers)}</span>
             <span>{number(f.total_citations)}</span>
-          </Link>
+          </ForesightLink>
         ))}
       </section>
       <section className="chart journals">
@@ -161,7 +162,7 @@ function Charts({ data: d, all }: { data: Analytics; all: boolean }) {
           <span>Citations</span>
         </div>
         {d.by_journal.map((j) => (
-          <Link className="chartrow" key={j.journal} to={link('journal', j.journal)}>
+          <ForesightLink className="chartrow" key={j.journal} to={link('journal', j.journal)}>
             <strong>
               {j.journal} <ArrowUpRight size={14} />
             </strong>
@@ -170,7 +171,7 @@ function Charts({ data: d, all }: { data: Analytics; all: boolean }) {
             </div>
             <span>{number(j.papers)}</span>
             <span>{number(j.total_citations)}</span>
-          </Link>
+          </ForesightLink>
         ))}
       </section>
       <div className="breakdowns">
@@ -212,10 +213,14 @@ function Charts({ data: d, all }: { data: Analytics; all: boolean }) {
 }
 export function Explore() {
   const [all, setAll] = useState(false)
-  const { data, error } = useRpc('analytics.concentration', {
-    severities: all ? ['critical', 'high', 'medium', 'low'] : undefined,
-    exclude_legacy_cell_lines: !all,
-  })
+  const { data, error, isFetching } = useRpc(
+    'analytics.concentration',
+    {
+      severities: all ? ['critical', 'high', 'medium', 'low'] : undefined,
+      exclude_legacy_cell_lines: !all,
+    },
+    { keepPreviousData: true },
+  )
   return (
     <div className="inner">
       <span className="kicker">Concentration explorer</span>
@@ -232,7 +237,15 @@ export function Explore() {
           All findings
         </button>
       </div>
-      {data ? <Charts data={data} all={all} /> : <Status error={error} />}
+      {error ? (
+        <Status error={error} />
+      ) : data ? (
+        <div className={isFetching ? 'feed-updating' : undefined}>
+          <Charts data={data} all={all} />
+        </div>
+      ) : (
+        <ExploreSkeleton />
+      )}
     </div>
   )
 }

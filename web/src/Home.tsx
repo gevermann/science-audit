@@ -13,8 +13,10 @@ import {
   FileWarning,
 } from 'lucide-react'
 import { ImpactPreview } from './components/ImpactBadge'
+import { ForesightLink } from './components/ForesightLink'
+import { FeedSkeleton } from './components/Skeletons'
 import { useRef } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { useRpc, type Overview, type Result, type Filters, type Facet, type Item } from './api'
 import { number, title, label, Status, Card, ProofImage } from './common'
 
@@ -58,7 +60,13 @@ function Hero({ overview }: { overview: Result<Overview> }) {
         {metrics.map(([value, name, desc, color, Icon]) => (
           <div key={name} className={color}>
             <div className="flex items-center justify-between">
-              <strong>{value === undefined ? '—' : number(value)}</strong>
+              <strong>
+                {value === undefined ? (
+                  <span className="skel skel-metric" aria-label="Loading" />
+                ) : (
+                  number(value)
+                )}
+              </strong>
               <Icon size={23} />
             </div>
             <b>{name}</b>
@@ -104,7 +112,7 @@ function Spotlight({ items }: { items: Item[] }) {
               <span>Critical</span> · {f.journal_canonical} {f.year}
             </div>
             <h3>
-              <Link to={'/finding/' + f.id}>{title(f)}</Link>
+              <ForesightLink to={'/finding/' + f.id}>{title(f)}</ForesightLink>
             </h3>
             <ImpactPreview paper={f} />
           </article>
@@ -166,7 +174,7 @@ function Feed({ overview }: { overview?: Overview }) {
     journals: array('journal'),
     issue_types: array('issue'),
   }
-  const { data, error } = useRpc('findings.list', request)
+  const { data, error, isFetching } = useRpc('findings.list', request, { keepPreviousData: true })
   const facets = useRpc('filters.options', {})
   const change = (key: string, value: string) => {
     const next = new URLSearchParams(params)
@@ -193,9 +201,9 @@ function Feed({ overview }: { overview?: Overview }) {
     <section id="findings">
       <div className="heading">
         <h2>Verified findings</h2>
-        <Link className="text-link" to="/explore">
+        <ForesightLink className="text-link" to="/explore">
           <ChartNoAxesCombined size={17} /> Explore patterns
-        </Link>
+        </ForesightLink>
       </div>
       <div className="controls">
         <form
@@ -277,23 +285,25 @@ function Feed({ overview }: { overview?: Overview }) {
               ' verified findings'
             : data
               ? 'No results'
-              : 'Loading…'}
+              : <span className="skel skel-line-sm inline-block align-middle" style={{ width: '180px' }} />}
         </span>
         <label className="select">
           Sort
           <select value={request.sort} onChange={(e) => change('sort', e.target.value)}>
             <option value="impact">Severity &amp; impact</option>
-            <option value="real_world_impact">Real-World Impact</option>
+            <option value="real_world_impact">Paper influence</option>
             <option value="citations">Most cited</option>
             <option value="newest">Newest</option>
           </select>
           <ChevronDown size={15} />
         </label>
       </div>
-      {!data ? (
+      {error ? (
         <Status error={error} />
+      ) : !data ? (
+        <FeedSkeleton count={6} />
       ) : (
-        <>
+        <div className={isFetching ? 'feed-updating' : undefined}>
           {data.items.length === 0 && (
             <div className="status">
               No findings on this page.{' '}
@@ -332,7 +342,7 @@ function Feed({ overview }: { overview?: Overview }) {
               </button>
             </nav>
           )}
-        </>
+        </div>
       )}
     </section>
   )

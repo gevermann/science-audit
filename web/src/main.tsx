@@ -1,16 +1,25 @@
+import { lazy, Suspense, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
-import { useEffect } from 'react'
-import { useRpc } from './api'
+import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { registerRouteChunk, useRpc } from './api'
 import { number } from './common'
 import { Home } from './Home'
-import { Explore } from './Explore'
 import { FindingDetail, PaperDetail, Methodology } from './Details'
+import { ForesightLink, ForesightNavLink, initForesight } from './components/ForesightLink'
+import { ExploreSkeleton } from './components/Skeletons'
 import './style.css'
+
+const loadExplore = () => import('./Explore').then((m) => ({ default: m.Explore }))
+const Explore = lazy(loadExplore)
+registerRouteChunk('/explore', () => {
+  void loadExplore()
+})
+
+initForesight()
 
 function Brand() {
   return (
-    <Link className="brand" to="/">
+    <ForesightLink className="brand" to="/">
       <svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true">
         {Array.from({ length: 12 }, (_, i) => (
           <path
@@ -22,7 +31,7 @@ function Brand() {
         ))}
       </svg>
       Science Audit
-    </Link>
+    </ForesightLink>
   )
 }
 
@@ -31,6 +40,9 @@ function App() {
   const { pathname, hash } = useLocation()
   useEffect(() => {
     window.scrollTo(0, 0)
+    if (pathname === '/') document.title = 'Science Audit — Reproducible Checks of Published Research'
+    else if (pathname === '/explore') document.title = 'Where Bad Science Concentrates — Science Audit'
+    else if (pathname === '/methodology') document.title = 'Methodology — Science Audit'
   }, [pathname])
   useEffect(() => {
     if (hash === '#findings') document.getElementById('findings')?.scrollIntoView()
@@ -41,9 +53,9 @@ function App() {
         <div className="wrap mast">
           <Brand />
           <nav>
-            <NavLink to="/">Findings</NavLink>
-            <NavLink to="/explore">Where It Concentrates</NavLink>
-            <NavLink to="/methodology">Methodology</NavLink>
+            <ForesightNavLink to="/">Findings</ForesightNavLink>
+            <ForesightNavLink to="/explore">Where It Concentrates</ForesightNavLink>
+            <ForesightNavLink to="/methodology">Methodology</ForesightNavLink>
           </nav>
           {overview.data && (
             <span className="live">
@@ -56,7 +68,20 @@ function App() {
       <main className="wrap">
         <Routes>
           <Route path="/" element={<Home overview={overview} />} />
-          <Route path="/explore" element={<Explore />} />
+          <Route
+            path="/explore"
+            element={
+              <Suspense
+                fallback={
+                  <div className="inner">
+                    <ExploreSkeleton />
+                  </div>
+                }
+              >
+                <Explore />
+              </Suspense>
+            }
+          />
           <Route path="/methodology" element={<Methodology />} />
           <Route path="/finding/:id" element={<FindingDetail />} />
           <Route path="/paper/:pmcid" element={<PaperDetail />} />
@@ -64,7 +89,7 @@ function App() {
             path="*"
             element={
               <div className="status">
-                Page not found. <Link to="/">View findings</Link>
+                Page not found. <ForesightLink to="/">View findings</ForesightLink>
               </div>
             }
           />
@@ -72,7 +97,7 @@ function App() {
       </main>
       <footer className="wrap flex flex-wrap items-center gap-5 justify-between">
         <Brand />
-        <Link to="/methodology">How we verify findings ↗</Link>
+        <ForesightLink to="/methodology">How we verify findings ↗</ForesightLink>
       </footer>
     </>
   )
