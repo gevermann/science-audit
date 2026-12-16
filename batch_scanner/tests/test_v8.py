@@ -397,3 +397,68 @@ def test_chain_excludes_out_of_range_centers_and_grids(tmp_path):
     assert hit["groups"][2]["seed"] == 44
     assert v8._grid(np.geomspace(0.01, 100, 10))
     assert v8._grid(np.arange(6, dtype=float))
+
+
+def test_v81_dedup_identical_workbooks(tmp_path):
+    """Byte-identical NIHMS vs publisher workbooks must not produce cross-book clone hits."""
+    a = tmp_path / "0-nihms-supp.xlsx"
+    b = tmp_path / "pub0-springer-supp.xlsx"
+    rng = np.random.default_rng(77)
+    vals = (rng.normal(50.0, 12.0, size=25)).round(4).tolist()
+    _book(a, Sheet1={"Measurement": vals})
+    b.write_bytes(a.read_bytes())
+    hits = [h for h in sdf.scan_paper([a, b]) if h["rule"] == "offset_clone_splice"]
+    assert hits == []
+
+
+def test_v81_lattice_rejects_float32_percentages(tmp_path):
+    """Float32 fractions multiplied by 100 (e.g. coverage %) must not fire unseeded_lattice_2m32."""
+    rng = np.random.default_rng(99)
+    fracs = rng.uniform(0.01, 0.99, size=40).astype(np.float32).astype(float)
+    pcts = fracs * 100.0
+    col = v8.Column("book.xlsx", ["Sheet1", "A", "Coverage (95%)"], list(range(2, 42)), pcts, v8._precision(pcts))
+    assert v8._lattice(col) is None
+
+
+def test_v81_volatile_rand_ignores_xvalue_jitter(tmp_path):
+    """Horizontal scatter-plot jitter formulas under Xvalue/jitter headers are suppressed."""
+    path = tmp_path / "jitter.xlsx"
+    _book(
+        path,
+        Figure1={
+            "Xvalue": ["=0.68+RAND()/10"] * 19,
+            "Signal": [float(i) * 1.37 for i in range(1, 20)],
+        },
+    )
+    hits = [h for h in sdf.scan_paper([path]) if h["rule"] == "volatile_rand_formula"]
+    assert hits == []
+
+
+def test_v82_chained_prng_rejects_repeated_schedules_and_shifted_copies(tmp_path):
+    """Repeated monotonic schedules or constant-shifted copies must not chain under reseeded layout."""
+    # Exact monotonic sampling schedule that previously matched seed 290 across 6 copies (#53950).
+    sched = [0.0, 1.0, 3.0, 5.0, 7.0, 9.0]
+    p1 = _book(tmp_path / "schedule.xlsx", Data={f"Day {i}": sched for i in range(6)})
+    assert not _hits(p1, "chained_short_group_prng")
+
+    # Constant-shifted copies of a single PRNG draw must not chain under reseeded layout (#54645).
+    base = np.round(10.0 + 3.0 * np.random.default_rng(42).normal(size=6), 3)
+    p2 = _book(tmp_path / "shifted.xlsx", Data={f"Host {i}": (base + 2.5 * i).tolist() for i in range(6)})
+    assert not _hits(p2, "chained_short_group_prng")
+
+
+def test_v82_lattice_rejects_excel_rounded_float32_pct_and_midpoints(tmp_path):
+    """15-digit Excel-serialized float32 percentages and float32 midpoints must not fire unseeded_lattice_2m32."""
+    rng = np.random.default_rng(2026)
+    fracs = rng.uniform(0.05, 0.95, size=50).astype(np.float32).astype(float)
+    pcts = np.array([float(f"{v * 100.0:.15g}") for v in fracs], dtype=float)
+    col_pct = v8.Column("cov.xlsx", ["Supp", "D", "%Cov"], list(range(2, 52)), pcts, v8._precision(pcts))
+    assert v8._lattice(col_pct) is None
+
+    # Adjacent float32 midpoints (e.g. bootstrap/median of even-sized float32 sample, #53475/#54689).
+    f1 = rng.uniform(0.5, 0.99, size=50).astype(np.float32)
+    f2 = np.nextafter(f1, np.float32(1.0))
+    mids = 0.5 * (f1.astype(float) + f2.astype(float))
+    col_mid = v8.Column("boot.xlsx", ["Supp", "B", "CI_low"], list(range(2, 52)), mids, v8._precision(mids))
+    assert v8._lattice(col_mid) is None
+
