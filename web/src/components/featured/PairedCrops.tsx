@@ -1,5 +1,22 @@
 import type { ImageCompareData } from '../ImageComparator'
 
+export const pairedCropsCatalog: Record<number, string> = {
+  3968: 'PMC10778290',
+  3777: 'PMC7732843',
+  3778: 'PMC6441020',
+  3779: 'PMC6794326',
+  4051: 'PMC5118546',
+  3323: 'PMC4860133',
+  3342: 'PMC6568171',
+  3382: 'PMC5862886',
+  2191: 'PMC5405470',
+  3272: 'PMC5803194',
+  3226: 'PMC5871851',
+  1147: 'PMC5504657',
+  2944: 'PMC7381747',
+  3355: 'PMC4159424',
+}
+
 // The two sources are the same unannotated crops shown on the detail page.
 // Only fade between views that have already been aligned for comparison.
 const pairs: Record<number, [string, string, boolean]> = {

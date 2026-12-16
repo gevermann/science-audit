@@ -1,6 +1,23 @@
 import { useId } from 'react'
 import { sensor, survival } from './SourceRows'
 
+export const averagesCatalog: Record<number, string> = {
+  3454: 'PMC8169200',
+  3853: 'PMC6368552',
+  3297: 'PMC6728375',
+  3267: 'PMC8131593',
+  3462: 'PMC11286534',
+  1347: 'PMC7611962',
+  3363: 'PMC10382535',
+  3854: 'PMC6754459',
+  3762: 'PMC11186790',
+  4130: 'PMC9588060',
+  3274: 'PMC6940392',
+  3916: 'PMC6277446',
+  3807: 'PMC6702226',
+  3808: 'PMC7052193',
+}
+
 // Each example is from the finding's original source workbook. The entire
 // panel's result is stated separately from the selected row's comparison.
 type Midpoint = {

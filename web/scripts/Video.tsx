@@ -3,6 +3,7 @@ import type { Methods } from '../src/api'
 import { label } from '../src/labels'
 import { Mark } from '../src/components/Mark'
 import { Tag } from '../src/components/Tag'
+import { catalog } from '../src/components/featured/ListScene'
 import { Averages } from '../src/components/featured/Averages'
 import { Formula } from '../src/components/featured/Formula'
 import { Midpoint } from '../src/components/featured/Midpoint'
@@ -17,6 +18,7 @@ type Clip = {
   slug: string
   headline: string
   takeaway: string
+  auto?: true
   correction?: string
   Scene: ComponentType<{ id: number; progress: number }> | 'pair'
 }
@@ -55,10 +57,47 @@ export const clips: Clip[] = [
   },
 ]
 
+type Evidence = {
+  reader_brief?: { plain_summary?: string; correction_note?: string; correction_status?: string }
+}
+
+function shorten(text: string, limit: number) {
+  const clean = text.trim().replace(/\s+/g, ' ')
+  if (clean.length <= limit) return clean
+  const cut = clean.slice(0, limit - 1)
+  return (cut.replace(/\s+\S*$/, '') || cut) + '…'
+}
+
+export function buildAutoClip(source: Source): Clip {
+  const { finding, paper } = source
+  const { id } = finding
+  const entry = catalog[id]
+  if (!entry) throw new Error('Unregistered finding ' + id)
+  if (entry[0] !== paper.pmcid) throw new Error('Recheck registered paper for ' + id)
+  const brief = (finding.evidence_json as Evidence | null)?.reader_brief
+  // The live detail endpoint currently provides lay_summary.
+  const { lay_what_was_found } = finding as Source['finding'] & { lay_what_was_found?: string }
+  const headline = finding.lay_title?.trim() || finding.title
+  const takeaway = brief?.plain_summary?.trim() || lay_what_was_found?.trim() ||
+    finding.lay_summary?.trim() || finding.summary
+  if (!headline?.trim() || !takeaway?.trim()) throw new Error('Missing copy for ' + id)
+  const clip: Clip = {
+    id, pmcid: paper.pmcid, Scene: entry[1], slug: 'finding-' + id, auto: true,
+    headline: shorten(headline, 82),
+    takeaway: shorten(takeaway, 165),
+    correction: paper.has_correction
+      ? shorten(brief?.correction_note?.trim() || 'Correction covers separate issue', 64)
+      : undefined,
+  }
+  validate(clip, source)
+  return clip
+}
+
 export function validate(clip: Clip, { finding: f, paper }: Source) {
-  const evidence = f.evidence_json as { reader_brief?: { correction_status?: string } }
+  const evidence = f.evidence_json as Evidence | null
   if (clip.id !== f.id || clip.pmcid !== paper.pmcid || f.paper_id !== paper.pmcid ||
       f.effective_verdict !== 'confirmed' || !f.cross_model_verified ||
+      (clip.Scene === 'pair' && (!f.image_compare?.panel_a_url || !f.image_compare.panel_b_url)) ||
       paper.is_retracted || paper.has_expression_of_concern ||
       !paper.title || !paper.year || !f.conclusion_impact || !f.effective_severity ||
       !!paper.has_correction !== !!clip.correction ||
@@ -88,7 +127,7 @@ export function Layout({ clip, source, mode, link }: {
   const journal = paper.journal_canonical || paper.journal_raw
   if (!journal) throw new Error('Missing journal for ' + clip.id)
   return (
-    <article>
+    <article className={clip.auto ? 'auto' : undefined}>
       <header>
         <strong><Mark />Audit Science</strong>
         <Tag className="severity">{label(finding.effective_severity)}</Tag>

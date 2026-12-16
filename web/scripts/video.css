@@ -17,3 +17,16 @@ footer div { justify-content: space-between; margin-bottom: 9px; font-size: 16px
 footer span { font: 500 14px 'IBM Plex Mono', monospace; color: #655c66 }
 cite { display: block; font: 450 21px/1.09 Newsreader, serif; text-wrap: pretty }
 small { display: block; font-size: 14px; margin-top: 4px; color: #655c66 }
+
+/* Reserve the scene and notice space even for unusually long API copy. */
+.auto header { height: 54px }
+.auto h1, .auto p, .auto cite {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  overflow: hidden; overflow-wrap: anywhere;
+}
+.auto h1 { margin: 10px 0; font-size: 26px; line-height: 28px; -webkit-line-clamp: 2 }
+.auto p { margin: 9px 0; font-size: 18px; line-height: 21px }
+.auto cite { font-size: 18px; line-height: 19px }
+.auto footer { padding-top: 8px }
+.auto footer div { margin-bottom: 6px }
+.auto footer b, .auto small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }

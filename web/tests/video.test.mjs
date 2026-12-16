@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { runnerImport } from 'vite'
 
-const { module: { clips, Frame, Layout, validate } } = await runnerImport('./scripts/Video.tsx')
+const { module: { buildAutoClip, clips, Frame, Layout, validate } } = await runnerImport('./scripts/Video.tsx')
 function record(clip) {
   return {
     paper: {
@@ -64,4 +64,73 @@ test('stop an export when its evidence or publication status needs another look'
   const source = record(corrected)
   source.finding.evidence_json.reader_brief.correction_status = 'partial'
   assert.throws(() => validate(corrected, source), /Recheck/)
+})
+
+function offsetRecord() {
+  const source = record({ id: 4724, pmcid: 'PMC10896730' })
+  source.finding.title = 'Default title'
+  source.finding.lay_title = '  Three groups   share decimal endings  '
+  source.finding.lay_what_was_found = 'Fallback takeaway'
+  source.finding.evidence_json.reader_brief.plain_summary = '  Nine rows match.  '
+  return source
+}
+
+test('auto clips render the registered evidence and current reader copy', () => {
+  const source = offsetRecord()
+  const clip = buildAutoClip(source)
+  assert.equal(clip.slug, 'finding-4724')
+  assert.equal(clip.pmcid, source.paper.pmcid)
+  assert.equal(clip.correction, undefined)
+  const layout = renderToStaticMarkup(createElement(Layout, { clip, source, mode: 'isolated', link: 'example.org/finding/4724' }))
+  assert.match(layout, /Three groups share decimal endings.*<main><\/main>.*Nine rows match\./)
+  const frame = renderToStaticMarkup(createElement(Frame, { clip, source, progress: 1 }))
+  assert.match(frame, /9 of 9 rows share decimal endings/)
+  assert.doesNotMatch(frame, /undefined|NaN|Infinity/)
+})
+
+test('automatic copy uses fallbacks, bounds long text and includes separate corrections', () => {
+  const source = offsetRecord()
+  source.finding.lay_title = ' '
+  const brief = source.finding.evidence_json.reader_brief
+  brief.plain_summary = ''
+  source.paper.has_correction = true
+  const clip = buildAutoClip(source)
+  assert.equal(clip.headline, 'Default title')
+  assert.equal(clip.takeaway, 'Fallback takeaway')
+  assert.equal(clip.correction, 'Correction covers separate issue')
+  brief.correction_note = 'Separate panel corrected'
+  delete source.finding.lay_what_was_found
+  source.finding.lay_summary = 'Current API summary'
+  assert.equal(buildAutoClip(source).takeaway, 'Current API summary')
+  brief.plain_summary = 'Words '.repeat(200)
+  source.finding.title = 'x'.repeat(300)
+  const long = buildAutoClip(source)
+  assert.equal(long.correction, brief.correction_note)
+  assert.ok(long.headline.length <= 82 && long.takeaway.length <= 165)
+  assert.match(long.takeaway, /Words…$/)
+})
+
+test('auto clips reject unregistered, mismatched, unverified and unsafe sources', () => {
+  for (const change of [
+    s => { s.finding.id = 99999999 },
+    s => { s.finding.paper_id = s.paper.pmcid = 'PMC1' },
+    s => { s.finding.cross_model_verified = false },
+    s => { s.finding.effective_verdict = 'under_review' },
+    s => { s.paper.is_retracted = true },
+    s => { s.paper.has_expression_of_concern = true },
+    s => { s.paper.has_correction = true; s.finding.evidence_json.reader_brief.correction_status = 'partial' },
+  ]) {
+    const source = offsetRecord()
+    change(source)
+    assert.throws(() => buildAutoClip(source), /Unregistered|Recheck/)
+  }
+})
+
+test('automatic paired scenes require both current crop URLs', () => {
+  const source = record({ id: 3777, pmcid: 'PMC7732843' })
+  source.finding.title = 'Two panels'
+  source.finding.summary = 'Compare the crops'
+  assert.equal(buildAutoClip(source).Scene, 'pair')
+  delete source.finding.image_compare.panel_b_url
+  assert.throws(() => buildAutoClip(source), /Recheck/)
 })

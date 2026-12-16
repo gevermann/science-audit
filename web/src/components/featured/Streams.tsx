@@ -1,3 +1,11 @@
+export const streamsCatalog: Record<number, string> = {
+  4049: 'PMC11437077',
+  3855: 'PMC10915158',
+  4468: 'PMC12214963',
+  4074: 'PMC11144272',
+  3872: 'PMC11443074',
+}
+
 const orange = '#cb3916'
 const teal = '#007267'
 const muted = '#716772'

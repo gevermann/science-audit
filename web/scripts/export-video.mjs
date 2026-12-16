@@ -10,19 +10,22 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { runnerImport } from 'vite'
 
-const { values: { mode, out, preview }, positionals } = parseArgs({
+const { values: { mode, out, preview, auto }, positionals } = parseArgs({
   options: {
     mode: { type: 'string', default: 'isolated' },
     out: { type: 'string' },
+    auto: { type: 'boolean' },
     preview: { type: 'boolean' },
   },
   allowPositionals: true,
 })
-const { module: { clips, Frame, Layout, validate } } = await runnerImport('./scripts/Video.tsx')
+const { module: { buildAutoClip, clips, Frame, Layout, validate } } = await runnerImport('./scripts/Video.tsx')
 const ids = new Set(positionals.map(Number))
-const selected = clips.filter(clip => !ids.size || ids.has(clip.id))
-if (!out || !['isolated', 'integrated'].includes(mode) || (ids.size && ids.size !== selected.length)) {
-  throw new Error('Usage: node scripts/export-video.mjs --out DIR [--mode isolated|integrated] [--preview] [finding IDs]')
+const curated = new Map(clips.map(clip => [clip.id, clip]))
+const selected = [...(ids.size ? ids : curated.keys())]
+if (!out || !['isolated', 'integrated'].includes(mode) ||
+    selected.some(id => !Number.isSafeInteger(id) || id <= 0 || (!auto && !curated.has(id)))) {
+  throw new Error('Usage: node scripts/export-video.mjs --out DIR [--mode isolated|integrated] [--auto] [--preview] [finding IDs]')
 }
 const base = new URL(process.env.PUBLIC_BASE_URL || 'https://audit.science')
 const css = await readFile('scripts/video.css', 'utf8')
@@ -37,10 +40,12 @@ async function download(url) {
   return response
 }
 
-async function loadSource(clip) {
-  const url = new URL('/rpc/findings.get?id=' + clip.id, base)
+async function loadClip(id) {
+  const url = new URL('/rpc/findings.get?id=' + id, base)
   const source = await (await download(url)).json()
-  validate(clip, source)
+  if (source.finding?.id !== id) throw new Error('Unexpected finding for ' + id)
+  const clip = curated.get(id) ?? buildAutoClip(source)
+  if (!clip.auto) validate(clip, source)
   if (clip.Scene === 'pair') {
     const pair = source.finding.image_compare
     for (const key of ['panel_a_url', 'panel_b_url']) {
@@ -50,11 +55,10 @@ async function loadSource(clip) {
       pair[key] = 'data:' + type + ';base64,' + Buffer.from(await image.arrayBuffer()).toString('base64')
     }
   }
-  return source
+  return { clip, source }
 }
 
-async function* frames(page, clip) {
-  const source = await loadSource(clip)
+async function* frames(page, clip, source) {
   const link = base.host + '/finding/' + clip.id
   const layout = renderToStaticMarkup(createElement(Layout, { clip, source, mode, link }))
   await page.setContent(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" ${fonts}><style>${css}</style>${layout}`)
@@ -122,9 +126,9 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || 
 async function worker() {
   const page = await browser.newPage({ viewport: { width: 540, height } })
   while (selected.length) {
-    const clip = selected.shift()
+    const { clip, source } = await loadClip(selected.shift())
     const file = join(out, clip.slug + '-' + mode + (preview ? '.png' : '.mp4'))
-    const images = frames(page, clip)
+    const images = frames(page, clip, source)
     if (preview) await writeFile(file, images)
     else await encode(images, file)
     console.log(file)

@@ -1,5 +1,18 @@
 import { recordings, series, type Trace } from './SeriesData'
 
+export const seriesCatalog: Record<number, string> = {
+  3261: 'PMC5826565',
+  3316: 'PMC4297291',
+  3305: 'PMC6883167',
+  3356: 'PMC10066039',
+  1162: 'PMC10086027',
+  774: 'PMC9849227',
+  3448: 'PMC6715656',
+  3452: 'PMC10984943',
+  3428: 'PMC7817668',
+  3476: 'PMC7998027',
+}
+
 const teal = '#007267'
 const orange = '#e74a23'
 const muted = '#716878'

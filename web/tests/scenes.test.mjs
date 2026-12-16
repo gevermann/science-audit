@@ -9,30 +9,24 @@ const pair = {
   panel_a_url: '/a.png', panel_b_url: '/b.png',
 }
 
-for (const [name, ids] of Object.entries({
-  Seed: [3944], Formula: [1043], Curves: [3477], Survival: [2233],
-  Averages: [3454, 3854, 3853, 3267, 3462, 3363, 3762, 3274, 3807, 1347, 3916, 4130, 3297, 3808],
-  Series: [3261, 3356, 3428, 3452, 3305, 1162, 774, 3448, 3316, 3476], Gut: [3268], Tumors: [3340],
-  Midpoint: [3761], Staining: [4266], Fixations: [4042],
-  Streams: [4049, 3855, 4468, 4074, 3872],
-  PairedCrops: [3968, 3777, 3778, 3779, 4051, 3323, 3342, 3382, 2191, 3272, 3226, 1147, 2944, 3355],
-})) {
-  test(name + ' renders accessible, finite frames and animates the evidence', async () => {
-    const { module } = await runnerImport('./src/components/featured/' + name + '.tsx')
-    for (const id of ids) {
-      const frames = [0, 0.35, 0.65, 1].map(progress => {
-        const svg = renderToStaticMarkup(createElement(module[name], { id, progress, pair }))
-        assert.match(svg, /<svg[^>]+role="img"/)
-        assert.match(svg, /aria-label="[^"]+"/)
-        assert.doesNotMatch(svg, /NaN|Infinity|undefined/)
-        return svg
-      })
-      assert.notEqual(frames[0], frames[1])
-      assert.notEqual(frames[1], frames[3])
-      if (name === 'PairedCrops') {
-        assert.equal(frames[0], frames[3], 'hold the original side-by-side comparison')
-        assert.equal(frames[3].match(/<text /g).length, 2, 'only the two source labels')
-      }
+const { module: { PairedCrops } } = await runnerImport('./src/components/featured/PairedCrops.tsx')
+const { module: { catalog } } = await runnerImport('./src/components/featured/ListScene.tsx')
+for (const [key, [, Scene]] of Object.entries(catalog)) {
+  const id = Number(key)
+  const Component = Scene === 'pair' ? PairedCrops : Scene
+  test(Component.name + ' #' + id + ' renders accessible, finite frames and animates the evidence', () => {
+    const frames = [0, 0.35, 0.65, 1].map(progress => {
+      const svg = renderToStaticMarkup(createElement(Component, { id, progress, pair }))
+      assert.match(svg, /<svg[^>]+role="img"/)
+      assert.match(svg, /aria-label="[^"]+"/)
+      assert.doesNotMatch(svg, /NaN|Infinity|undefined/)
+      return svg
+    })
+    assert.notEqual(frames[0], frames[1])
+    assert.notEqual(frames[1], frames[3])
+    if (Scene === 'pair') {
+      assert.equal(frames[0], frames[3], 'hold the original side-by-side comparison')
+      assert.equal(frames[3].match(/<text /g).length, 2, 'only the two source labels')
     }
   })
 }
@@ -95,4 +89,17 @@ test('the midpoint example compares four readings across all 98 groups', async (
   const held = frame(1)
   assert.equal(held.match(/>4\.579</g).length, 2)
   assert.match(held, /Treated · 70 of 70.*Control · 0 of 28/)
+})
+
+test('the first four knockout pairs retain the published digits and the result covers all nine rows', () => {
+  const frame = progress => renderToStaticMarkup(createElement(catalog[4724][1], { id: 4724, progress }))
+  const held = frame(1)
+  const values = [...held.matchAll(/<text [^>]*>(\d+)<tspan [^>]*>(\.\d+)<\/tspan>/g)]
+  assert.deepEqual(values.map(([, whole, tail]) => whole + tail), [
+    '201.941748', '204.941748', '197.572816', '220.572816',
+    '203.398058', '206.398058', '244.53125', '247.53125',
+  ])
+  assert.deepEqual([...held.matchAll(/>(\+\d+)<\/text>/g)].map(m => m[1]), ['+3', '+23', '+3', '+3'])
+  assert.match(held, /9 of 9 rows share decimal endings.*Triple-ko matches in all 9 rows, control in none/)
+  assert.equal(frame(0.9), held)
 })
