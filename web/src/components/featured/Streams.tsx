@@ -4,6 +4,9 @@ export const streamsCatalog: Record<number, string> = {
   4468: 'PMC12214963',
   4074: 'PMC11144272',
   3872: 'PMC11443074',
+  4519: 'PMC5698486',
+  4614: 'PMC11329676',
+  4615: 'PMC12571087',
 }
 
 const orange = '#cb3916'
@@ -31,6 +34,10 @@ type Example = {
 }
 
 const uniform5489: Samples = [0.8147236863931789, 0.9057919370756192, 0.12698681629350606, 0.9133758561390194]
+
+function matchedBlocks(sizes: number[]): Example['blocks'] {
+  return sizes.map(size => [size, size])
+}
 
 // Four consecutive readings per example, independently checked against the
 // source files. Each recipe applies to this block only. Totals cover the
@@ -107,6 +114,50 @@ const examples: Partial<Record<number, Example>> = {
     ],
     result: '177 of 180 values match at five decimals',
     scope: 'Exceptions in K113, K118 and K149',
+  },
+  // PMC5698486 41467_2017_1587_MOESM4_ESM.xlsx, acetate H4 (s) B8:B11,
+  // MT19937 uniform draws 6–9. B3:B7 fit the offset and scale.
+  4519: {
+    generator: 'MT19937 · seed 5489', source: 'Data 2 · acetate (ppm)', column: 'B', firstRow: 8,
+    offset: 1.923, scale: 0.007, decimals: 8,
+    draws: [0.09754040499940952, 0.2784982188670484, 0.5468815192049838, 0.9575068354342976],
+    published: [1.923682782835, 1.92494948753207, 1.92682817063443, 1.92970254784804],
+    // Observed shifts only. Data 2 B3:B42 (mixtures), Data 3 (MOESM5) C2:C121 (urine).
+    blocks: matchedBlocks([...Array(46).fill(40), ...Array(18).fill(120)]),
+    result: '4,000 shifts match across 64 columns',
+    scope: '320 used to fit · 3,680 within 2 × 10⁻¹⁴ ppm',
+  },
+  // PMC11329676 41467_2024_51096_MOESM18_ESM.zip, Source Data/Source Data.xlsx,
+  // Fig3 B60:B63 (CTL+IgG), R set.seed(42) runif draws 2684–2687.
+  4614: {
+    generator: 'R · seed 42', source: 'Fig. 3F · Ki67+ cells (%)', column: 'B', firstRow: 60,
+    offset: 39, scale: 8, decimals: 8,
+    draws: [0.6993049883749336, 0.061733939219266176, 0.7648492318112403, 0.24521273211576045],
+    published: [44.5944399069995, 39.4938715137541, 45.1187938544899, 40.9617018569261],
+    // Full workbook sweep in sheet, column and row order, including the
+    // 36 blocks beyond the initial verification script's 68.
+    blocks: matchedBlocks([
+      ...Array(46).fill(8), // Fig2, Fig3, Fig6
+      40, 41, 40, 41, 40, 41, 40, 41, // Fig7
+      ...Array(6).fill(8), // Fig9
+      8, 6, 6, 11, 6, 6, 7, 6, 6, 6, 6, 6, 6, 6, 6, 8, 8, 8, 11, 11, 11, 7, 7, 7, // Figs1
+      ...Array(20).fill(8), // Figs5, Figs6, Figs8
+    ]),
+    result: '1,076 values match within 0.000000005',
+    scope: '104 blocks with separate scales across 9 sheets',
+  },
+  // PMC12571087 sciadv.adx5951_data_s1_to_s4.zip, adx5951_data_s4.xlsx,
+  // Fig. 1I A4:A7 (control), R set.seed(1234) rnorm draws 1–4.
+  4615: {
+    generator: 'R rnorm · seed 1234', source: 'Fig. 1I · control (mg)', column: 'A', firstRow: 4,
+    offset: 1.2525, scale: 0.25, decimals: 2,
+    draws: [-1.2070657493854209, 0.27742924211066, 1.084441176683056, -2.3456977026293493],
+    published: [0.95, 1.32, 1.52, 0.67],
+    // A4:A73, B4:B74 and C4:C78 use draws 1–70, 71–141 and 142–216
+    // with offsets of 1.2525, 0.9525 and 0.8025 mg respectively.
+    blocks: matchedBlocks([70, 71, 75]),
+    result: '216 of 216 larval weights match',
+    scope: 'First 3 groups · different offsets · nearest 0.01 mg',
   },
 }
 

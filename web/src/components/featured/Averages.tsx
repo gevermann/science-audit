@@ -16,6 +16,9 @@ export const averagesCatalog: Record<number, string> = {
   3916: 'PMC6277446',
   3807: 'PMC6702226',
   3808: 'PMC7052193',
+  3763: 'PMC6707268',
+  4616: 'PMC11069524',
+  4645: 'PMC12075613',
 }
 
 // Each example is from the finding's original source workbook. The entire
@@ -27,12 +30,45 @@ type Midpoint = {
   cells: [string, string, string]
   value: string
   errorBar?: string
+  note?: string
   groups: [label: string, matches: number, total: number][]
   layout?: 'grid'
   result: string
 }
 
 const midpoints: Record<number, Midpoint> = {
+  // PMC6707268, 41467_2019_11830_MOESM12_ESM.xlsx, Supplementary Fig.20b-j
+  // E3:G154 (example E115:G115) and Fig.7 E3:G74. Apply the 0.01 Ct cap
+  // before rounding to steps. Rows 48 and 152 on the supplement exceed it.
+  // Other Ct triplets: Fig.5a D3:F72, Fig.5e D3:F48, Fig.6e C3:E10,
+  // Supplementary Fig.5b-l C4:E89, 12b-k C3:E80, 15 D3:F72, 19b C3:E13
+  // and Supplementary 20a C3:E24.
+  3763: {
+    title: 'Rice Ct · rounded', source: 'Supp. Fig. 20b–j',
+    inputs: ['30.742623', '30.854767'], cells: ['E115', 'F115', 'G115'], value: '30.798695',
+    note: 'Mean ± 0.00001 Ct steps · limit 0.01 · tolerance 10⁻¹¹',
+    groups: [['Fig. 7', 28, 64], ['Fig. S20b–j', 90, 136], ['Other qPCR', 0, 292]],
+    result: 'ChIP · 118 of 200 (43 means, 75 shifted)',
+  },
+  // PMC11069524, 41467_2024_47283_MOESM12_ESM.zip, datafile fig6.xlsx,
+  // Fig 6a 10 layer A1:M16 (example G1:I1) and N1:P16. The 96 horizontal
+  // and 91 vertical matches overlap at 42 positions.
+  4616: {
+    title: '10 mm sensor map', source: 'Fig. 6a',
+    inputs: ['0.55066', '0.55318'], cells: ['G1', 'I1', 'H1'], value: '0.55192',
+    note: 'Neighbour averages match within 0.000005',
+    groups: [['A–M · means', 145, 208], ['N–P · random', 48, 48]],
+    result: '193 of 256 · means or added 0.2 × RAND()',
+  },
+  // PMC12075613, 41467_2025_59571_MOESM6_ESM.xlsx, Figure 5 C94:E105.
+  // E94:E103 use AVERAGE, while the two RPL18 rows E104:E105 are constants.
+  4645: {
+    title: 'PsbP · UnRNA', source: 'Fig. 5f · rounded',
+    inputs: ['0.11991', '0.12587'], cells: ['C98', 'D98', 'E98'], value: '0.12289',
+    note: 'Rep 3 = AVERAGE(C98:D98)',
+    groups: [['UnRNA', 5, 6], ['InRNA', 5, 6]],
+    result: '10 of 12 are means · RPL18 is the exception',
+  },
   // PMC6368552, Figure 2 C1520:F1525 and five adjacent blocks.
   3853: {
     title: 'Catalyst runs', source: 'Fig. 2c · row 1523',
@@ -146,6 +182,7 @@ function MidpointScene({ item, progress }: { item: Midpoint; progress: number })
         <text x="180" y="52" fill={teal} fontWeight="600">Halfway · {cells[2]}</text>
         <text x="180" y="73" fontSize="15" fontWeight="600" fill={teal} fontFamily={mono}>{reveal ? value : '?'}</text>
         <circle cx="180" cy="88" r={5 * reveal} fill={teal} />
+        {item.note && <text x="180" y="108" fontSize="13" fill={muted}>{item.note}</text>}
         {groups.map(([label, matches, n], i) => {
           if (item.layout === 'grid') return (
             <g key={label} transform={`translate(${23 + i * 65} 122)`}>
@@ -155,12 +192,14 @@ function MidpointScene({ item, progress }: { item: Midpoint; progress: number })
           )
           const checked = Math.min(1, Math.max(0, scan * groups.length - i))
           const filled = Math.min(matches, Math.floor(checked * n))
-          const width = Math.min(148, n * 16)
+          // Allow space for three-digit counts and wrap tallies at two units per cell.
+          const width = Math.min(n >= 100 ? 140 : 148, n * 16)
+          const columns = Math.ceil(n / Math.ceil(2 * n / width))
           return (
             <g key={label} transform={`translate(18 ${115 + (i + 0.5) * 83 / groups.length})`}>
               <text textAnchor="start" y="5" fontSize="13" fill={muted}>{label}</text>
               <g transform="translate(104 -6)">
-                <Tally total={n} filled={filled} columns={n} width={width} height={15} />
+                <Tally total={n} filled={filled} columns={columns} width={width} height={15} />
               </g>
               <text x="324" y="5" fontFamily={mono} fontSize="13" textAnchor="end" fill={filled ? teal : muted}>
                 {checked > 0 ? filled : '–'} / {n}
@@ -376,7 +415,13 @@ export function Averages({ id, progress }: { id: number; progress: number }) {
   const midpoint = midpoints[id]
   const comparison = comparisons[id]
   const label = midpoint
-    ? `${midpoint.title}. ${midpoint.inputs.join(' and ')} average to ${midpoint.value}, matching ${midpoint.cells[2]}. ${midpoint.groups.map(([name, matching, n]) => `${name} ${matching} of ${n}`).join('. ')}. ${midpoint.result}.`
+    ? [
+        midpoint.title, midpoint.source,
+        `${midpoint.inputs.join(' and ')} average to ${midpoint.value}, matching ${midpoint.cells[2]}`,
+        midpoint.note,
+        ...midpoint.groups.map(([name, matching, n]) => `${name} ${matching} of ${n}`),
+        midpoint.result,
+      ].filter(Boolean).join('. ') + '.'
     : comparison
       ? `${comparison.title}. ${comparison.result}.`
       : id === 3297

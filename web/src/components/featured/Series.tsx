@@ -1,6 +1,11 @@
-import { recordings, series, type Trace } from './SeriesData'
+import { recordings, scaled, series, type Trace } from './SeriesData'
 
 export const seriesCatalog: Record<number, string> = {
+  4660: 'PMC9259671',
+  4708: 'PMC10322970',
+  4742: 'PMC11911411',
+  4725: 'PMC11126687',
+  3415: 'PMC9361972',
   3261: 'PMC5826565',
   3316: 'PMC4297291',
   3305: 'PMC6883167',
@@ -40,7 +45,7 @@ function Overlay({ data, p, showWells }: { data: Trace; p: number; showWells: bo
         <path d="M20 47H38" stroke={teal} strokeWidth="3" />
         <text x="45" y="52">{data.a}</text>
         <path d="M182 47H200" stroke={orange} strokeWidth="3" />
-        <text x="207" y="52">{data.b}{data.shift && align === 1 ? ' + ' + data.shift : ''}</text>
+        <text x="207" y="52">{data.b}{data.shift && align === 1 ? ' + ' + data.shiftLabel : ''}</text>
       </g>
       <g transform={`translate(0 ${26 * expand}) scale(1 ${1 - 0.42 * expand})`}>
         {[20, 100, 180, 260, 340].map(x => (
@@ -49,7 +54,7 @@ function Overlay({ data, p, showWells }: { data: Trace; p: number; showWells: bo
         <path d="M20 115H340" stroke="#d4cdbc" opacity={1 - align} />
         {[teal, orange].map((color, i) => (
           <polyline key={color} points={data.points}
-            transform={`translate(0 ${66 + i * offset}) scale(1 ${1 - offset / 100})`}
+            transform={`translate(0 ${66 + i * offset}) scale(1 ${data.shift ? height / 100 : 1 - offset / 100})`}
             fill="none" stroke={color} strokeWidth={2 + (i ? 0 : 2.5 * align)}
             vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round"
             opacity={0.6 + 0.4 * ease(p, 0, 0.22)} />
@@ -112,7 +117,7 @@ function Recordings({ data, progress }: { data: NonNullable<typeof recordings[nu
               )
             })}
             <text x="180" y={(rowHeight + labelHeight) / 2 + 5} fontWeight="700" fontSize="20"
-              opacity={1 - align} textAnchor="middle" fill={matched ? teal : muted}>{matched ? '=' : '?'}</text>
+              opacity={1 - ease(align, 0, 0.2)} textAnchor="middle" fill={matched ? teal : muted}>{matched ? '=' : '?'}</text>
           </g>
         )
       })}
@@ -122,13 +127,54 @@ function Recordings({ data, progress }: { data: NonNullable<typeof recordings[nu
   )
 }
 
+function Scaled({ data, progress }: { data: NonNullable<typeof scaled[number]>; progress: number }) {
+  const align = ease(progress, 0.2, 0.64)
+  const scan = ease(progress, 0.64, 0.85)
+  const { title, a, b, operation, result, tolerance, scales, plots } = data
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label={`${title}. ${a} and ${b}. ${operation}. ${result}. ${tolerance}.`}
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="20" y="24" fontSize="15" fontWeight="650">{title}</text>
+      <path d="M20 45h18" stroke={teal} strokeWidth="3" />
+      <text x="45" y="50" fontWeight="600">{a}</text>
+      <path d="M158 45h18" stroke={orange} strokeWidth="3" />
+      <text x="183" y="50" fontWeight="600">{align === 1 ? data.scaledLabel : b}</text>
+      {plots.map(({ label, last, low, high, lines }, i) => (
+        <g key={label} transform={`translate(${20 + i * 172} 65)`}>
+          <path d="M0 0V86H148" stroke="#d4cdbc" fill="none" />
+          <path d="M0 43H148" stroke="#dfd8cd" strokeDasharray="2 4" />
+          {lines.map((points, j) => {
+            const factor = 1 + align * (scales[j] - 1)
+            return (
+              <polyline key={j} points={points} fill="none" stroke={j ? orange : teal}
+                transform={`scale(${148 / last} ${86 / (high - low)}) translate(0 ${high}) scale(1 ${-factor})`}
+                strokeWidth={j ? 1.65 : 2.5 + 2 * align} vectorEffect="non-scaling-stroke"
+                strokeLinejoin="round" strokeLinecap="round" />
+            )
+          })}
+          {scan > 0 && scan < 1 && <path d={`M${148 * scan} 0v86`} stroke="#21172a" />}
+          <text x="74" y="106" textAnchor="middle" fontSize="13" fill={muted}>{label}</text>
+        </g>
+      ))}
+      <path d="M20 183H340" stroke="#d4cdbc" />
+      <path d="M20 183H340" stroke={teal} strokeWidth="2" pathLength="1"
+        strokeDasharray="1" strokeDashoffset={1 - ease(progress, 0, 0.85)} />
+      <text x="20" y="205" fontWeight="600" fill={scan === 1 ? teal : muted}>{scan === 1 ? result : operation}</text>
+      <text x="20" y="225" fontSize="13" opacity={scan}>{tolerance}</text>
+    </svg>
+  )
+}
+
 export function Series({ id, progress }: { id: number; progress: number }) {
+  const comparison = scaled[id]
+  if (comparison) return <Scaled data={comparison} progress={progress} />
   const paired = recordings[id]
   if (paired) return <Recordings data={paired} progress={progress} />
   const data = series[id]
   if (!data) return null
   const { title, result } = data
-  const question = data.shift ? 'Shift the VH5 scan up by 14' : 'Align the two recordings'
+  const question = data.shift ? `${data.b} + ${data.shiftLabel} · compare each reading` : 'Align the two recordings'
   const done = progress >= 0.88
   return (
     <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
