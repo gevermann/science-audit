@@ -288,9 +288,67 @@ fn env_parse<T: std::str::FromStr>(name: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
+fn escape_html_attr(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn inject_analytics_script(
+    html: String,
+    script_url: Option<&str>,
+    website_id: Option<&str>,
+    domains: Option<&str>,
+) -> String {
+    let Some(url) = script_url.map(str::trim).filter(|s| !s.is_empty()) else {
+        return html;
+    };
+    let Some(id) = website_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return html;
+    };
+    if !(url.starts_with("https://") || url.starts_with('/')) {
+        tracing::warn!("ignoring ANALYTICS_SCRIPT_URL with unsupported scheme");
+        return html;
+    }
+    let domains_attr = domains
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|d| format!(" data-domains=\"{}\"", escape_html_attr(d)))
+        .unwrap_or_default();
+    let tag = format!(
+        "    <script defer src=\"{}\" data-website-id=\"{}\"{}></script>\n  </head>",
+        escape_html_attr(url),
+        escape_html_attr(id),
+        domains_attr,
+    );
+    if html.contains("</head>") {
+        html.replacen("</head>", &tag, 1)
+    } else {
+        html
+    }
+}
+
 fn build_state(pool: PgPool, dir: &PathBuf) -> AppState {
-    let index_html = std::fs::read_to_string(dir.join("index.html"))
+    let raw_index_html = std::fs::read_to_string(dir.join("index.html"))
         .unwrap_or_else(|_| "<!doctype html><html><head><title>Audit Science</title></head><body><div id=\"root\"></div></body></html>".into());
+    let analytics_script_url = env::var("ANALYTICS_SCRIPT_URL").ok();
+    let analytics_website_id = env::var("ANALYTICS_WEBSITE_ID").ok();
+    let analytics_domains = env::var("ANALYTICS_DOMAINS").ok();
+    let index_html = inject_analytics_script(
+        raw_index_html,
+        analytics_script_url.as_deref(),
+        analytics_website_id.as_deref(),
+        analytics_domains.as_deref(),
+    );
     let base_url = env::var("PUBLIC_BASE_URL")
         .unwrap_or_else(|_| "https://audit.science".into())
         .trim_end_matches('/')
@@ -487,5 +545,35 @@ mod tests {
                 assert!(resp.headers().contains_key(header::RETRY_AFTER));
             }
         }
+    }
+
+    #[test]
+    fn analytics_script_injection() {
+        let base = "<html><head><title>Test</title></head><body></body></html>".to_owned();
+        assert_eq!(inject_analytics_script(base.clone(), None, Some("id"), None), base);
+        assert_eq!(
+            inject_analytics_script(base.clone(), Some("https://stats.example/s.js"), None, None),
+            base
+        );
+        assert_eq!(
+            inject_analytics_script(
+                base.clone(),
+                Some("javascript:alert(1)"),
+                Some("abc"),
+                None
+            ),
+            base
+        );
+
+        let injected = inject_analytics_script(
+            base,
+            Some("https://stats.example/s.js"),
+            Some("site-123"),
+            Some("audit.science"),
+        );
+        assert!(injected.contains(
+            "<script defer src=\"https://stats.example/s.js\" data-website-id=\"site-123\" data-domains=\"audit.science\"></script>"
+        ));
+        assert!(injected.ends_with("</head><body></body></html>"));
     }
 }
