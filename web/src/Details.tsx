@@ -1,63 +1,16 @@
-import { ImpactCard, type AxisNotes } from './components/ImpactBadge'
+import { ImpactBadge, ImpactCard } from './components/ImpactBadge'
 import { AnnotatedText } from './components/AnnotatedText'
-import { StructuredVisual, type StructuredVisualData } from './components/StructuredVisual'
-import { ImageComparator, type ImageCompareData } from './components/ImageComparator'
+import { StructuredVisual } from './components/StructuredVisual'
+import { ImageComparator } from './components/ImageComparator'
 import { ForesightLink } from './components/ForesightLink'
 import { FindingDetailSkeleton, PaperDetailSkeleton } from './components/Skeletons'
-import type { RichRef } from './components/impactEvidence'
+import { getReaderBrief, type ReaderBrief } from './readerBrief'
+import { ExternalLink } from './components/ExternalLink'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowUpRight, Copy } from 'lucide-react'
 import { useRpc, type Paper } from './api'
-import { title, summary, label, number, Status, ProofImage, Related, Tier } from './common'
-
-interface ExperimentStep {
-  step: string
-  title: string
-  detail: string
-}
-
-interface EvidenceMapItem {
-  name: string
-  detail?: string
-  status: 'unaffected' | 'independent' | 'affected' | 'compromised'
-  label: string
-}
-
-interface ReaderBrief {
-  study_type?: string
-  paper_overview?: string
-  experiment_context?: string
-  experiment_steps?: ExperimentStep[]
-  what_we_found_title?: string
-  what_we_found?: string
-  image_compare?: ImageCompareData
-  visual?: StructuredVisualData
-  hide_static_proof?: boolean
-  scope_verdict?: string
-  scope_badge?: string
-  scope_tone?: 'crimson' | 'amber' | 'teal' | 'neutral'
-  scope_explanation?: string
-  evidence_map?: EvidenceMapItem[]
-  innocent_explanation?: string
-  why_it_still_matters?: string
-  changes_main_conclusion?: string
-  rest_of_paper?: string
-  what_would_resolve?: string
-  correction_status?: 'separate_issue' | 'addresses_this_finding' | 'partial'
-  correction_summary?: string
-  correction_url?: string
-  glossary?: Record<string, string>
-  influence_notes?: AxisNotes
-  key_references?: RichRef[]
-}
-
-function getReaderBrief(evidence: unknown): ReaderBrief | null {
-  if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return null
-  const rb = (evidence as Record<string, unknown>).reader_brief
-  if (!rb || typeof rb !== 'object' || Array.isArray(rb)) return null
-  return rb as ReaderBrief
-}
+import { Badges, title, summary, label, number, Status, ProofImage, Related, Tier } from './common'
 
 function parseCorrectionNotice(paper: Paper, brief: ReaderBrief | null) {
   if (!paper.has_correction && !brief?.correction_status) return null
@@ -180,13 +133,17 @@ function PaperContext({
       </div>
       <NoticeBanners paper={p} brief={brief} placement={dossier ? 'all' : 'source'} />
       <div className="links">
-        <a href={'https://pmc.ncbi.nlm.nih.gov/articles/' + encodeURIComponent(p.pmcid) + '/'}>
-          PubMed Central ↗
-        </a>
+        <ExternalLink href={'https://pmc.ncbi.nlm.nih.gov/articles/' + encodeURIComponent(p.pmcid) + '/'}>
+          PubMed Central
+        </ExternalLink>
         {p.doi && (
-          <a href={'https://doi.org/' + p.doi.replace(/^https?:\/\/(dx\.)?doi\.org\//, '')}>DOI ↗</a>
+          <ExternalLink href={'https://doi.org/' + p.doi.replace(/^https?:\/\/(dx\.)?doi\.org\//, '')}>
+            DOI
+          </ExternalLink>
         )}
-        {p.pubpeer_url && /^https?:\/\//.test(p.pubpeer_url) && <a href={p.pubpeer_url}>PubPeer ↗</a>}
+        {p.pubpeer_url && /^https?:\/\//.test(p.pubpeer_url) && (
+          <ExternalLink href={p.pubpeer_url}>PubPeer</ExternalLink>
+        )}
         {!dossier && <ForesightLink to={'/paper/' + p.pmcid}>Full dossier →</ForesightLink>}
       </div>
     </section>
@@ -249,7 +206,6 @@ export function FindingDetail() {
       : f.effective_severity === 'high'
         ? 'amber'
         : 'neutral'
-  const pubpeerCount = f.pubpeer_comment_count
   const hasStudySection = Boolean(brief?.paper_overview)
   const foundText = brief?.what_we_found || f.lay_what_happened || summary(f)
 
@@ -273,28 +229,9 @@ export function FindingDetail() {
         </h1>
 
         <div className={'fd-issue-strip fd-issue-' + severityTone}>
-          <div className="fd-issue-pills">
-            {f.effective_verdict !== 'confirmed' && (
-              <span className="fd-pill fd-pill-dark">{label(f.effective_verdict)}</span>
-            )}
-            <span className={'fd-pill fd-pill-' + severityTone}>
-              {label(f.effective_severity)} · {label(f.issue_type)}
-            </span>
-            {f.is_retracted ? (
-              <span className="fd-pill fd-pill-crimson">Retracted</span>
-            ) : f.is_novel_discovery ? (
-              <span className="fd-pill fd-pill-subtle">Not on PubPeer</span>
-            ) : f.is_on_pubpeer ? (
-              <span className="fd-pill fd-pill-subtle">
-                On PubPeer
-                {pubpeerCount != null &&
-                  ` (${number(pubpeerCount)} ${pubpeerCount === 1 ? 'comment' : 'comments'})`}
-              </span>
-            ) : null}
-            {paper.impact_grade && (
-              <span className="fd-pill fd-pill-subtle">Paper influence: Grade {paper.impact_grade}</span>
-            )}
-          </div>
+          <Badges item={f}>
+            <ImpactBadge grade={paper.impact_grade} />
+          </Badges>
           <div className="fd-issue-headline">{title(f)}</div>
         </div>
 
@@ -543,7 +480,7 @@ export function PaperDetail() {
       <Back />
       <PaperContext paper={data.paper} dossier />
       <ImpactCard paper={data.paper} />
-      <h2>Critical &amp; high findings</h2>
+      <h2 className="mt-12">Findings</h2>
       <Related
         headline={data.headline_findings}
         diagnostics={data.author_diagnostics}
@@ -601,14 +538,9 @@ export function Methodology() {
       </p>
       <h2>What the numbers mean</h2>
       <p>
-        Each finding describes one discrepancy. A paper can have several. The concentration charts count
-        each paper’s citations once within each group. The audited collection is selective, so the counts
-        cannot estimate error rates across science.
-      </p>
-      <p>
-        “Not on PubPeer” means we found no listing at the time of the check and no recorded retraction.
-        It does not establish who first identified the problem. Unchecked papers are excluded from the
-        novel count.
+        Each finding describes one discrepancy. A paper can have several. The homepage count includes
+        only confirmed critical findings that change or invalidate a reported outcome. The audited
+        collection is selective, so these counts cannot estimate error rates across science.
       </p>
       <h2>Evidence and intent</h2>
       <p>

@@ -1,123 +1,32 @@
-import {
-  ArrowLeft,
-  ArrowRight,
-  ChevronDown,
-  Search,
-  Eye,
-  Globe,
-  Landmark,
-  Quote,
-  Target,
-  Orbit,
-  ChartNoAxesCombined,
-  FileWarning,
-} from 'lucide-react'
-import { ImpactPreview } from './components/ImpactBadge'
-import { ForesightLink } from './components/ForesightLink'
-import { FeedSkeleton } from './components/Skeletons'
-import { useRef } from 'react'
+import { ArrowDownRight, ArrowLeft, ArrowRight, ChevronDown, Search, Eye, Globe, Landmark, Quote, Target } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
-import { useRpc, type Overview, type Result, type Filters, type Facet, type Item } from './api'
-import { number, title, label, Status, Card, ProofImage } from './common'
+import { FeedSkeleton } from './components/Skeletons'
+import { ForesightLink } from './components/ForesightLink'
+import { useRpc, type Overview, type Result, type Filters, type Facet } from './api'
+import { FeaturedFinding } from './components/FeaturedFinding'
+import { number, label, Status, Card } from './common'
 
-function Hero({ overview }: { overview: Result<Overview> }) {
-  const { data: s } = overview
-  const metrics = [
-    [
-      s?.confirmed_critical,
-      'Critical findings',
-      s
-        ? number(s.outcome_changing_critical) + ' outcome-changing'
-        : 'Outcome-changing or core evidence',
-      'critical',
-      Target,
-    ],
-    [s?.confirmed_high, 'High severity', 'Verified serious flaws', 'high', FileWarning],
-    [s?.novel_high_crit_papers, 'Novel papers', 'No listing at the PubPeer check', 'novel', Orbit],
-    [
-      s?.flagship_or_high_cite_papers,
-      'Flagship or highly cited',
-      'Flagship venue or ≥200 citations',
-      'flagship',
-      Landmark,
-    ],
-  ] as const
+function Hero({ count }: { count?: number }) {
   return (
     <section className="hero">
       <div>
-        <span className="kicker">Research integrity index</span>
         <h1>
-          The evidence,
-          <br />
-          <em>re-examined.</em>
+          <span className="correction">
+            <del aria-hidden="true">Peer</del>
+            <ins>AI</ins>
+          </span>{' '}
+          review
         </h1>
         <p>
-          We check the images, calculations and data behind published research. Explore the discrepancies
-          and see which ones could change a paper’s conclusions.
+          We recheck the images, data and calculations behind published research.
         </p>
+        <ForesightLink className="headline-stat" to="/?outcome=1#findings">
+          <strong>{count === undefined ? '—' : number(count)}</strong>
+          <span>critical {count === 1 ? 'finding that changes' : 'findings that change'} the outcome</span>
+          <ArrowDownRight size={20} aria-hidden="true" />
+        </ForesightLink>
       </div>
-      <div className="metrics">
-        {metrics.map(([value, name, desc, color, Icon]) => (
-          <div key={name} className={color}>
-            <div className="flex items-center justify-between">
-              <strong>
-                {value === undefined ? (
-                  <span className="skel skel-metric" aria-label="Loading" />
-                ) : (
-                  number(value)
-                )}
-              </strong>
-              <Icon size={23} />
-            </div>
-            <b>{name}</b>
-            <small>{desc}</small>
-          </div>
-        ))}
-      </div>
-    </section>
-  )
-}
-
-function Spotlight({ items }: { items: Item[] }) {
-  const rail = useRef<HTMLDivElement>(null)
-  const visuals = items.filter((f) => f.visual_proofs.length)
-  const move = (direction: number) => {
-    const el = rail.current!
-    const offset = (el.firstElementChild!.clientWidth + 20) * direction
-    const max = el.scrollWidth - el.clientWidth
-    const next = el.scrollLeft + offset
-    el.scrollTo({ left: next < -1 ? max : next > max + 1 ? 0 : next, behavior: 'smooth' })
-  }
-  if (!visuals.length) return null
-  return (
-    <section className="spotlight">
-      <div className="heading">
-        <h2>3-second visual proof</h2>
-        {visuals.length > 1 && (
-          <div className={'flex gap-2 arrows count-' + visuals.length}>
-            <button className="round" aria-label="Previous proof" onClick={() => move(-1)}>
-              <ArrowLeft />
-            </button>
-            <button className="round" aria-label="Next proof" onClick={() => move(1)}>
-              <ArrowRight />
-            </button>
-          </div>
-        )}
-      </div>
-      <div className="rail" ref={rail}>
-        {visuals.map((f) => (
-          <article key={f.id}>
-            <ProofImage proof={f.visual_proofs[0]} />
-            <div className="caption">
-              <span>Critical</span> · {f.journal_canonical} {f.year}
-            </div>
-            <h3>
-              <ForesightLink to={'/finding/' + f.id}>{title(f)}</ForesightLink>
-            </h3>
-            <ImpactPreview paper={f} />
-          </article>
-        ))}
-      </div>
+      <FeaturedFinding />
     </section>
   )
 }
@@ -161,10 +70,8 @@ function Feed({ overview }: { overview?: Overview }) {
     page: Math.max(1, Math.min(1e7, parseInt(get('page'), 10) || 1)),
     q: get('q'),
     sort: sort === 'newest' || sort === 'citations' || sort === 'real_world_impact' ? sort : 'impact',
-    include_author_diagnostics: on('all'),
-    exclude_legacy_cell_lines: !on('legacy'),
+    exclude_legacy_cell_lines: get('issue') !== 'legacy_cell_line',
     impact_grades: on('impact') ? ['S', 'A'] : undefined,
-    only_novel: on('novel'),
     only_with_visuals: on('visuals'),
     only_outcome_changing: on('outcome'),
     severities: on('outcome') ? ['critical'] : undefined,
@@ -181,8 +88,6 @@ function Feed({ overview }: { overview?: Overview }) {
     next.delete('page')
     if (value) next.set(key, value)
     else next.delete(key)
-    if (key === 'issue' && value === 'legacy_cell_line') next.set('legacy', '1')
-    if (key === 'legacy' && !value && get('issue') === 'legacy_cell_line') next.delete('issue')
     setParams(next)
     if (key === 'page') document.getElementById('findings')?.scrollIntoView()
   }
@@ -190,7 +95,6 @@ function Feed({ overview }: { overview?: Overview }) {
   const pills = [
     ['outcome', 'Outcome-changing (critical)', Target],
     ['impact', 'Grade S & A Impact', Globe],
-    ['novel', 'Not on PubPeer', Orbit],
     ['visuals', 'Has visual proof', Eye],
     ['flagship', 'Flagship venues', Landmark],
     ['cited', '≥200 citations', Quote],
@@ -201,9 +105,6 @@ function Feed({ overview }: { overview?: Overview }) {
     <section id="findings">
       <div className="heading">
         <h2>Verified findings</h2>
-        <ForesightLink className="text-link" to="/explore">
-          <ChartNoAxesCombined size={17} /> Explore patterns
-        </ForesightLink>
       </div>
       <div className="controls">
         <form
@@ -262,16 +163,6 @@ function Feed({ overview }: { overview?: Overview }) {
             Reset all
           </button>
         )}
-      </div>
-      <div className="switches">
-        <label>
-          <input type="checkbox" checked={on('all')} onChange={() => toggle('all')} /> Include minor
-          author diagnostics (medium/low)
-        </label>
-        <label>
-          <input type="checkbox" checked={!on('legacy')} onChange={() => toggle('legacy')} /> Hide legacy
-          cell-line warnings
-        </label>
       </div>
       <div className="results">
         <span aria-live="polite">
@@ -350,9 +241,8 @@ function Feed({ overview }: { overview?: Overview }) {
 export function Home({ overview }: { overview: Result<Overview> }) {
   return (
     <>
-      <Hero overview={overview} />
+      <Hero count={overview.data?.outcome_changing_critical} />
       {overview.error && <Status error={overview.error} />}
-      {overview.data && <Spotlight items={overview.data.featured_findings} />}
       <Feed overview={overview.data} />
     </>
   )

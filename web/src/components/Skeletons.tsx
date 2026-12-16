@@ -106,35 +106,3 @@ export function PaperDetailSkeleton() {
     </div>
   )
 }
-
-export function ExploreSkeleton() {
-  return (
-    <div className="skel-explore" aria-busy="true" aria-label="Loading analytics">
-      <section className="chart">
-        <div className="skel skel-title" style={{ width: '42%' }} />
-        <div className="skel skel-line" style={{ width: '78%' }} />
-        <div className="skel-meters mt-5">
-          {Array.from({ length: 5 }, (_, i) => (
-            <div key={i} className="skel-meter-row">
-              <span className="skel skel-pill" style={{ width: '72px' }} />
-              <span className="skel skel-line-sm flex-1" />
-              <span className="skel skel-line-sm" style={{ width: '68px' }} />
-            </div>
-          ))}
-        </div>
-      </section>
-      <section className="chart">
-        <div className="skel skel-title" style={{ width: '32%' }} />
-        <div className="skel-meters mt-4">
-          {Array.from({ length: 6 }, (_, i) => (
-            <div key={i} className="skel-meter-row">
-              <span className="skel skel-line-sm" style={{ width: '150px' }} />
-              <span className="skel skel-line-sm flex-1" />
-              <span className="skel skel-line-sm" style={{ width: '54px' }} />
-            </div>
-          ))}
-        </div>
-      </section>
-    </div>
-  )
-}

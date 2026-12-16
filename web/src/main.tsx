@@ -1,35 +1,20 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
-import { registerRouteChunk, useRpc } from './api'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { useRpc } from './api'
 import { number } from './common'
 import { Home } from './Home'
 import { FindingDetail, PaperDetail, Methodology } from './Details'
 import { ForesightLink, ForesightNavLink, initForesight } from './components/ForesightLink'
-import { ExploreSkeleton } from './components/Skeletons'
+import { Mark } from './components/Mark'
 import './style.css'
-
-const loadExplore = () => import('./Explore').then((m) => ({ default: m.Explore }))
-const Explore = lazy(loadExplore)
-registerRouteChunk('/explore', () => {
-  void loadExplore()
-})
 
 initForesight()
 
 function Brand() {
   return (
     <ForesightLink className="brand" to="/">
-      <svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true">
-        {Array.from({ length: 12 }, (_, i) => (
-          <path
-            key={i}
-            d="M18 1 L22 1.7 19 13 17 13Z"
-            fill="currentColor"
-            transform={'rotate(' + i * 30 + ' 18 18)'}
-          />
-        ))}
-      </svg>
+      <Mark />
       Science Audit
     </ForesightLink>
   )
@@ -41,7 +26,6 @@ function App() {
   useEffect(() => {
     window.scrollTo(0, 0)
     if (pathname === '/') document.title = 'Science Audit — Reproducible Checks of Published Research'
-    else if (pathname === '/explore') document.title = 'Where Bad Science Concentrates — Science Audit'
     else if (pathname === '/methodology') document.title = 'Methodology — Science Audit'
   }, [pathname])
   useEffect(() => {
@@ -54,7 +38,6 @@ function App() {
           <Brand />
           <nav>
             <ForesightNavLink to="/">Findings</ForesightNavLink>
-            <ForesightNavLink to="/explore">Where It Concentrates</ForesightNavLink>
             <ForesightNavLink to="/methodology">Methodology</ForesightNavLink>
           </nav>
           {overview.data && (
@@ -68,20 +51,7 @@ function App() {
       <main className="wrap">
         <Routes>
           <Route path="/" element={<Home overview={overview} />} />
-          <Route
-            path="/explore"
-            element={
-              <Suspense
-                fallback={
-                  <div className="inner">
-                    <ExploreSkeleton />
-                  </div>
-                }
-              >
-                <Explore />
-              </Suspense>
-            }
-          />
+          <Route path="/explore" element={<Navigate to="/#findings" replace />} />
           <Route path="/methodology" element={<Methodology />} />
           <Route path="/finding/:id" element={<FindingDetail />} />
           <Route path="/paper/:pmcid" element={<PaperDetail />} />

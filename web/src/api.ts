@@ -24,7 +24,6 @@ interface Publication extends Impact {
   year: number | null
   is_on_pubpeer: boolean | null
   pubpeer_comment_count: number | null
-  is_novel_discovery: boolean
   is_retracted: boolean
   pubpeer_url: string | null
 }
@@ -68,66 +67,15 @@ interface Review {
 }
 export interface Overview {
   total_papers: number
-  total_findings: number
-  confirmed_critical: number
-  confirmed_high: number
-  confirmed_medium_low: number
   grade_s_a_papers: number
-  novel_high_crit_papers: number
-  flagship_high_crit_papers: number
-  flagship_or_high_cite_papers: number
   outcome_changing_critical: number
-  with_visual_proof_count: number
-  pubpeer_checked_papers: number
-  already_on_pubpeer_papers: number
-  retracted_papers: number
-  featured_findings: Item[]
-}
-interface Counts {
-  papers: number
-  critical_count: number
-  high_count: number
-  total_citations: number
-}
-export interface Analytics {
-  by_impact_grade: (Counts & {
-    grade: ImpactGrade | 'Ungraded'
-    avg_clinical: number | null
-    avg_industry: number | null
-    avg_academic: number | null
-    avg_public: number | null
-  })[]
-  top_real_world_impact_papers: (Impact &
-    Pick<
-      Paper,
-      'pmcid' | 'title' | 'journal_canonical' | 'year' | 'citations' | 'is_novel_discovery'
-    > & {
-      critical_count: number
-      high_count: number
-    })[]
-  by_field: (Counts & { field: string; novel_papers: number; diagnostic_count: number })[]
-  by_journal: (Counts & { journal: string; venue_tier: string })[]
-  by_issue_type: { issue_type: string; findings: number; papers: number; with_visuals: number }[]
-  by_conclusion_impact: { conclusion_impact: string; findings: number; papers: number }[]
-  by_citation_bucket: { bucket: string; papers: number; findings: number }[]
-  by_venue_tier: { venue_tier: string; papers: number; findings: number; total_citations: number }[]
-  by_year: { year: number; papers: number; critical_count: number; high_count: number }[]
-  novelty_summary: {
-    checked_papers: number
-    novel_papers: number
-    on_pubpeer_papers: number
-    retracted_papers: number
-    unchecked_papers: number
-  }
 }
 export interface Filters {
   page: number
   q: string
   sort: 'impact' | 'real_world_impact' | 'citations' | 'newest'
   impact_grades?: ImpactGrade[]
-  include_author_diagnostics: boolean
   exclude_legacy_cell_lines: boolean
-  only_novel: boolean
   only_with_visuals: boolean
   only_outcome_changing: boolean
   severities?: string[]
@@ -161,7 +109,6 @@ export interface Methods {
       inconsequential_findings: Item[]
     },
   ]
-  'analytics.concentration': [{ severities?: string[]; exclude_legacy_cell_lines: boolean }, Analytics]
 }
 export type Result<T> =
   | { data: T; error?: never; isFetching?: boolean }
@@ -184,9 +131,7 @@ function isDefaultFilters(f: Filters): boolean {
     f.page === 1 &&
     !f.q &&
     f.sort === 'impact' &&
-    !f.include_author_diagnostics &&
     f.exclude_legacy_cell_lines &&
-    !f.only_novel &&
     !f.only_with_visuals &&
     !f.only_outcome_changing &&
     !f.impact_grades?.length &&
@@ -206,12 +151,6 @@ function cacheKey<K extends keyof Methods>(method: K, request: Methods[K][0]): s
   if (method === 'papers.get') return `papers.get:${(request as { pmcid: string }).pmcid}`
   if (method === 'findings.list' && isDefaultFilters(request as Filters)) {
     return 'findings.list:default'
-  }
-  if (method === 'analytics.concentration') {
-    const r = request as { severities?: string[]; exclude_legacy_cell_lines: boolean }
-    if (!r.severities?.length && r.exclude_legacy_cell_lines) {
-      return 'analytics.concentration:default'
-    }
   }
   return method + ':' + JSON.stringify(request)
 }
@@ -291,12 +230,6 @@ export function prefetchRpc<K extends keyof Methods>(method: K, request: Methods
   void fetchRpc(method, request).catch(() => {})
 }
 
-// Route chunk prefetcher hooks registered by main.tsx
-const routeChunkPrefetchers = new Map<string, () => void>()
-export function registerRouteChunk(prefix: string, loader: () => void) {
-  routeChunkPrefetchers.set(prefix, loader)
-}
-
 export function prefetchRoute(to: string) {
   if (!to || to.startsWith('http://') || to.startsWith('https://')) return
   const clean = to.split('#')[0]
@@ -309,15 +242,6 @@ export function prefetchRoute(to: string) {
   const paperMatch = /^\/paper\/([^/]+)$/.exec(path)
   if (paperMatch) {
     prefetchRpc('papers.get', { pmcid: decodeURIComponent(paperMatch[1]) })
-    return
-  }
-  if (path === '/explore') {
-    routeChunkPrefetchers.get('/explore')?.()
-    prefetchRpc('analytics.concentration', { exclude_legacy_cell_lines: true })
-    return
-  }
-  if (path === '/methodology') {
-    routeChunkPrefetchers.get('/methodology')?.()
     return
   }
   if (path === '/') {

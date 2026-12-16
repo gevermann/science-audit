@@ -1,3 +1,4 @@
+import { Tag } from './Tag'
 import { ArrowUpRight } from 'lucide-react'
 import type { Impact, ImpactGrade, Paper } from '../api'
 import { extractStructuredRefs, type RichRef } from './impactEvidence'
@@ -5,9 +6,9 @@ import { extractStructuredRefs, type RichRef } from './impactEvidence'
 export function ImpactBadge({ grade }: { grade: ImpactGrade | null }) {
   if (!grade) return null
   return (
-    <span className="impact-grade" data-grade={grade} title="How influential and widely used this paper is">
+    <Tag className={`impact-grade grade-${grade}`} title="How influential and widely used this paper is">
       Grade {grade}
-    </span>
+    </Tag>
   )
 }
 
@@ -69,16 +70,13 @@ export function ImpactMeters({
 export function ImpactPreview({ paper }: { paper: Impact }) {
   if (!paper.impact_grade && !paper.impact_summary) return null
   return (
-    <div className="impact-preview">
-      <div className="flex items-center gap-2">
-        <ImpactBadge grade={paper.impact_grade} />
-        {paper.impact_summary && (
-          <span className="truncate" title={paper.impact_summary}>
-            {paper.impact_summary}
-          </span>
-        )}
-      </div>
-      {paper.impact_grade && <ImpactMeters paper={paper} />}
+    <div className="impact-preview flex items-center gap-2">
+      <ImpactBadge grade={paper.impact_grade} />
+      {paper.impact_summary && (
+        <span className="truncate" title={paper.impact_summary}>
+          {paper.impact_summary}
+        </span>
+      )}
     </div>
   )
 }
@@ -213,9 +211,7 @@ export function ImpactCard({
       {pills.length > 0 && (
         <div className="reach-pills">
           {pills.map((p) => (
-            <span key={p} className="tag">
-              {p}
-            </span>
+            <Tag key={p}>{p}</Tag>
           ))}
         </div>
       )}

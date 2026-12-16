@@ -1,6 +1,7 @@
 import { ArrowUpRight, ZoomIn, X, Minus, Plus, Expand } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { ForesightLink } from './components/ForesightLink'
+import { Tag } from './components/Tag'
 import { ImpactPreview } from './components/ImpactBadge'
 import type { Item, Proof } from './api'
 
@@ -90,28 +91,27 @@ export function ProofImage({ proof, full = false }: { proof: Proof; full?: boole
 }
 
 export function Tier({ value }: { value: string }) {
-  return <span className={'tag ' + value}>{label(value)}</span>
+  return <Tag className={value}>{label(value)}</Tag>
 }
 
-export function Badges({ item: f }: { item: Item }) {
+export function Badges({ item: f, children }: { item: Item; children?: React.ReactNode }) {
   const count = f.pubpeer_comment_count
   return (
     <div className="badges">
       {f.effective_verdict !== 'confirmed' && (
-        <span className="tag dark">{label(f.effective_verdict)}</span>
+        <Tag className="dark">{label(f.effective_verdict)}</Tag>
       )}
-      <span className={'tag ' + f.effective_severity}>{label(f.effective_severity)}</span>
-      <span className="tag">{label(f.conclusion_impact)}</span>
-      <span className="tag">{label(f.issue_type)}</span>
+      <Tag className={f.effective_severity}>{label(f.effective_severity)}</Tag>
+      <Tag>{label(f.conclusion_impact)}</Tag>
+      <Tag>{label(f.issue_type)}</Tag>
       {f.is_retracted ? (
-        <span className="tag critical">Retracted</span>
-      ) : f.is_novel_discovery ? (
-        <span className="tag novel">Not on PubPeer</span>
+        <Tag className="critical">Retracted</Tag>
       ) : f.is_on_pubpeer ? (
-        <span className="tag">
+        <Tag>
           On PubPeer{count != null && ' (' + number(count) + (count === 1 ? ' comment)' : ' comments)')}
-        </span>
+        </Tag>
       ) : null}
+      {children}
     </div>
   )
 }
