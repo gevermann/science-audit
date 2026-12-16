@@ -1,5 +1,10 @@
 """Screen PMC figures for cross-paper reuse.
 
+Local mode: --index-dir DIR registers DIR/paper/figure images in SWEEP_DIR.
+Use --global-search for registered roots or --verify-cluster DIR for all pairs.
+Flat files use their stem as the paper ID. Index archives sit beside the images.
+Search prints JSONL in resized image coordinates and never connects to PostgreSQL.
+
 SWEEP_CACHE defaults to ~/.cache/science-audit/figures (or gs://bucket/prefix
 with google-cloud-storage). Set SWEEP_DINO_ONNX to a local DINOv2-small model
 and install onnxruntime for additional global retrieval candidates.
@@ -7,10 +12,10 @@ Requires numpy>=2, opencv-python-headless, psycopg[binary], requests and defused
 Use a dedicated SWEEP_DIR and run fetch, index, candidates, verify, review in order.
 The review output gives zero-based row IDs from verified.jsonl. Inspect the boxes
 in the resized grayscale images and compare captions, authors and attribution.
-For write, put only vetted rows in approved.json in SWEEP_DIR, for example
+For write --write-db, put only vetted rows in approved.json in SWEEP_DIR, for example
 {"3": {"pair": ["PMC123", "PMC456"], "rationale": "Describe the conflicting labels here"}}.
 For a large sweep use fetch --stream in an empty SWEEP_DIR, skip index, then
-run candidates, verify, review and write. The citation cap applies only to
+run candidates, verify, review and write --write-db. The citation cap applies only to
 flagged papers, after excluding anchors. Run clean to remove sweep files.
 """
 
@@ -22,8 +27,10 @@ import shutil
 import sys
 import tempfile
 import warnings
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from functools import lru_cache
+from itertools import combinations
 from pathlib import Path
 from urllib.parse import quote
 
@@ -46,9 +53,12 @@ from batch_scanner.image_embeddings import (
     FeatureCache,
     digest,
     dino_model,
-    embedding,
+    normalize_luminance_clahe,
+    root,
     save_archive,
+    sift_features,
 )
+from batch_scanner.image_embeddings import panel_embeddings as embedding
 from scripts.audit_db import connect
 
 cv.setNumThreads(1)
@@ -239,13 +249,13 @@ def fetch_index(pid):
 
 
 def gray(path):
-    a = cv.imread(str(path), 0)
-    if a is None or min(a.shape) < 180:
+    a = cv.imread(str(path))
+    if a is None or min(a.shape[:2]) < 48:
         return
     if max(a.shape) > 1400:
         scale = 1400 / max(a.shape)
         a = cv.resize(a, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA)
-    return a
+    return normalize_luminance_clahe(a)
 
 
 def tiles(a):
@@ -276,7 +286,7 @@ def features(path):
     store = cache(os.getenv("SWEEP_CACHE", "~/.cache/science-audit/figures"))
     refresh = os.getenv("SWEEP_REINDEX") == "1"
     model = dino_model(os.getenv("SWEEP_DINO_ONNX"))
-    key = f"{sha}-sift-v1"
+    key = f"{sha}-sift-v2"
     if out.exists() and not refresh:
         with np.load(out) as existing:
             same_model = not model or str(existing.get("model")) == model[0]
@@ -292,7 +302,7 @@ def features(path):
         try:
             values.update(
                 store.obtain(
-                    f"{sha}-dino-v1-{version}",
+                    f"{sha}-dino-v2-{version}",
                     lambda: embedding(session, path),
                     refresh,
                 )
@@ -307,23 +317,11 @@ def extract_features(path):
     a = gray(path)
     if a is None:
         return
-    # Limit feature density in text and avoid blank margins.
-    mask = cv.inRange(cv.blur(a, (11, 11)), 6, 245)
-    # Use the high-contrast subset for retrieval only. Small Transwell
-    # overlaps can disappear under this cap during geometric verification.
-    _, sparse = cv.SIFT_create(
-        nfeatures=1800, contrastThreshold=0.025
-    ).detectAndCompute(a, mask)
-    kp, d = cv.SIFT_create(nfeatures=12000, contrastThreshold=0.02).detectAndCompute(
-        a, mask
-    )
-    xy = np.float32([p.pt for p in kp])
+    xy, d = sift_features(a)
     return {
         "xy": xy,
-        "sparse": np.uint8(sparse[:500])
-        if sparse is not None
-        else np.empty((0, 128), "B"),
-        "d": np.uint8(d) if d is not None else np.empty((0, 128), "B"),
+        "d": d,
+        "sparse": d[:500],
         "hashes": np.array(list(tiles(a)), dtype="B").reshape(-1, 8),
     }
 
@@ -349,11 +347,7 @@ def reflect(d):
     )
 
 
-def root(d):
-    return np.sqrt(d.astype("f") / np.maximum(d.sum(1, keepdims=True, dtype="f"), 1))
-
-
-def retrieve(files):
+def retrieve(files, top_k=5, papers=None):
     # Random hyperplane cosine hashes for local features, DCT hashes for tiles.
     rng = np.random.default_rng(1729)
     projection = rng.standard_normal((128, 128), dtype="f")
@@ -365,7 +359,7 @@ def retrieve(files):
             if "embedding" in z:
                 vectors.setdefault(str(z["model"]), []).append((i, z["embedding"]))
     sample = np.concatenate(sample)
-    center = sample.mean(0)
+    center = sample.mean(0) if len(sample) else 0
     bits, tilesets = [], []
     for p in files:
         with np.load(p) as z:
@@ -377,22 +371,28 @@ def retrieve(files):
             )
             tilesets.append(z["hashes"])
     n = len(files)
-    papers = np.array([p.parent.name for p in files])
+    papers = np.array(papers if papers is not None else [p.parent.name for p in files])
     pairs = set()
     # Keep model versions separate. Global similarity only proposes pairs,
     # which still have to pass the same local geometric verification.
     for group in vectors.values():
-        indices, features = zip(*group)
-        matrix = np.float32(features)
-        for k, i in enumerate(indices):
-            similarity = matrix @ matrix[k]
-            for j in np.argsort(-similarity)[:6]:
-                if similarity[j] >= 0.95 and papers[i] != papers[indices[j]]:
-                    pairs.add(tuple(sorted((i, indices[j]))))
+        owner = np.repeat(
+            [i for i, _ in group], [len(np.atleast_2d(v)) for _, v in group]
+        )
+        matrix = np.vstack([v for _, v in group]).astype("f")
+        for i, vectors_i in group:
+            scores = np.full(n, -np.inf)
+            np.maximum.at(
+                scores, owner, (matrix @ np.atleast_2d(vectors_i).astype("f").T).max(1)
+            )
+            scores[papers == papers[i]] = -np.inf
+            for j in np.argsort(-scores)[:top_k]:
+                if np.isfinite(scores[j]):
+                    pairs.add(tuple(sorted((i, int(j)))))
     for arrays, threshold, minvotes in [(tilesets, 6, 2), (bits, 21, 6)]:
         owner = np.repeat(np.arange(n), list(map(len, arrays)))
         codes = np.concatenate(arrays)
-        votes = np.zeros(n * n, "i")
+        votes = [Counter() for _ in range(n)]
         # Probe several bit subsets. Ignore crowded buckets dominated by glyphs.
         for _ in range(6):
             cols = rng.choice(codes.shape[1] * 8, 19, replace=False)
@@ -411,15 +411,15 @@ def retrieve(files):
                 a, b = idx[i], idx[i + shift]
                 good = np.bitwise_count(codes[a] ^ codes[b]).sum(1) <= threshold
                 x, y = owner[a[good]], owner[b[good]]
-                np.add.at(votes, np.minimum(x, y) * n + np.maximum(x, y), 1)
-        scores = votes.reshape(n, n)
-        for i in range(n):
-            row = scores[i] + scores[:, i]
-            row[papers == papers[i]] = 0
-            for j in np.argsort(row)[-5:]:
-                if row[j] >= minvotes:
-                    pairs.add(tuple(sorted((int(i), int(j)))))
-        print("candidate figures", len(pairs), flush=True)
+                for left, right in zip(x.tolist(), y.tolist()):
+                    if papers[left] != papers[right]:
+                        votes[left][right] += 1
+                        votes[right][left] += 1
+        for i, row in enumerate(votes):
+            for j, count in row.most_common(top_k):
+                if count >= minvotes:
+                    pairs.add(tuple(sorted((i, j))))
+        print("candidate figures", len(pairs), flush=True, file=sys.stderr)
     return sorted(pairs)
 
 
@@ -470,93 +470,192 @@ def verification_image(path):
         return gray(folder / pid / path.name)
 
 
-def verify_group(group):
-    b, others = group
-    with np.load(b + ".npz") as z:
-        target, xy = root(z["d"]), z["xy"]
-    if len(target) < 20:
-        return []
-    tree = cv.flann_Index(target, {"algorithm": 1, "trees": 3})
-    hits = []
-    for a in others:
-        with np.load(a + ".npz") as z:
-            src, pt = root(z["d"]), z["xy"]
-        if len(src) < 20:
-            continue
-        for flip, desc in enumerate((src, reflect(src))):
-            ids, dist = tree.knnSearch(desc, 2, params={"checks": 24})
-            ok = np.flatnonzero(dist[:, 0] < 0.75**2 * dist[:, 1])
-            if len(ok) < 20:
-                continue
+def _geometry(matrix, hull):
+    # Check the local derivative throughout the supported region, never at
+    # an arbitrary origin outside a cropped panel.
+    points = np.vstack([hull, hull.mean(0)])
+    denom = points @ matrix[2, :2] + matrix[2, 2]
+    if not (np.all(denom > 1e-6) or np.all(denom < -1e-6)):
+        return
+    mapped = (points @ matrix[:2, :2].T + matrix[:2, 2]) / denom[:, None]
+    jac = (matrix[:2, :2] - mapped[:, :, None] * matrix[2, :2]) / denom[:, None, None]
+    if not np.isfinite(jac).all() or np.any(np.linalg.det(jac) <= 0):
+        return
+    major, minor = np.linalg.svd(jac, compute_uv=False).T
+    if np.any((minor < 0.32) | (major > 3.15) | (major > 1.8 * minor)):
+        return
+    u, v = jac[-1].T
+    sx = np.linalg.norm(u)
+    sy = np.linalg.det(jac[-1]) / sx
+    return {
+        "rotation_deg": float(np.degrees(np.arctan2(u[1], u[0]))),
+        "scale_x": float(sx),
+        "scale_y": float(sy),
+        "shear_deg": float(np.degrees(np.arctan2(u @ v, sx * sy))),
+    }
+
+
+def _dog(plane):
+    p = plane.astype("f")
+    return cv.GaussianBlur(p, (0, 0), 1) - cv.GaussianBlur(p, (0, 0), 3)
+
+
+def _corr(a, b):
+    a, b = a - a.mean(), b - b.mean()
+    energy = np.sqrt(np.mean(a * a) * np.mean(b * b))
+    return float(np.mean(a * b) / energy) if energy > 1 else 0.0
+
+
+def _score(a, b, matrix, points):
+    aligned = cv.warpPerspective(a, matrix, b.shape[::-1])
+    mask = np.zeros_like(b)
+    cv.fillConvexPoly(mask, cv.convexHull(np.int32(points)), 255)
+    y, x = np.nonzero(cv.erode(mask, np.ones((9, 9), "B")))
+    if len(x) < 1400:
+        return
+    u, v = _dog(aligned), _dog(b)
+    signal = u[y, x]
+    score = _corr(signal, v[y, x])
+    if score < 0.68 or min(signal.std(), v[y, x].std()) < 2:
+        return
+    null = []
+    for dx, dy in ((13, 0), (-13, 0), (0, 13), (0, -13), (23, 17), (-23, -17)):
+        xx, yy = x + dx, y + dy
+        valid = (xx >= 0) & (yy >= 0) & (xx < b.shape[1]) & (yy < b.shape[0])
+        if valid.sum() >= 500:
+            null.append(_corr(signal[valid], v[yy[valid], xx[valid]]))
+    if not null or score - max(null) < 0.25:
+        return
+    return {
+        "dog_zncc": score,
+        "null_zncc": max(null),
+        "overlap_px": len(x),
+        "ncc": _corr(aligned[y, x].astype("f"), b[y, x].astype("f")),
+    }
+
+
+def _fits(x, y):
+    affine, mask = cv.estimateAffine2D(
+        x, y, method=cv.RANSAC, ransacReprojThreshold=2.5
+    )
+    if affine is not None:
+        yield "affine", np.vstack([affine, [0, 0, 1]]), mask
+    matrix, mask = cv.findHomography(x, y, getattr(cv, "USAC_MAGSAC", cv.RANSAC), 2.5)
+    if matrix is not None:
+        yield "homography", matrix, mask
+
+
+def _targets(b, target):
+    """Build both search trees once per target figure in a cluster."""
+    for inverted in (False, True):
+        plane = 255 - b if inverted else b
+        xy, d = sift_features(plane) if inverted else target
+        if len(d) >= 20:
+            yield (
+                inverted,
+                plane,
+                xy,
+                cv.flann_Index(root(d), {"algorithm": 1, "trees": 4}),
+            )
+
+
+def _verify(a, b, source, targets):
+    pt, src = source
+    if len(src) < 20:
+        return
+    src = root(src)
+    best = None
+    for inverted, plane, xy, tree in targets:
+        for mirror, desc in ((False, src), (True, reflect(src))):
+            ids, dist = tree.knnSearch(desc, 2, params={"checks": 64})
+            ok = np.flatnonzero(dist[:, 0] < 0.77**2 * dist[:, 1])
             ok = ok[np.argsort(dist[ok, 0])]
             ok = ok[np.unique(ids[ok, 0], return_index=True)[1]]
             if len(ok) < 20:
                 continue
             x = pt[ok].copy()
-            if flip:
+            if mirror:
                 x[:, 0] *= -1
             y = xy[ids[ok, 0]]
-            mat, inliers = cv.estimateAffinePartial2D(
-                x, y, method=cv.RANSAC, ransacReprojThreshold=2.5
-            )
-            if mat is None or inliers.sum() < 20:
-                continue
-            if flip:
-                mat[:, 0] *= -1
-            src_pts = pt[ok][inliers.ravel() > 0]
-            dst_pts = y[inliers.ravel() > 0]
-            err = np.linalg.norm(src_pts @ mat[:, :2].T + mat[:, 2] - dst_pts, axis=1)
-            if np.median(err) > 1.5:
-                continue
-            if any(
-                min(np.ptp(p, axis=0)) < 40 or cv.contourArea(cv.convexHull(p)) < 1800
-                for p in (src_pts, dst_pts)
-            ):
-                continue
-            im = verification_image(b)
-            original = verification_image(a)
-            if im is None or original is None:
-                raise ValueError(f"Cannot recover verification images {a}, {b}")
-            aligned = cv.warpAffine(original, mat, im.shape[::-1])
-            mask = np.zeros_like(im)
-            cv.fillConvexPoly(mask, cv.convexHull(dst_pts.astype("i")), 255)
-            for plane in (aligned, im):
-                mask &= cv.inRange(plane, 8, 247)
-            sel = mask > 0
-            if sel.sum() < 1400:
-                continue
+            for kind, mat, mask in _fits(x, y):
+                keep = mask.ravel() > 0
+                if keep.sum() < 20:
+                    continue
+                start, end = x[keep], y[keep]
+                hull = cv.convexHull(start).reshape(-1, 2)
+                if any(
+                    cv.contourArea(cv.convexHull(p)) < 1800
+                    or min(cv.minAreaRect(p)[1]) < 32
+                    for p in (start, end)
+                ):
+                    continue
+                geometry = _geometry(mat, hull)
+                if not geometry:
+                    continue
+                residual = cv.perspectiveTransform(start[:, None], mat)[:, 0] - end
+                error = float(np.median(np.linalg.norm(residual, axis=1)))
+                if error > 1.5:
+                    continue
+                if mirror:
+                    mat[:, 0] *= -1
+                score = _score(a, plane, mat, end)
+                if not score or (
+                    best and score["dog_zncc"] <= best["dog_zncc"] + 0.005
+                ):
+                    continue
+                best = dict(
+                    **geometry,
+                    **score,
+                    mirror=mirror,
+                    inverted=inverted,
+                    model=kind,
+                    matrix=mat.tolist(),
+                    inliers=len(end),
+                    median_error_px=error,
+                    box_a=cv.boundingRect(pt[ok][keep]),
+                    box_b=cv.boundingRect(end),
+                    shape_a=a.shape,
+                    shape_b=b.shape,
+                )
+    return best
 
-            def corr(u, v):
-                if min(u.std(), v.std()) < 2:
-                    return -1
-                return float(np.corrcoef(u, v)[0, 1])
 
-            ncc = corr(aligned[sel], im[sel])
-            if ncc < 0.72:
-                continue
-            u, v = [
-                p.astype("f") - cv.GaussianBlur(p, (0, 0), 2) for p in (aligned, im)
-            ]
-            hp = corr(u[sel], v[sel])
-            hits.append(
-                {
-                    "pmcid_a": Path(a).parent.name,
-                    "pmcid_b": Path(b).parent.name,
-                    "figure_a": Path(a).name,
-                    "figure_b": Path(b).name,
-                    "affine_a_to_b": mat.tolist(),
-                    "horizontal_flip": bool(flip),
-                    "inliers": len(src_pts),
-                    "median_error_px": float(np.median(err)),
-                    "ncc": ncc,
-                    "highpass_ncc": hp,
-                    "shape_b": im.shape,
-                    "shape_a": original.shape,
-                    "box_a": cv.boundingRect(src_pts),
-                    "box_b": cv.boundingRect(dst_pts),
-                    "mask_pixels": int(sel.sum()),
-                }
+def verify_pair_invariant(img_a, img_b):
+    """Return evidence or None. Matrix maps original A pixels to B (x right, y down)."""
+    a, b = map(normalize_luminance_clahe, (img_a, img_b))
+    return _verify(a, b, sift_features(a), _targets(b, sift_features(b)))
+
+
+def _cached_features(path):
+    with np.load(str(path) + ".npz") as z:
+        return z["xy"], z["d"]
+
+
+def verify_group(group):
+    b, others, *metadata = group
+    im = verification_image(b)
+    if im is None:
+        raise ValueError(f"Cannot recover verification image {b}")
+    targets = list(_targets(im, _cached_features(b)))
+    hits = []
+    for a in others:
+        original = verification_image(a)
+        if original is None:
+            raise ValueError(f"Cannot recover verification images {a}, {b}")
+        hit = _verify(original, im, _cached_features(a), targets)
+        if hit:
+            hit.update(
+                pmcid_a=metadata[0][a] if metadata else Path(a).parent.name,
+                pmcid_b=metadata[0][b] if metadata else Path(b).parent.name,
+                figure_a=Path(a).name,
+                figure_b=Path(b).name,
+                horizontal_flip=hit["mirror"],
+                highpass_ncc=hit["dog_zncc"],
+                mask_pixels=hit["overlap_px"],
             )
+            if hit["model"] == "affine":
+                hit["affine_a_to_b"] = hit["matrix"][:2]
+            hits.append(hit)
     return hits
 
 
@@ -669,6 +768,63 @@ def clean():
         (D / name).unlink(missing_ok=True)
 
 
+def directory_search(args):
+    """Paper IDs are top-level subdirectories or stems for standalone figures."""
+    manifest = D / "image_roots.json"
+    roots = set(json.loads(manifest.read_text())) if manifest.exists() else set()
+    if args.index_dir:
+        roots.add(str(args.index_dir.resolve()))
+    if args.verify_cluster:
+        roots = {str(args.verify_cluster.resolve())}
+    records = []
+    for folder in sorted(roots):
+        base = Path(folder)
+        if not base.is_dir():
+            raise ValueError(f"Missing figure directory {base}")
+        for path in sorted(base.rglob("*")):
+            if path.is_file() and path.suffix.lower() in FIGURES:
+                paper = (
+                    path.stem
+                    if path.parent == base
+                    else path.relative_to(base).parts[0]
+                )
+                records.append((paper, path))
+    if not records:
+        raise ValueError("No figures found. Supply --index-dir DIR first.")
+    records.sort()
+    with ProcessPoolExecutor(args.workers) as pool:
+        list(pool.map(features, (p for _, p in records)))
+        if args.index_dir:
+            D.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(json.dumps(sorted(roots)))
+        if not (args.verify_cluster or args.global_search):
+            return
+        indexed = [
+            (paper, path)
+            for paper, path in records
+            if Path(str(path) + ".npz").exists()
+        ]
+        if len(indexed) < 2:
+            return
+        ids, images = zip(*indexed)
+        if args.verify_cluster:
+            pairs = combinations(range(len(images)), 2)
+        else:
+            pairs = retrieve([Path(str(p) + ".npz") for p in images], args.top_k, ids)
+        groups = {}
+        paper_by_path = {str(path): paper for paper, path in indexed}
+        for i, j in pairs:
+            if ids[i] != ids[j]:
+                groups.setdefault(str(images[j]), []).append(str(images[i]))
+        jobs = (
+            (b, others, {p: paper_by_path[p] for p in [b, *others]})
+            for b, others in groups.items()
+        )
+        for hits in pool.map(verify_group, jobs):
+            for hit in hits:
+                print(json.dumps(hit), flush=True)
+
+
 if __name__ == "__main__":
     commands = {
         "fetch": lambda: download(args),
@@ -682,7 +838,29 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("stage", choices=commands)
+    parser.add_argument("stage", nargs="?", choices=commands)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--index-dir",
+        type=Path,
+        help="Register and index DIR/paper/figure files in SWEEP_DIR",
+    )
+    mode.add_argument(
+        "--verify-cluster",
+        type=Path,
+        help="Verify every cross-paper pair under DIR and emit JSONL",
+    )
+    parser.add_argument(
+        "--global-search",
+        action="store_true",
+        help="Search registered directories and emit JSONL",
+    )
+    parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument(
+        "--write-db",
+        action="store_true",
+        help="Stage only vetted approved.json rows from a reviewed sweep",
+    )
     parser.add_argument(
         "--journals",
         nargs="+",
@@ -697,4 +875,22 @@ if __name__ == "__main__":
         help="Index research articles during fetch and discard images",
     )
     args = parser.parse_args()
-    commands[args.stage]()
+    if args.index_dir or args.verify_cluster or args.global_search:
+        if (
+            args.stage
+            or args.write_db
+            or (args.verify_cluster and args.global_search)
+            or args.top_k < 1
+        ):
+            parser.error(
+                "Use one search mode with positive --top-k. Database writes require a separate reviewed sweep."
+            )
+        directory_search(args)
+    elif args.write_db and args.stage in (None, "review", "write"):
+        review(True)
+    elif not args.stage or args.stage == "write" or args.write_db:
+        parser.error(
+            "Choose a stage or directory mode. Use write --write-db for approved rows."
+        )
+    else:
+        commands[args.stage]()

@@ -4,19 +4,24 @@ import hashlib
 import logging
 import math
 import re
+import zipfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from itertools import combinations
+from decimal import Decimal
+from itertools import combinations, groupby
 from pathlib import Path
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
-from openpyxl.utils import get_column_letter, range_boundaries
+from openpyxl.utils import column_index_from_string, get_column_letter, range_boundaries
 
 from . import source_data_forensics as sdf
 from . import source_data_forensics_v8 as v8
 
 V9_RULES = {
+    "cross_sheet_fractional_tail",
+    "shared_formula_offset",
+    "cross_sheet_x_joined_offset",
     "fractional_carryover",
     "offset_modes",
     "zero_clipped_offset",
@@ -69,11 +74,15 @@ def compare(a, b, emit):
     n = len(d)
     if n < 8 or not np.any(abs(d) > 1e-9):
         return
-    integral = abs(d - np.rint(d)) < 1e-9
+    integral = (x + np.rint(d) == y) | (y - np.rint(d) == x)
     if (
         integral.mean() >= 0.95
         and np.unique(np.rint(d[integral])).size >= 3
-        and np.unique((x % 1).round(6)).size >= 0.8 * n
+        and max(abs(x).max(), abs(y).max()) < 1e9
+        and not MASS.search(a.label + " " + b.label)
+        and precise(x[integral])
+        and precise(y[integral])
+        and len(set(tails(x))) >= 0.8 * n
         and (abs(d) > 1e-7).mean() >= 0.6
     ):
         emit("fractional_carryover", a, b=b.ref, n=n, matched=int(integral.sum()))
@@ -645,9 +654,251 @@ def enrich(segments, legacy, hints, emit):
                         report("ols_residual", fit)
 
 
+MASS = re.compile(r"mass\s*defect|exact\s*mass|m\s*/\s*z", re.IGNORECASE)
+AXIS_LABEL = re.compile(
+    r"\b(?:wave\s*(?:length|number)|time|minutes?|min|seconds?|sec|nm|cm\s*\^?[-−]1|cm⁻¹|potential|temp(?:erature)?|hours?|hr|frequency|voltage|axis|index)\b",
+    re.IGNORECASE,
+)
+DERIVED = re.compile(
+    r"%|\b(?:mean|average|avg|sd|sem|total|sum|norm|delta|diff|fold|log|ratio|calibrat|baseline|blank|bg|background|pct|percent)\w*",
+    re.IGNORECASE,
+)
+OFFSET = re.compile(
+    r"=\s*\$?([A-Z]{1,3})\$?(\d+)\s*([+-])\s*((?:\d*\.\d+|\d+\.?)(?:E[+-]?\d+)?)\s*",
+    re.IGNORECASE,
+)
+DISPLAY = re.compile(
+    r"offsets?\s+for\s+clarity|vertically\s+shifted|\bstacked\b", re.IGNORECASE
+)
+
+
+def precise(x):
+    return np.count_nonzero(abs(x - x.round(2)) > 1e-6) >= 0.7 * len(x)
+
+
+def tails(x):
+    # Floor residues work across zero. Never round two nearby tails into one.
+    for value in x:
+        if abs(value) >= 1e9 or 0 < abs(value) < 1e-15:
+            yield None
+        else:
+            residue = Decimal(str(float(value))) % 1
+            yield residue + 1 if residue < 0 else residue
+
+
+def formula_offsets(sheet, data, labels, formulas, emit):
+    # sdf.sheets uses openpyxl's raw worksheet XML reader (data_only=False).
+    # Its shared-formula Translator expands each empty <f si=...> at its own
+    # coordinate, independently of the optional cached numeric result.
+    for (j, seg), entries in formulas.items():
+        label = labels.get((j, seg), "")
+        if excluded(label) or DERIVED.search(label) or AXIS_LABEL.search(label):
+            continue
+        matches = []
+        for row, expression in entries:
+            m = OFFSET.fullmatch(expression)
+            if not m or int(m[2]) != row:
+                continue
+            source = column_index_from_string(m[1].upper())
+            key = source, seg
+            header = labels.get(key, "")
+            if (
+                source == j
+                or row not in data.get(key, {})
+                or excluded(header)
+                or DERIVED.search(header)
+                or AXIS_LABEL.search(header)
+            ):
+                continue
+            delta = float(m[3] + m[4])
+            if math.isfinite(delta) and delta:
+                matches.append((row, source, delta, expression))
+        for (_, source), group in groupby(
+            enumerate(matches), lambda t: (t[1][0] - t[0], t[1][1])
+        ):
+            block = [item for _, item in group]
+            parts = [(d, len(list(g))) for d, g in groupby(block, lambda item: item[2])]
+            if len(block) >= 4 and all(n >= 2 for _, n in parts):
+                start = block[0][0]
+                a = Segment(
+                    sheet,
+                    "column",
+                    source,
+                    start,
+                    labels.get((source, seg), ""),
+                    np.array([data[source, seg][item[0]] for item in block]),
+                    0,
+                )
+                emit(
+                    "shared_formula_offset",
+                    a,
+                    b=[sheet, "column", j, start, block[-1][0], label],
+                    n=len(block),
+                    offsets=parts[:16],
+                    formula=block[0][3],
+                )
+
+
+def display_note(path):
+    # Captions can be outside the data rectangle or overwritten by headers.
+    if path.suffix.lower() != ".xlsx":
+        with path.open("rb") as stream:
+            text = stream.read(8 << 20).decode(errors="ignore")
+        if path.suffix.lower() in (".xml", ".nxml"):
+            text = " ".join(
+                re.findall(r"<caption\b[^>]*>(.*?)</caption>", text, re.DOTALL)
+            )
+            text = re.sub(r"<[^>]*>", " ", text)
+        return bool(DISPLAY.search(text))
+    with zipfile.ZipFile(path) as book:
+        if sum(i.file_size for i in book.infolist()) > 256 << 20:
+            raise ValueError("oversize workbook")
+        for name in book.namelist():
+            if (
+                name == "xl/sharedStrings.xml"
+                or name.startswith("xl/worksheets/")
+                and name.endswith(".xml")
+            ):
+                with book.open(name) as stream:
+                    overlap = ""
+                    while chunk := stream.read(65536):
+                        text = overlap + chunk.decode(errors="ignore")
+                        if DISPLAY.search(text):
+                            return True
+                        overlap = text[-100:]
+    return False
+
+
+class CrossSheets:
+    def __init__(self):
+        self.windows = {}
+        self.axes = defaultdict(list)
+
+    def fraction(self, asset, a, residues, emit):
+        # One witness per fixed-size key bounds work even for repetitive grids.
+        # Merge consecutive window hits on the same diagonal before validation.
+        spans = {}
+        for i in range(len(residues) - 4):
+            window = tuple(residues[i : i + 5])
+            if len(set(window)) < 4:
+                window = tuple(residues[i : i + 8])
+                if len(window) < 8:
+                    continue
+            if None in window:
+                continue
+            key = a.orientation, window
+            other, b, j = self.windows.setdefault(key, (asset, a, i))
+            if (other, b.sheet) == (asset, a.sheet):
+                continue
+            diagonal = b, j - i
+            if diagonal in spans and spans[diagonal][1] >= i:
+                spans[diagonal][1] = max(spans[diagonal][1], i + len(window))
+            else:
+                if diagonal in spans:
+                    self.match(a, b, other, j - i, *spans[diagonal][:2], residues, emit)
+                spans[diagonal] = [i, i + len(window), other]
+        for (b, shift), (start, stop, other) in spans.items():
+            self.match(a, b, other, shift, start, stop, residues, emit)
+
+    @staticmethod
+    def match(a, b, other, shift, start, stop, residues, emit):
+        n = stop - start
+        if Counter(residues[start:stop]).most_common(1)[0][1] >= 0.7 * n:
+            return
+        x = a.x[start:stop]
+        y = b.x[start + shift : stop + shift]
+        if not precise(x) or not precise(y) or np.count_nonzero(x != y) < 5:
+            return
+        emit(
+            "cross_sheet_fractional_tail",
+            a,
+            b=b.ref,
+            b_asset=other,
+            n=n,
+            starts=[a.start + start, b.start + start + shift],
+            offsets=np.rint(y - x).astype(int)[:12].tolist(),
+        )
+
+    def series(self, asset, sheet, data, labels, emit):
+        axis = {}
+        for key in sorted(data):
+            j, seg = key
+            label = labels.get(key, "")
+            values = data[key]
+            if AXIS_LABEL.search(label):
+                axis[seg] = key
+                continue
+            if (
+                seg not in axis
+                or len(values) < 20
+                or not label
+                or excluded(label)
+                or DERIVED.search(label)
+            ):
+                continue
+            axis_key = axis[seg]
+            points = [(data[axis_key][r], r) for r in values if r in data[axis_key]]
+            rows = dict(points)
+            if len(rows) < 20 or len(rows) != len(points):
+                continue
+            name = label.strip().casefold()
+            x = np.array(sorted(rows))
+            y = np.array([values[rows[t]] for t in x])
+            if sdf._is_monotonic(y):
+                continue
+            a = Segment(sheet, "column", j, min(rows.values()), label, y, 0)
+            family = AXIS_LABEL.search(labels[axis_key]).group().casefold()
+            for other, b, b_axis, bx, block in self.axes[family]:
+                if (asset, sheet, axis_key) == (
+                    other,
+                    b.sheet,
+                    block,
+                ) or b.label.strip().casefold() == name:
+                    continue
+                common, ia, ib = np.intersect1d(
+                    x, bx, assume_unique=True, return_indices=True
+                )
+                if len(common) < 20:
+                    continue
+                u, v = y[ia], b.x[ib]
+                d = v - u
+                tol = 1e-4 * min(np.ptp(u), np.ptp(v))
+                for left, right in runs(abs(np.diff(d)) <= 2 * tol):
+                    right += 1
+                    if right - left < 20:
+                        continue
+                    p, q = u[left:right], v[left:right]
+                    delta = float(np.median(q - p))
+                    residual = float(abs(q - p - delta).max())
+                    scale = float(min(np.ptp(p), np.ptp(q)))
+                    if (
+                        abs(delta) > 1e-9
+                        and residual <= 1e-4 * scale
+                        and residual < abs(delta)
+                        and min(len(set(p)), len(set(q))) >= 20
+                        and not sdf._is_monotonic(p)
+                        and not sdf._is_monotonic(q)
+                    ):
+                        emit(
+                            "cross_sheet_x_joined_offset",
+                            a,
+                            b=b.ref,
+                            b_asset=other,
+                            axes=[axis_key[0], b_axis],
+                            n=int(right - left),
+                            delta=delta,
+                            x_range=[float(common[left]), float(common[right - 1])],
+                            max_residual=residual,
+                            scale=scale,
+                        )
+            self.axes[family].append((asset, a, axis_key[0], x, axis_key))
+
+
 class Paper(v8.Paper):
     def __init__(self, hints=()):
         super().__init__()
+        self.cross = CrossSheets()
+        self.display = False
         self.hints = hints
         self.shadow = defaultdict(list)
         self.drops = Counter()
@@ -670,6 +921,23 @@ class Paper(v8.Paper):
             if rule in v8.V8_RULES
             else "source_data_v6"
         )
+        if rule == "cross_sheet_fractional_tail" and a and a.orientation == "column":
+            # Adjacent diagonals describe one time-by-replicate rectangle.
+            for hit in self.shadow[rule]:
+                width = hit.get("replicates", 1)
+                if (
+                    hit.get("asset") == self.asset
+                    and hit["a"][:2] == a.ref[:2]
+                    and hit["a"][2] + width == a.index
+                    and hit["b"][:2] == evidence["b"][:2]
+                    and hit["b"][2] + width == evidence["b"][2]
+                    and all(hit[k] == evidence[k] for k in ("b_asset", "starts", "n"))
+                ):
+                    hit["replicates"] = width + 1
+                    hit.setdefault("replicate_offsets", [hit["offsets"]]).append(
+                        evidence["offsets"]
+                    )
+                    return
         self.shadow[rule].append(
             dict(
                 rule=rule,
@@ -693,6 +961,13 @@ class Paper(v8.Paper):
             seeded=seeded,
             xlsx=xlsx,
         )
+        if xlsx:
+            formula_offsets(sheet, data, labels, formulas, self.emit)
+        if not self.display and not any(
+            DISPLAY.search(t) for t in (sheet, *labels.values())
+        ):
+            self.cross.series(asset, sheet, data, labels, self.emit)
+            self.fractions(asset, sheet, data, labels, ids)
         if not self.remaining:
             self.drops["sheets"] += 1
             return
@@ -780,6 +1055,43 @@ class Paper(v8.Paper):
                 if len(group) >= 3:
                     windows(group, self.emit)
 
+    def fractions(self, asset, sheet, data, labels, ids):
+        rows = defaultdict(dict)
+        for key, values in data.items():
+            j, _ = key
+            label = labels.get(key, "")
+            if excluded(label) or MASS.search(label) or AXIS_LABEL.search(label):
+                continue
+            if len(values) >= 5:
+                residues = list(tails(values.values()))
+                # A column-specific background also repeats horizontally on
+                # every row. Remove it before indexing either orientation.
+                if Counter(residues).most_common(1)[0][1] >= 0.7 * len(residues):
+                    continue
+                self.tail_runs(asset, sheet, "column", j, label, values, residues)
+            if len(data) >= 5:
+                for r, value in values.items():
+                    rows[r][j] = value
+        for r, values in rows.items():
+            label = ids.get(r, "")
+            if len(values) >= 5 and not MASS.search(label) and not excluded(label):
+                self.tail_runs(
+                    asset, sheet, "row", r, label, values, list(tails(values.values()))
+                )
+
+    def tail_runs(self, asset, sheet, orientation, index, label, values, residues):
+        for gap, group in groupby(enumerate(values), lambda pair: pair[1] - pair[0]):
+            coords = [r for _, r in group]
+            if len(coords) < 5:
+                continue
+            x = np.array([values[r] for r in coords], dtype=float)
+            if np.count_nonzero(abs(x - x.round(2)) > 1e-6) >= 4:
+                a = Segment(sheet, orientation, index, coords[0], label, x, 0)
+                start = coords[0] - gap
+                self.cross.fraction(
+                    asset, a, residues[start : start + len(x)], self.emit
+                )
+
     def end(self, legacy):
         pooled(self.segments, self.emit)
         local = [h for h in self.hits if h.get("asset") == self.asset]
@@ -798,7 +1110,9 @@ class Paper(v8.Paper):
 
 def scan_paper(paths, *, disclosed=(), xml=(), only=False):
     """Use the legacy parser once and add bounded sheet callbacks before reduction."""
+    xml = tuple(map(Path, xml))
     paper = Paper(seed_hints(xml))
+    caption = any(display_note(p) for p in xml)
     seen = set()
     hits = []
     for path in map(Path, paths):
@@ -807,6 +1121,7 @@ def scan_paper(paths, *, disclosed=(), xml=(), only=False):
             continue
         seen.add(key)
         paper.begin(path.name)
+        paper.display = caption or display_note(path)
         legacy = sdf._scan_book(path, paper, key[1])
         paper.end(legacy)
         hits.extend(legacy)

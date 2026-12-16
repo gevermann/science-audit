@@ -247,7 +247,7 @@ def get(url, **params):
     return response
 
 
-def studies(nct, limit):
+def studies(nct, limit, journal=None, max_scan=20):
     params = {
         "filter.overallStatus": "COMPLETED",
         "query.term": "AREA[Phase](PHASE2 OR PHASE3 OR PHASE4) AND AREA[HasResults]true",
@@ -255,14 +255,21 @@ def studies(nct, limit):
     }
     if nct:
         params["filter.ids"] = nct
-    while limit:
+    elif journal:
+        # Citation hits include background references. Verify result papers in PubMed.
+        params["query.term"] += f' AND AREA[ReferenceCitation]"{journal}"'
+        params["pageSize"] = 50
+    pages = 0
+    while True:
         page = get(API, **params).json()
         for study in page["studies"]:
             yield study
-            limit -= 1
-            if not limit:
-                return
-        if not page.get("nextPageToken"):
+            if not journal or nct:
+                limit -= 1
+                if not limit:
+                    return
+        pages += 1
+        if not page.get("nextPageToken") or (journal and pages >= max_scan):
             return
         params["pageToken"] = page["nextPageToken"]
 
@@ -389,7 +396,13 @@ def main():
         choices=sorted(j.lower() for j in set(JOURNALS) | set(JOURNALS.values())),
     )
     parser.add_argument(
-        "--limit", type=int, default=10, help="Maximum registry studies to inspect"
+        "--limit",
+        type=int,
+        default=10,
+        help="Maximum studies (matching studies with --journal)",
+    )
+    parser.add_argument(
+        "--max-scan", type=int, default=20, help="Maximum CT.gov pages with --journal"
     )
     parser.add_argument(
         "--dry-run",
@@ -400,8 +413,12 @@ def main():
         "--fda", type=str.upper, help="NDA or BLA number for a single --nct"
     )
     args = parser.parse_args()
-    if args.limit < 1 or (args.nct and not re.fullmatch(r"NCT\d{8}", args.nct)):
-        parser.error("Expected positive limit and a valid NCT identifier")
+    if (
+        args.max_scan < 1
+        or args.limit < 1
+        or (args.nct and not re.fullmatch(r"NCT\d{8}", args.nct))
+    ):
+        parser.error("Expected positive limit and max-scan and a valid NCT identifier")
     if args.fda and (not args.nct or not re.fullmatch(r"(?:NDA|BLA)\d{6}", args.fda)):
         parser.error("--fda requires --nct and an application like NDA022341")
     journals = {
@@ -411,10 +428,15 @@ def main():
     }
     report = {"studies": [], "errors": [], "inspected": 0}
     try:
-        for study in studies(args.nct, args.limit):
+        journal = next(iter(journals)) if args.journal else None
+        for study in studies(args.nct, args.limit, journal, args.max_scan):
             report["inspected"] += 1
             errors = []
             papers = list(publications(study, journals, errors))
+            if journal and not args.nct and not papers:
+                nct = study["protocolSection"]["identificationModule"]["nctId"]
+                report["errors"].extend(f"{nct} {error}" for error in errors)
+                continue
             if papers or args.nct or errors:
                 item = {
                     "nct": study["protocolSection"]["identificationModule"]["nctId"],
@@ -424,6 +446,8 @@ def main():
                 report["studies"].append(item)
                 if args.fda:
                     item["fda"] = fda_link(study, args.fda)
+                if len(report["studies"]) >= args.limit:
+                    break
     except (requests.RequestException, ValueError) as exc:
         report["errors"].append(str(exc))
     print(json.dumps(report, indent=2))

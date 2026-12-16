@@ -1,8 +1,10 @@
 """Deterministic shadow checks and independently shuffled controls."""
 
 import math
+import zipfile
 from itertools import zip_longest
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 import numpy as np
 import pytest
@@ -312,3 +314,212 @@ def test_sheet_bounds_and_cap():
             p.emit(rule, None)
     assert len(p.results()) <= 256
     assert {h["rule"] for h in p.results()} == v.V9_RULES
+
+
+def workbook(path, sheets):
+    book = Workbook()
+    book.remove(book.active)
+    for title, rows in sheets.items():
+        sheet = book.create_sheet(title)
+        for row in rows:
+            sheet.append(list(row))
+    book.save(path)
+    return path
+
+
+def findings(paths, rule, **kwargs):
+    return [h for h in v.scan_paper(paths, only=True, **kwargs) if h["rule"] == rule]
+
+
+TAIL = "cross_sheet_fractional_tail"
+JOIN = "cross_sheet_x_joined_offset"
+FORMULA = "shared_formula_offset"
+
+
+@pytest.mark.parametrize("shift", [-1, 1])
+@pytest.mark.parametrize("transpose", [False, True])
+def test_species_shifted_prefix(tmp_path, shift, transpose):
+    x = [1.1234, 4.3345, 2.4567, 3.7289, 2.5478]
+    y = [2.1234, 6.3345, 5.4567, 7.7289, 7.5478]
+
+    def rows(seq):
+        return [seq] if transpose else zip(seq)
+
+    paths = [
+        workbook(
+            tmp_path / "mouse.xlsx",
+            {"Mouse": rows([9.9] * (shift < 0) + x + [4.001, 5.812])},
+        ),
+        workbook(tmp_path / "rat.xlsx", {"Rat": rows([6.7] * (shift > 0) + y)}),
+    ]
+    (hit,) = findings(paths, TAIL)
+    assert hit["n"] == 5 and hit["starts"][0] - hit["starts"][1] == shift
+    assert hit["b_asset"] == "mouse.xlsx"
+
+
+def test_seahorse_replicates_and_shuffle(tmp_path):
+    rng = np.random.default_rng(4730)
+    x = rng.uniform(10, 90, (12, 4)).round(5)
+    y = x + rng.integers(1, 8, x.shape)
+
+    def rows(values):
+        return [
+            ["Time", "A1", "A2", "A3", "A4"],
+            *[[i, *row] for i, row in enumerate(values)],
+        ]
+
+    path = workbook(tmp_path / "block.xlsx", {"Control": rows(x), "Drug": rows(y)})
+    hits = findings([path], TAIL)
+    assert [(h["n"], h["replicates"]) for h in hits] == [(12, 4)]
+    for col in y.T:
+        rng.shuffle(col)
+    workbook(path, {"Control": rows(x), "Drug": rows(y)})
+    assert not [
+        h
+        for h in v.scan(path)
+        if h["rule"] in {TAIL, JOIN, FORMULA, "fractional_carryover"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["mass defect", "exact mass", "m/z", "Haralick", "cents", "background", "near"],
+)
+def test_tail_precision_controls(tmp_path, case):
+    x = np.random.default_rng(4721).random(20).round(5)
+    if case == "Haralick":
+        x += 2**43
+    if case == "cents":
+        x = x.round(2)
+    if case == "background":
+        x[6:] = np.arange(14) + 0.123
+    y = x + np.resize([2, 1, 3], len(x))
+    if case in {"mass defect", "exact mass", "m/z"}:
+        x += 100
+        y = x - x.round()
+    if case == "near":
+        y += 1e-10
+    path = workbook(
+        tmp_path / "negative.xlsx", {"A": [[case], *zip(x)], "B": [["signal"], *zip(y)]}
+    )
+    assert not findings([path], TAIL)
+    assert "fractional_carryover" not in scan(x, y, names=[case, "signal"])
+
+
+def test_shared_formula_children(tmp_path):
+    book = Workbook()
+    sheet = book.active
+    sheet["F49"], sheet["G49"] = "Rep 1", "Rep 2"
+    for r in range(50, 56):
+        sheet[f"F{r}"] = math.sin(r)
+        sheet[f"G{r}"] = f"=F{r}-0.01"
+    path = tmp_path / "MOESM4.xlsx"
+    book.save(path)
+    with zipfile.ZipFile(path) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    name = "xl/worksheets/sheet1.xml"
+    root = ElementTree.fromstring(files[name])
+    for i, formula in enumerate(root.findall(".//{*}f")):
+        formula.attrib.update(t="shared", si="0")
+        if i:
+            formula.text = None
+        else:
+            formula.set("ref", "G50:G55")
+    files[name] = ElementTree.tostring(root)
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    (hit,) = findings([path], FORMULA)
+    assert hit["b"][2:5] == [7, 50, 55]
+    assert hit["offsets"] == [(-0.01, 6)]
+
+
+def test_regular_formula_controls(tmp_path):
+    rows = [["Rep 1", "Rep 2", "Average", "Mean", "Normalized", "Rep 6"]]
+    for r in range(2, 10):
+        rows.append(
+            [
+                math.sin(r),
+                f"=A{r}+" + ("5" if r < 6 else "2"),
+                *[f"=A{r}+5"] * 3,
+                f"=-0.2899*A{r}+14.856",
+            ]
+        )
+    path = workbook(tmp_path / "ordinary.xlsx", {"P": rows})
+    (hit,) = findings([path], FORMULA)
+    assert hit["offsets"] == [(5, 4), (2, 4)]
+
+
+@pytest.mark.parametrize(
+    "note", ["", "stacked spectra", "vertically shifted", "offset for clarity"]
+)
+def test_join_wavelengths(tmp_path, note):
+    def rows(label, start, delta):
+        return [
+            [note],
+            ["Wavelength (nm)", label],
+            *[[i, math.sin(i / 5) + delta] for i in range(start + 104, start - 1, -1)],
+        ]
+
+    path = workbook(
+        tmp_path / "spectra.xlsx",
+        {"A": rows("Control", 0, 0), "B": rows("Drug", 4, -2.5)},
+    )
+    hits = findings([path], JOIN)
+    if note:
+        assert not hits
+    else:
+        (hit,) = hits
+        assert hit["n"] == 101 and abs(hit["delta"]) == pytest.approx(2.5)
+
+
+def test_join_partial_and_axis_controls(tmp_path):
+    def rows(label, delta):
+        return [
+            ["Time (sec)", label, "coordinate"],
+            *[
+                [i, math.cos(i) + (delta if i < 328 else 0), i + delta]
+                for i in range(380)
+            ],
+        ]
+
+    path = workbook(
+        tmp_path / "cer.xlsx", {"A": rows("Control", 0), "B": rows("Drug", -1)}
+    )
+    (hit,) = findings([path], JOIN)
+    assert hit["n"] == 328
+
+
+def test_join_long_temperature_trace_and_caption(tmp_path):
+    x = np.arange(5321)
+    y = np.sin(x / 11)
+    path = workbook(
+        tmp_path / "temperature.xlsx",
+        {
+            "A": [["Temperature", "Control"], *zip(x, y)],
+            "B": [["Temperature", "Drug"], *zip(x[::-1], y[::-1] - 7.1)],
+        },
+    )
+    (hit,) = findings([path], JOIN)
+    assert hit["n"] == 5321 and abs(hit["delta"]) == pytest.approx(7.1)
+    caption = tmp_path / "article.nxml"
+    caption.write_text("<caption><p>Curves vertically shifted</p></caption>")
+    assert not findings([path], JOIN, xml=[caption])
+
+
+def test_per_column_background_does_not_match_rows(tmp_path):
+    def rows(offset):
+        return [[r + offset + j / 1000 for j in range(1, 7)] for r in range(1, 10)]
+
+    path = workbook(tmp_path / "background.xlsx", {"First": rows(0), "Second": rows(2)})
+    assert not findings([path], TAIL)
+
+
+def test_join_separate_blocks(tmp_path):
+    rows = [["Time", "Control", "Time", "Drug", "Time", "Control"]]
+    for i in range(25):
+        y = math.sin(i)
+        rows.append([i, y, i + 2, math.sin(i + 2) + 1.5, i, y])
+    path = workbook(tmp_path / "blocks.xlsx", {"A": rows})
+    hits = findings([path], JOIN)
+    assert len(hits) == 2 and all(h["n"] == 23 for h in hits)

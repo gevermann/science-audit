@@ -92,7 +92,16 @@ def dino_model(weights):
 
 def embedding(session, path):
     """ImageNet-normalized NCHW input, CLS token or pooled small-model output."""
-    rgb = cv.cvtColor(cv.imread(str(path)), cv.COLOR_BGR2RGB)
+    return {"embedding": embed_panel_invariant(session, cv.imread(str(path)))}
+
+
+def panel_embeddings(session, path):
+    panels = segment_panels(cv.imread(str(path)))
+    return {"embedding": np.stack([embed_panel_invariant(session, p) for p in panels])}
+
+
+def _encode(session, gray):
+    rgb = cv.cvtColor(gray, cv.COLOR_GRAY2RGB)
     spec = session.get_inputs()[0]
     side = spec.shape[-1] if isinstance(spec.shape[-1], int) else 224
     pixels = cv.resize(rgb, (side, side), interpolation=cv.INTER_AREA) / 255.0
@@ -104,4 +113,78 @@ def embedding(session, path):
     norm = np.linalg.norm(vec)
     if vec.shape != (384,) or not np.isfinite(norm) or norm == 0:
         raise ValueError("Expected a finite 384-dimensional DINOv2-small vector")
-    return {"embedding": (vec / norm).astype("f2")}
+    return vec / norm
+
+
+def normalize_luminance_clahe(bgr):
+    """Use HSV value as grayscale so channel permutations preserve intensity."""
+    gray = bgr if bgr.ndim == 2 else bgr.max(axis=2)
+    low, high = np.percentile(gray, (0.5, 99.5))
+    if high > low:
+        gray = np.clip(
+            (gray.astype("f") - float(low)) * float(255 / (high - low)), 0, 255
+        ).astype("B")
+    return cv.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+
+
+def segment_panels(bgr):
+    """Recursively split contiguous gutters, including staggered panel layouts."""
+
+    def split(image):
+        gray = image if image.ndim == 2 else image.max(axis=2)
+        for axis in (0, 1):
+            lines = np.moveaxis(gray, axis, 0)
+            blank = (lines.max(1) <= 5) | (lines.min(1) >= 250)
+            runs = np.flatnonzero(np.diff(np.r_[False, blank, False])).reshape(-1, 2)
+            spans = []
+            start = 0
+            for left, right in runs:
+                if right - left >= 3:
+                    spans.append((start, left))
+                    start = right
+            spans.append((start, len(lines)))
+            parts = [
+                image[a:b] if axis == 0 else image[:, a:b]
+                for a, b in spans
+                if b - a >= 32
+            ]
+            if len(parts) > 1:
+                return [panel for part in parts for panel in split(part)]
+        return [image]
+
+    panels = split(bgr)
+    h, w = bgr.shape[:2]
+    if len(panels) == 1 and min(h, w) >= 64:
+        dh, dw = h * 2 // 3, w * 2 // 3
+        panels.extend(
+            bgr[y : y + dh, x : x + dw] for y in (0, h - dh) for x in (0, w - dw)
+        )
+    return panels
+
+
+def embed_panel_invariant(session, bgr):
+    """Pool the eight square symmetries. RootSIFT retrieval runs independently."""
+    gray = normalize_luminance_clahe(bgr)
+    vectors = [
+        _encode(session, np.rot90(view, k))
+        for view in (gray, gray[:, ::-1])
+        for k in range(4)
+    ]
+    pooled = np.mean(vectors, axis=0)
+    norm = np.linalg.norm(pooled)
+    if not np.isfinite(norm) or norm == 0:
+        raise ValueError("Invalid pooled DINOv2 embedding")
+    return (pooled / norm).astype("f2")
+
+
+def sift_features(gray, limit=12000):
+    """OpenCV SIFT searches a scale pyramid. Keep compact bins until matching."""
+    points, bins = cv.SIFT_create(
+        nfeatures=limit, contrastThreshold=0.02
+    ).detectAndCompute(gray, None)
+    xy = np.float32([p.pt for p in points]).reshape(-1, 2)
+    return xy, bins.astype("B") if bins is not None else np.empty((0, 128), "B")
+
+
+def root(d):
+    return np.sqrt(d.astype("f") / np.maximum(d.sum(1, keepdims=True, dtype="f"), 1))
