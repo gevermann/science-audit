@@ -300,6 +300,27 @@ pub async fn home_page(State(state): State<AppState>) -> Response {
     }
 }
 
+pub async fn pipeline_page(State(state): State<AppState>) -> Response {
+    let meta = Meta {
+        title: "Pipeline Telemetry — Audit Science".to_owned(),
+        description: "Live corpus coverage, scanner hits and review timings.".to_owned(),
+        url: format!("{}/pipeline", state.base_url),
+        image: format!("{}/og/default.png", state.base_url),
+        image_alt: "Audit Science".to_owned(),
+        og_type: "website",
+    };
+    let template = state.index_html.replacen(
+        "</head>",
+        r#"<meta name="robots" content="noindex, nofollow"></head>"#,
+        1,
+    );
+    html_bytes_response(
+        StatusCode::OK,
+        inject_html(&template, &meta, &[]),
+        HTML_CACHE_CONTROL,
+    )
+}
+
 pub async fn explore_page(State(state): State<AppState>) -> Response {
     const KEY: &str = "html:explore";
     let st = state.clone();

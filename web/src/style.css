@@ -2178,3 +2178,86 @@ dialog p {
   opacity: 0.62;
   transition: opacity 0.16s ease;
 }
+
+.pipeline {
+  font-size: 14px;
+  color: var(--muted);
+}
+.pipeline :is(h1, h2, h3, dd, strong, table) {
+  color: var(--ink);
+}
+.pipeline dl > div {
+  padding: 20px;
+  background: var(--paper);
+}
+.pipeline dt {
+  font-weight: 600;
+}
+.pipeline dd {
+  font: 500 40px/1.2 var(--font-serif);
+  margin-top: 10px;
+}
+.pipeline section {
+  margin-top: 48px;
+  padding-top: 22px;
+  border-top: 1px solid var(--ink);
+}
+.pipeline p {
+  max-width: 85ch;
+  margin-top: 10px;
+}
+.pipeline :is(.refresh, select) {
+  padding: 6px 14px;
+  border: 1px solid var(--ink);
+  border-radius: 4px;
+  color: var(--ink);
+}
+.pipeline .refresh:hover:enabled {
+  color: var(--paper);
+  background: var(--ink);
+}
+.pipeline table {
+  width: 100%;
+  margin-top: 14px;
+  text-align: right;
+}
+.pipeline :is(th, td) {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.pipeline table:not(.reference) {
+  white-space: nowrap;
+}
+.pipeline :is(th, td):first-child {
+  text-align: left;
+  padding-left: 0;
+}
+.pipeline th {
+  font-size: 13px;
+  color: var(--muted);
+}
+.pipeline th button:hover,
+.pipeline th[aria-sort]:not([aria-sort='none']) {
+  color: var(--teal);
+}
+.pipeline progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin-top: 5px;
+  appearance: none;
+  background: var(--line);
+  color: var(--teal);
+}
+.pipeline progress.fp {
+  color: var(--crimson);
+}
+.pipeline progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.pipeline progress::-webkit-progress-value {
+  background: currentColor;
+}
+.pipeline progress::-moz-progress-bar {
+  background: currentColor;
+}

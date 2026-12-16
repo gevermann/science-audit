@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useRpc } from './api'
 import { Home } from './Home'
+import { Pipeline } from './Pipeline'
 import { FindingDetail, PaperDetail, Methodology } from './Details'
 import { ExternalLink } from './components/ExternalLink'
 import { ForesightLink, ForesightNavLink, initForesight } from './components/ForesightLink'
@@ -48,6 +49,7 @@ function App() {
       <main className="wrap">
         <Routes>
           <Route path="/" element={<Home overview={overview} />} />
+          <Route path="/pipeline" element={<Pipeline />} />
           <Route path="/explore" element={<Navigate to="/#findings" replace />} />
           <Route path="/methodology" element={<Methodology />} />
           <Route path="/finding/:id" element={<FindingDetail />} />

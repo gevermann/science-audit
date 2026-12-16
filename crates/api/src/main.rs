@@ -219,6 +219,10 @@ async fn health(State(state): State<AppState>) -> StatusCode {
 
 fn app(state: AppState, dir: PathBuf) -> Router {
     let rpc = Router::new()
+        .route(
+            "/stats.pipeline",
+            get(findings::pipeline).post(findings::pipeline),
+        )
         .route("/stats.overview", get(findings::overview).post(findings::overview))
         .route("/findings.list", get(findings::list_get).post(findings::list))
         .route("/findings.get", get(findings::detail_get).post(findings::detail))
@@ -249,6 +253,11 @@ fn app(state: AppState, dir: PathBuf) -> Router {
         .route("/og/finding/{id_png}", get(og::og_finding))
         .route("/og/paper/{pmcid_png}", get(og::og_paper))
         .route("/", get(og::home_page))
+        .route("/pipeline", get(og::pipeline_page))
+        .route(
+            "/api/stats.pipeline",
+            get(findings::pipeline).post(findings::pipeline),
+        )
         .route("/explore", get(og::explore_page))
         .route("/methodology", get(og::methodology_page))
         .route("/finding/{id}", get(og::finding_page))
@@ -474,6 +483,52 @@ mod tests {
                 .get_host(),
             "db"
         );
+    }
+
+    #[tokio::test]
+    async fn pipeline_shell_and_cached_rpc() {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/test")
+            .unwrap();
+        pool.close().await;
+        let dir = PathBuf::from(".");
+        let mut state = build_state(pool, &dir);
+        state.index_html = Arc::new("<head><title>Audit Science</title></head>".into());
+        state.cache.core.insert(
+            "rpc:stats.pipeline".into(),
+            Bytes::from_static(b"{}"),
+            Duration::from_secs(45),
+        );
+        let router = app(state, dir);
+        let response = router
+            .clone()
+            .oneshot(Request::get("/pipeline").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let html = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        let html = std::str::from_utf8(&html).unwrap();
+        assert!(html.contains("<title>Pipeline Telemetry — Audit Science</title>"));
+        assert!(html.contains(r#"<meta name="robots" content="noindex, nofollow">"#));
+        for url in ["/rpc/stats.pipeline", "/api/stats.pipeline"] {
+            for method in ["GET", "POST"] {
+                let request = Request::builder()
+                    .method(method)
+                    .uri(url)
+                    .body(Body::empty())
+                    .unwrap();
+                let response = router.clone().oneshot(request).await.unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                assert_eq!(
+                    axum::body::to_bytes(response.into_body(), 10)
+                        .await
+                        .unwrap(),
+                    "{}"
+                );
+            }
+        }
     }
 
     #[tokio::test]

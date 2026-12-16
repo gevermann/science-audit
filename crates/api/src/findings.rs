@@ -130,6 +130,25 @@ pub struct Overview {
     featured_findings: Vec<Item>,
 }
 
+pub async fn pipeline(State(state): State<AppState>) -> RawJson {
+    let pool = state.pool.clone();
+    let ttl = Duration::from_secs(45);
+    let bytes = get_or_load_swr(
+        &state.cache.core,
+        "rpc:stats.pipeline",
+        ttl,
+        ttl,
+        move || async move {
+            let json = sqlx::query_scalar::<_, String>(include_str!("pipeline.sql"))
+                .fetch_one(&pool)
+                .await?;
+            Ok::<Bytes, ApiError>(Bytes::from(json))
+        },
+    )
+    .await?;
+    Ok(json_response_cached(bytes, "no-store"))
+}
+
 pub async fn overview_bytes(state: &AppState) -> Result<Bytes, ApiError> {
     const KEY: &str = "rpc:stats.overview";
     let pool = state.pool.clone();

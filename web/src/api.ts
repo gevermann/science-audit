@@ -94,6 +94,7 @@ export interface Filters {
 export type Facet = { value: string; count: number }
 export interface Methods {
   'stats.overview': [Record<string, never>, Overview]
+  'stats.pipeline': [Record<string, never>, PipelineStats]
   'filters.options': [
     Record<string, never>,
     Record<'journals' | 'fields' | 'venue_tiers' | 'issue_types', Facet[]>,
@@ -257,7 +258,7 @@ async function fetchRpc<K extends keyof Methods>(
         )
       }
       const data = (await response.json()) as Methods[K][1]
-      writeCache(key, data)
+      if (method !== 'stats.pipeline') writeCache(key, data)
       return data
     })
     .finally(() => {
@@ -336,4 +337,70 @@ export function useRpc<K extends keyof Methods>(
     return { data: state.result.data, isFetching: true }
   }
   return { isFetching: true }
+}
+
+export interface Scanner {
+  scanner_name: string
+  version: string
+  total_hits: number
+  unique_papers: number
+  unreviewed: number
+  promoted: number
+  dismissed: number
+  promo_rate_pct: number | null
+  fp_rate_pct: number | null
+}
+
+export interface PipelineStats {
+  generated_at: string
+  totals: {
+    total_candidates: number
+    scanned_total: number
+    pending_total: number
+    claimed_total: number
+    failed_total: number
+    grade_s_total: number
+    grade_s_v9_done: number
+    v8_done: number
+    v9_done: number
+    scanned_last_1h: number
+    scanned_last_24h: number
+    v9_last_10m: number
+  }
+  queue_by_source: {
+    corpus_source: string
+    predicted_grade: string
+    pending: number
+    claimed: number
+    flagged: number
+    scanned_clean: number
+    failed: number
+    total: number
+  }[]
+  audited_sources: { source: string; papers: number }[]
+  scanners: Scanner[]
+  verdicts: {
+    breakdown: { effective_verdict: string; effective_severity: string | null; n: number }[]
+    under_review: number
+    s2_reviewed: number
+    s2_confirmed: number
+    s2_downgraded: number
+    s2_dismissed: number
+    s2_confirm_pct: number | null
+  }
+  timings: {
+    s1_to_s2_avg_min: number | null
+    s1_to_s2_median_min: number | null
+    s1_to_s2_p90_min: number | null
+    s1_to_s2_n: number
+    findings_last_24h: number
+    reviews_last_24h: number
+    hits_last_24h: number
+    v9_papers_per_hour_est: number
+    benchmarks: [string, string][]
+  }
+}
+
+export function fetchPipeline() {
+  return fetchRpc('stats.pipeline', {})
 }
