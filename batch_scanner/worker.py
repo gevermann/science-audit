@@ -24,6 +24,7 @@ from .detectors import (
     clinical_diag_forensics,
     facs_colony_forensics,
     source_data_forensics,
+    source_data_forensics_v8,
     visual_sift_forensics,
     xml_forensics_v4,
     xml_forensics_v5,
@@ -44,6 +45,7 @@ V6_RULES = {
     "partial_column_shift",
     "partial_column_affine",
 }
+V8_RULES = source_data_forensics_v8.V8_RULES
 V7_RULES = xml_forensics_v7.V7_RULES | source_data_forensics.V7_RULES
 FILTERS = {
     "all": "TRUE",
@@ -70,7 +72,7 @@ def connect():
 
 
 def rescan_mode():
-    return os.getenv("BATCH_SCAN_MODE") in ("v4_xml_rescan", "v5_rescan", "v6_rescan", "v7_rescan")
+    return os.getenv("BATCH_SCAN_MODE") in ("v4_xml_rescan", "v5_rescan", "v6_rescan", "v7_rescan", "v8_rescan")
 
 
 def v5_rescan_mode():
@@ -85,7 +87,13 @@ def v7_rescan_mode():
     return os.getenv("BATCH_SCAN_MODE") == "v7_rescan"
 
 
+def v8_rescan_mode():
+    return os.getenv("BATCH_SCAN_MODE") == "v8_rescan"
+
+
 def scanner_name(hit):
+    if hit.get("module") == "source_data_v8" or hit["rule"] in V8_RULES:
+        return "batch_v8/" + hit["rule"]
     if hit.get("module") in ("xml_v7", "source_data_v7") or hit["rule"] in V7_RULES:
         return "batch_v7/" + hit["rule"]
     if hit.get("module") == "source_data_v6" or hit["rule"] in V6_RULES:
@@ -99,8 +107,8 @@ def scanner_name(hit):
 def claim_rescan(db, job, count):
     # Keep the original job and queue state. Failed downloads become eligible
     # again after the task deadline, without a hot loop on the same paper.
-    if v6_rescan_mode() or v7_rescan_mode():
-        kind = "v7" if v7_rescan_mode() else "v6"
+    if v6_rescan_mode() or v7_rescan_mode() or v8_rescan_mode():
+        kind = "v8" if v8_rescan_mode() else "v7" if v7_rescan_mode() else "v6"
         filt = FILTERS[os.getenv("BATCH_CORPUS_FILTER", "all")]
         with db.transaction():
             return db.execute(
@@ -179,7 +187,7 @@ def finish(db, paper, hits, error):
         if rescan:
             if error:
                 return "failed", []
-            if paper.get("rescan_kind") in ("v6", "v7"):
+            if paper.get("rescan_kind") in ("v6", "v7", "v8"):
                 kind = paper["rescan_kind"]
                 result = db.execute(
                     f"""UPDATE grade_s_candidates SET impact_signals =
@@ -325,13 +333,14 @@ def scan(root):
     v5_only = v5_rescan_mode()
     v6_only = v6_rescan_mode()
     v7_only = v7_rescan_mode()
+    v8_only = v8_rescan_mode()
     fast = fast_mode()
     files = sorted(
         f
         for f in root.iterdir()
         if not fast
         or f.suffix.lower() in XML
-        or ((v5_only or v6_only or v7_only) and f.suffix.lower() in BOOKS)
+        or ((v5_only or v6_only or v7_only or v8_only) and f.suffix.lower() in BOOKS)
     )
     images = {}
     pixels = 0
@@ -347,7 +356,7 @@ def scan(root):
                     raise ValueError("unreadable figure")
                 if min(image.shape[:2]) >= 12:
                     images[f.name] = image
-    if v6_only or v7_only:
+    if v6_only or v7_only or v8_only:
         hits = []
     elif v5_only:
         hits = [
@@ -357,17 +366,23 @@ def scan(root):
         ]
     else:
         hits = [] if rescan else rust(root, fast=fast)
+    books = [f for f in files if f.suffix.lower() in BOOKS]
+    if books:
+        disclosed = source_data_forensics_v8.disclosed_books(
+            books, (f for f in files if f.suffix.lower() in XML)
+        )
+        book_hits = source_data_forensics.scan_paper(books, disclosed=disclosed)
+        if v8_only:
+            # Include the expanded legacy checks with their original scanner names.
+            hits.extend(h for h in book_hits if h["rule"] in V8_RULES | {"seeded_stream", "seeded_stream_affine"})
+        elif v7_only or v6_only or v5_only:
+            rules = V7_RULES if v7_only else V6_RULES if v6_only else V5_RULES
+            hits.extend(h for h in book_hits if h["rule"] in rules)
+        else:
+            hits.extend(book_hits)
     for f in files:
-        if f.suffix.lower() in BOOKS:
-            book_hits = source_data_forensics.scan(f)
-            if v7_only:
-                hits.extend([h for h in book_hits if h["rule"] in V7_RULES])
-            elif v6_only:
-                hits.extend([h for h in book_hits if h["rule"] in V6_RULES])
-            elif v5_only:
-                hits.extend([h for h in book_hits if h["rule"] in V5_RULES])
-            else:
-                hits.extend(book_hits)
+        if v8_only:
+            continue
         if not v5_only and not v6_only and not v7_only and f.suffix.lower() in XML | {".pdf"}:
             hits.extend(clinical_diag_forensics.scan(f, segmentation_only=rescan))
         if not v6_only and not v7_only and f.suffix.lower() in XML:
@@ -409,7 +424,8 @@ def process(paper):
             xml_only=fast_mode()
             and not v5_rescan_mode()
             and not v6_rescan_mode()
-            and not v7_rescan_mode(),
+            and not v7_rescan_mode()
+            and not v8_rescan_mode(),
         )
         extensions = [f.suffix.lower() for f in root.iterdir()]
         assets = {
