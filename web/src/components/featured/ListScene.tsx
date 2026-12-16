@@ -1,3 +1,4 @@
+import { Finding4628 } from './Finding4628'
 import { Finding4669 } from './Finding4669'
 import { Finding4698 } from './Finding4698'
 import { Finding4701 } from './Finding4701'
@@ -36,6 +37,7 @@ export const bespokeCatalog: Record<number, Entry> = {
   3268: ['PMC6327034', Gut],
   1043: ['PMC12350153', Formula],
   3477: ['PMC11153544', Curves],
+  4628: ['PMC12904247', Finding4628],
   4701: ['PMC6941981', Finding4701],
   4702: ['PMC10696095', Finding4702],
   4698: ['PMC8991263', Finding4698],
