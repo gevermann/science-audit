@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { useRpc } from './api'
 import { Home } from './Home'
 import { FindingDetail, PaperDetail, Methodology } from './Details'
+import { ExternalLink } from './components/ExternalLink'
 import { ForesightLink, ForesightNavLink, initForesight } from './components/ForesightLink'
 import { Mark } from './components/Mark'
 import { scrollToFindings } from './motion'
@@ -61,9 +62,14 @@ function App() {
           />
         </Routes>
       </main>
-      <footer className="wrap flex flex-wrap items-center gap-5 justify-between">
+      <footer className="wrap flex flex-col items-start gap-5 md:flex-row md:items-center md:justify-between">
         <Brand />
-        <ForesightLink to="/methodology">How we verify findings ↗</ForesightLink>
+        <div className="flex flex-col gap-3 sm:flex-row sm:gap-6">
+          <ForesightLink to="/methodology">How we verify findings ↗</ForesightLink>
+          <ExternalLink href="https://github.com/marcusbuffett/science-audit">
+            Open-source audit code on GitHub
+          </ExternalLink>
+        </div>
       </footer>
     </>
   )
