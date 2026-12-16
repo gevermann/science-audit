@@ -1,9 +1,13 @@
 import {
-  conversionEnd, diffraction, durability, fiberRatios, filmLines, films, nerveRatios, oxygenSpectra,
+  conversionEnd, curveChecks, diffraction, durability, fiberRatios, filmLines, films, nerveRatios, oxygenSpectra,
   poplarBlocks, recordings, scaled, segments, series, stationary, switching, type Trace,
 } from './SeriesData'
 
 export const seriesCatalog: Record<number, string> = {
+  3867: 'PMC10776607',
+  3773: 'PMC10776607',
+  4650: 'PMC13087277',
+  4689: 'PMC13002971',
   3913: 'PMC10923831',
   4688: 'PMC13287712',
   4682: 'PMC13272650',
@@ -585,6 +589,54 @@ function Nerves({ progress }: { progress: number }) {
   )
 }
 
+function CurveComparison({ data, progress }: { data: NonNullable<typeof curveChecks[number]>; progress: number }) {
+  const { title, labels, plots, operation, example, result, detail } = data
+  const width = plots.length === 1 ? 320 : 148
+  const align = ease(progress, 0.15, 0.48)
+  const scan = ease(progress, 0.48, 0.78)
+  const done = scan === 1
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label={`${title}. ${labels.join(' and ')}. ${plots.map(p => p.caption).join('. ')}. ${operation}. ${result}. ${detail}.`}
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="20" y="22" fontWeight="650" fontSize="15">{title}</text>
+      <path d="M20 41h16" stroke={orange} strokeWidth="3" />
+      <text x="42" y="46" fontWeight="600">{labels[0]}</text>
+      <path d="M158 41h16" stroke={teal} strokeWidth="4" />
+      <text x="180" y="46" fontWeight="600">{labels[1]}</text>
+      {plots.map(({ lines, caption, scaleX = 1, scaleY = 1, rise = 0, release }, i) => (
+        <g key={caption} transform={`translate(${20 + i * 172} 139)`}>
+          <path d={`M0 -82V0H${width}`} stroke="#d4cdbc" fill="none" />
+          <path d={`M0 -41H${width}`} stroke="#dfd8cd" strokeDasharray="2 4" />
+          <g fill="none" strokeLinejoin="round" strokeLinecap="round" transform="scale(1 -1)">
+            <polyline points={lines[1]} stroke={teal} strokeWidth={2.6 + 2 * align} />
+            <polyline points={lines[0]} stroke={orange} strokeWidth="1.9"
+              transform={`translate(0 ${rise * align}) scale(${1 + (scaleX - 1) * align} ${1 + (scaleY - 1) * align})`} />
+            {release && <g opacity={scan}>
+              <path d={release} stroke={teal} strokeWidth="6" />
+              <path d={release} stroke="#fffcf4" strokeWidth="2.7" />
+            </g>}
+          </g>
+          {scan > 0 && scan < 1 && <path d={`M${width * scan} -84v87`} stroke="#21172a" />}
+          <text x={width / 2} y="19" textAnchor="middle" fontSize="13" fill={muted}>{caption}</text>
+        </g>
+      ))}
+      <text x="20" y="180" fontSize="13" fontWeight="600">{operation}</text>
+      <path d="M20 190H340" stroke="#d4cdbc" />
+      <path d="M20 190H340" stroke={teal} strokeWidth="2" pathLength="1"
+        strokeDasharray="1" strokeDashoffset={1 - scan} />
+      {done ? (
+        <>
+          <text x="20" y="209" fontWeight="650" fill={teal}>{result}</text>
+          <text x="20" y="228" fontSize="13">{detail}</text>
+        </>
+      ) : (
+        <text x="20" y="216" fontSize="13" fontFamily="IBM Plex Mono, monospace">{example}</text>
+      )}
+    </svg>
+  )
+}
+
 export function Series({ id, progress }: { id: number; progress: number }) {
   if (id === 3913) return <Fibers progress={progress} />
   if (id === 4688) return <Poplar progress={progress} />
@@ -595,6 +647,8 @@ export function Series({ id, progress }: { id: number; progress: number }) {
   if (id === 4748) return <Durability progress={progress} />
   if (id === 4641) return <Coherence progress={progress} />
   if (id === 4573) return <Resistance progress={progress} />
+  const check = curveChecks[id]
+  if (check) return <CurveComparison data={check} progress={progress} />
   const comparison = scaled[id]
   if (comparison) return <Scaled data={comparison} progress={progress} />
   const paired = recordings[id]
