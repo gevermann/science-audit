@@ -397,3 +397,38 @@ def test_chain_excludes_out_of_range_centers_and_grids(tmp_path):
     assert hit["groups"][2]["seed"] == 44
     assert v8._grid(np.geomspace(0.01, 100, 10))
     assert v8._grid(np.arange(6, dtype=float))
+
+
+def test_v81_dedup_identical_workbooks(tmp_path):
+    """Byte-identical NIHMS vs publisher workbooks must not produce cross-book clone hits."""
+    a = tmp_path / "0-nihms-supp.xlsx"
+    b = tmp_path / "pub0-springer-supp.xlsx"
+    rng = np.random.default_rng(77)
+    vals = (rng.normal(50.0, 12.0, size=25)).round(4).tolist()
+    _book(a, Sheet1={"Measurement": vals})
+    b.write_bytes(a.read_bytes())
+    hits = [h for h in sdf.scan_paper([a, b]) if h["rule"] == "offset_clone_splice"]
+    assert hits == []
+
+
+def test_v81_lattice_rejects_float32_percentages(tmp_path):
+    """Float32 fractions multiplied by 100 (e.g. coverage %) must not fire unseeded_lattice_2m32."""
+    rng = np.random.default_rng(99)
+    fracs = rng.uniform(0.01, 0.99, size=40).astype(np.float32).astype(float)
+    pcts = fracs * 100.0
+    col = v8.Column("book.xlsx", ["Sheet1", "A", "Coverage (95%)"], list(range(2, 42)), pcts, v8._precision(pcts))
+    assert v8._lattice(col) is None
+
+
+def test_v81_volatile_rand_ignores_xvalue_jitter(tmp_path):
+    """Horizontal scatter-plot jitter formulas under Xvalue/jitter headers are suppressed."""
+    path = tmp_path / "jitter.xlsx"
+    _book(
+        path,
+        Figure1={
+            "Xvalue": ["=0.68+RAND()/10"] * 19,
+            "Signal": [float(i) * 1.37 for i in range(1, 20)],
+        },
+    )
+    hits = [h for h in sdf.scan_paper([path]) if h["rule"] == "volatile_rand_formula"]
+    assert hits == []

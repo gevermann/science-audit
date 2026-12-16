@@ -30,7 +30,10 @@ MAX_STRIDE = 12
 SIMULATION = re.compile(
     r"\b(?:simulat(?:ed|ion|ions)|synthetic data|monte carlo|bootstrap|permutation test)\b", re.IGNORECASE
 )
-HELPER = re.compile(r"random|permut|simulat|allocat|bootstrap|shuffl|\border\b|\bhelper\b", re.IGNORECASE)
+HELPER = re.compile(
+    r"random|permut|simulat|allocat|bootstrap|shuffl|\border\b|\bhelper\b|\bx[-_ ]?val(?:ue)?s?\b|\bjitter\b|\bx[-_ ]?(?:pos|coord)\b",
+    re.IGNORECASE,
+)
 AXIS = re.compile(
     r"\b(?:time(?:stamp)?|date|wave ?(?:number|length)|2\s*(?:theta|θ)|m\s*/?\s*z|axis|grid|index|calibration|standard)\b",
     re.IGNORECASE,
@@ -389,7 +392,14 @@ def _lattice(col):
         if a <= lo and hi < a + w
     ]
     for a, w in ranges:
-        scaled = ((x - a) / w) * 2**32
+        u = (x - a) / w
+        with np.errstate(over="ignore"):
+            u_f32 = abs(u - u.astype("f").astype(float)) <= 8 * np.spacing(np.maximum(abs(u), 1e-12))
+            p100 = x / 100.0
+            pct_f32 = abs(p100 - p100.astype("f").astype(float)) <= 8 * np.spacing(np.maximum(abs(p100), 1e-12))
+        if np.mean(u_f32) >= 0.8 or np.mean(pct_f32) >= 0.8:
+            continue
+        scaled = u * 2**32
         tol = float(max(eps) * 2**32 / w + 2**-20)
         if tol >= 0.001 or np.max(abs(scaled - scaled.round())) > tol:
             continue

@@ -1,6 +1,7 @@
 """Screen labeled workbook columns. Stream each sheet twice for formula and cached values."""
 
 import csv
+import hashlib
 import math
 import random
 import re
@@ -8,6 +9,7 @@ import zipfile
 from collections import defaultdict
 from functools import cache
 from itertools import islice
+from pathlib import Path
 
 import numpy as np
 from openpyxl import load_workbook
@@ -957,8 +959,20 @@ def scan_paper(paths, *, disclosed=()):
 
     paper = Paper()
     hits = []
+    seen_hashes = set()
     for path in paths:
-        hits.extend(_scan_book(path, paper, path.name in disclosed))
+        p = Path(path)
+        is_disclosed = p.name in disclosed
+        try:
+            digest = hashlib.sha256(p.read_bytes()).hexdigest()
+        except OSError:
+            digest = None
+        if digest is not None:
+            key = (digest, is_disclosed)
+            if key in seen_hashes:
+                continue
+            seen_hashes.add(key)
+        hits.extend(_scan_book(path, paper, is_disclosed))
     hits.extend(paper.finish())
     return hits
 
