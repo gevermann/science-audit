@@ -8,6 +8,9 @@ export const offsetsCatalog: Record<number, string> = {
   4732: 'PMC12408370',
   4733: 'PMC13052164',
   4741: 'PMC12056112',
+  4744: 'PMC13128974',
+  4745: 'PMC12402260',
+  4746: 'PMC12218581',
 }
 
 type OffsetExample = {
@@ -173,6 +176,61 @@ const examples: Record<number, OffsetExample> = {
     matched: 20, total: 20,
     result: 'pairs share both decimal digits',
     scope: 'NIL-TSP4XHS072 · Shifts of 1–6 percentage points.',
+  },
+  // #4744 PMC13128974, 41467_2026_70596_MOESM7_ESM.xlsx, “Sheet1”.
+  // R113A I2:I17 vs R2:R17 (rows 2, 3, 11, 17 shown). CA4 wild type
+  // F2:F26 vs SLAC1 alone M6:M30 crosses conditions and starts 4 rows later.
+  // Other shifts are partial: +40 in 22/25 E2:E26 values found in N2:N28,
+  // −50 in 11/13 H2:H14 vs Q2:Q14. G2:G14 vs P2:P14 and J2:J11 vs S2:S11
+  // have 11 and 8 identical pairs respectively. Suppl. Fig. 8 chloride M232:M241 vs
+  // P232:P241 shares all 10 endings at four decimals, 4 pairs identical.
+  4744: {
+    title: 'R113A lifetime · ps', source: 'Fig. 3b · CO₂',
+    colA: '0 µbar', colB: '400 µbar', shiftUnit: 'ps',
+    rows: [
+      ['2884.3579', '2604.3579', '−280', '.3579'],
+      ['2888.3855', '2608.3855', '−280', '.3855'],
+      ['2911.9238', '2631.9238', '−280', '.9238'],
+      ['2977.8547', '2697.8547', '−280', '.8547'],
+    ],
+    matched: 16, total: 16,
+    result: 'lifetimes fall by exactly 280 ps',
+    scope: 'Wild-type CA4 to SLAC1 alone · 25/25 drop 50 ps.',
+  },
+  // #4745 PMC12402260, 41467_2025_63256_MOESM7_ESM.xlsx, “Figure 5J”.
+  // Bortezomib E:F rows 4–10, 15–21, 26–32 and 37–43, excluding the
+  // four 100% baselines. E26:F29 shown. g4 D15:F21 vs g11 D26:F32.
+  // All shifts are within 8e−15 of whole points in the workbook XML.
+  4745: {
+    title: 'Bortezomib · viability %', source: 'Fig. 5j · g11 shown',
+    colA: 'Replicate 2', colB: 'Replicate 3', shiftUnit: 'percentage points',
+    rows: [
+      ['88.93933', '86.93933', '−2', '.93933'],
+      ['61.70037', '50.70037', '−11', '.70037'],
+      ['33.14073', '45.14073', '+12', '.14073'],
+      ['25.44366', '32.44366', '+7', '.44366'],
+    ],
+    matched: 28, total: 28,
+    result: 'pairs share all 5 decimal places',
+    scope: '4 groups × 7 doses · g4 and g11 share 21/21 endings.',
+  },
+  // #4746 PMC12218581, 41467_2025_60921_MOESM3_ESM.xlsx, “Figure5”.
+  // RML2016.10A vs B: D4:D23 vs D28:D47 (N=10), K4:K23 vs K28:K47
+  // (N=20). D9 vs D33 is the only miss (22.67 vs 20.31). K13:K23 vs
+  // K37:K47 shift by −16 at two decimals. Rows 13, 14, 15, 23 shown.
+  // All 80 vertices in Fig. 5a,b,e,f fit within 0.013 PDF point on page 5.
+  4746: {
+    title: 'TcssAMR80 accuracy · %', source: 'Fig. 5 · N=20 shown',
+    colA: 'RML2016.10A', colB: 'RML2016.10B', shiftUnit: 'percentage points',
+    rows: [
+      ['53.84', '37.84', '−16', '.84'],
+      ['54.58', '38.58', '−16', '.58'],
+      ['56.97', '40.97', '−16', '.97'],
+      ['60.17', '44.17', '−16', '.17'],
+    ],
+    matched: 39, total: 40,
+    result: 'pairs share both decimal digits',
+    scope: 'N=10 misses at −10 dB. Last 11 at N=20 drop by 16.',
   },
 }
 

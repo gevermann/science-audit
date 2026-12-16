@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import type { Methods } from '../src/api'
 import { label } from '../src/labels'
+import { cleanMarkup } from '../src/common'
 import { Mark } from '../src/components/Mark'
 import { Tag } from '../src/components/Tag'
 import { catalog } from '../src/components/featured/ListScene'
@@ -141,7 +142,7 @@ export function Layout({ clip, source, mode, link }: {
           <b>{journal === 'Nat Commun' ? 'Nature Communications' : journal} · {paper.year}</b>
           <span>{link}</span>
         </div>
-        <cite>{paper.title}</cite>
+        <cite>{cleanMarkup(paper.title)}</cite>
         {clip.correction && <small>{clip.correction}</small>}
       </footer>
     </article>

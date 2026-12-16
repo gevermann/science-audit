@@ -1,3 +1,6 @@
+import { Finding4669 } from './Finding4669'
+import { Finding4698 } from './Finding4698'
+import { Finding4701 } from './Finding4701'
 import { Offsets, offsetsCatalog } from './Offsets'
 import { Gut } from './Gut'
 import { Tumors } from './Tumors'
@@ -30,6 +33,9 @@ export const bespokeCatalog: Record<number, Entry> = {
   3268: ['PMC6327034', Gut],
   1043: ['PMC12350153', Formula],
   3477: ['PMC11153544', Curves],
+  4701: ['PMC6941981', Finding4701],
+  4698: ['PMC8991263', Finding4698],
+  4669: ['PMC12647648', Finding4669],
 }
 
 export const catalog = { ...bespokeCatalog }

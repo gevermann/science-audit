@@ -1975,11 +1975,17 @@ dialog p {
 }
 .fd-ev-row {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 12px;
-  align-items: center;
+  align-items: start;
   padding: 10px 14px;
   background: #fffefa;
+}
+.fd-ev-row-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.fd-ev-body {
+  min-width: 0;
 }
 .fd-ev-row + .fd-ev-row {
   border-top: 1px solid #e8e7e1;
@@ -1995,16 +2001,26 @@ dialog p {
   font-weight: 600;
   color: var(--ink);
 }
+.fd-ev-summary {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #2b3440;
+  margin-top: 3px;
+}
 .fd-ev-sub {
   font-size: 12.5px;
+  line-height: 1.5;
   color: var(--muted);
-  margin-top: 1px;
+  margin-top: 3px;
 }
 .fd-ev-badge {
-  font: 600 11px/1.2 var(--font-mono);
+  font: 600 11px/1.25 var(--font-mono);
   padding: 3px 9px;
   border-radius: 999px;
-  white-space: nowrap;
+  max-width: 220px;
+  white-space: normal;
+  text-align: right;
+  justify-self: end;
 }
 .fd-ev-badge-ok {
   background: #e6f4ee;

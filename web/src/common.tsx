@@ -7,8 +7,35 @@ import { ListScene } from './components/featured/ListScene'
 import { ImpactPreview } from './components/ImpactBadge'
 import type { Item, Proof } from './api'
 
+const SUB_MAP: Record<string, string> = {
+  '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉',
+  '+': '₊', '-': '₋', '=': '₌', '(': '₍', ')': '₎',
+  a: 'ₐ', e: 'ₑ', h: 'ₕ', i: 'ᵢ', j: 'ⱼ', k: 'ₖ', l: 'ₗ', m: 'ₘ', n: 'ₙ', o: 'ₒ', p: 'ₚ', r: 'ᵣ', s: 'ₛ', t: 'ₜ', u: 'ᵤ', v: 'ᵥ', x: 'ₓ',
+}
+const SUP_MAP: Record<string, string> = {
+  '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
+  '+': '⁺', '-': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', i: 'ⁱ', n: 'ⁿ',
+}
+
+export function cleanMarkup(text: string): string {
+  if (!text || (!text.includes('<') && !text.includes('&'))) return text
+  const mapChars = (s: string, table: Record<string, string>) =>
+    [...s].every(c => c in table) ? [...s].map(c => table[c]).join('') : s
+  return text
+    .replace(/<sub>([^<]+)<\/sub>/gi, (_, inner) => mapChars(inner, SUB_MAP))
+    .replace(/<sup>([^<]+)<\/sup>/gi, (_, inner) => mapChars(inner, SUP_MAP))
+    .replace(/<\/?(?:i|em|b|strong|scp|italic|bold|span|small|sub|sup)[^>]*>/gi, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 export const number = (n: number) => n.toLocaleString('en-US')
-export const title = (f: Item) => f.lay_title || f.title
+export const title = (f: Item) => cleanMarkup(f.lay_title || f.title)
 export const summary = (f: Item) => f.lay_summary || f.summary
 export { label }
 

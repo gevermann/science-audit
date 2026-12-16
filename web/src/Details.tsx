@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowUpRight, Copy } from 'lucide-react'
 import { useRpc, type Paper } from './api'
-import { Badges, title, summary, label, number, Status, ProofImage, Related, Tier } from './common'
+import { Badges, title, summary, label, number, Status, ProofImage, Related, Tier, cleanMarkup } from './common'
 
 function parseCorrectionNotice(paper: Paper, brief: ReaderBrief | null) {
   if (!paper.has_correction && !brief?.correction_status) return null
@@ -116,10 +116,10 @@ function PaperContext({
       </div>
       <Heading>
         {dossier ? (
-          p.title
+          cleanMarkup(p.title)
         ) : (
           <ForesightLink to={'/paper/' + p.pmcid}>
-            {p.title} <ArrowUpRight size={19} className="inline opacity-60" />
+            {cleanMarkup(p.title)} <ArrowUpRight size={19} className="inline opacity-60" />
           </ForesightLink>
         )}
       </Heading>
@@ -224,7 +224,7 @@ export function FindingDetail() {
         </div>
         <h1 className="fd-paper-title">
           <ForesightLink to={'/paper/' + paper.pmcid}>
-            {paper.title} <ArrowUpRight size={18} className="inline opacity-55" />
+            {cleanMarkup(paper.title)} <ArrowUpRight size={18} className="inline opacity-55" />
           </ForesightLink>
         </h1>
 
@@ -363,11 +363,24 @@ export function FindingDetail() {
           <div className="fd-evidence-list">
             {brief.evidence_map.map((ev, i) => {
               const isProblem = ev.status === 'affected' || ev.status === 'compromised'
+              const rawLabel = (ev.label || '').trim()
+              const isShortBadge = rawLabel.length > 0 && rawLabel.length <= 36
+              const badgeText = isShortBadge
+                ? rawLabel
+                : ev.status === 'compromised'
+                  ? 'Compromised'
+                  : ev.status === 'affected'
+                    ? 'Affected'
+                    : ev.status === 'unaffected'
+                      ? 'Unaffected'
+                      : ''
+              const longLabel = !isShortBadge && rawLabel ? rawLabel : ''
               return (
                 <div
                   key={i}
                   className={
                     'fd-ev-row ' +
+                    (!badgeText ? 'fd-ev-row-single ' : '') +
                     (ev.status === 'compromised'
                       ? 'fd-ev-crimson'
                       : ev.status === 'affected'
@@ -375,22 +388,25 @@ export function FindingDetail() {
                         : '')
                   }
                 >
-                  <div>
+                  <div className="fd-ev-body">
                     <div className="fd-ev-name">{ev.name}</div>
+                    {longLabel && <div className="fd-ev-summary">{longLabel}</div>}
                     {ev.detail && <div className="fd-ev-sub">{ev.detail}</div>}
                   </div>
-                  <span
-                    className={
-                      'fd-ev-badge ' +
-                      (ev.status === 'compromised'
-                        ? 'fd-ev-badge-crimson'
-                        : isProblem
-                          ? 'fd-ev-badge-amber'
-                          : 'fd-ev-badge-ok')
-                    }
-                  >
-                    {ev.label}
-                  </span>
+                  {badgeText && (
+                    <span
+                      className={
+                        'fd-ev-badge ' +
+                        (ev.status === 'compromised'
+                          ? 'fd-ev-badge-crimson'
+                          : isProblem
+                            ? 'fd-ev-badge-amber'
+                            : 'fd-ev-badge-ok')
+                      }
+                    >
+                      {badgeText}
+                    </span>
+                  )}
                 </div>
               )
             })}
@@ -470,7 +486,7 @@ export function PaperDetail() {
   const { data, error } = useRpc('papers.get', { pmcid: pmcid || '' })
   useEffect(() => {
     if (data?.paper) {
-      document.title = `${data.paper.title} — Audit Science`
+      document.title = `${cleanMarkup(data.paper.title)} — Audit Science`
     }
   }, [data])
   if (error) return <Status error={error} />

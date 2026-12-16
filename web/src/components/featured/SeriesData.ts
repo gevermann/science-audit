@@ -1247,3 +1247,66 @@ export const films = [
 
 export const filmLines = (['transferred', 'grown'] as const).map(key =>
   films.map(row => row.x.toFixed(2) + ',' + (144 - 18 * (Math.log10(row[key]) - 1.9)).toFixed(2)).join(' '))
+
+// #4748 · PMC12089319 · 41467_2025_59376_MOESM3_ESM.xlsx, Figure 1, panel d.
+// Powder conversion Q109:R129 vs Q131:R151. Powder Q4:Q24/S4:S24 vs
+// shaped V6:V26/X6:X26 for selectivity. Both offsets have zero XML residual.
+// Align by reading number because time intervals differ. Retain both sources.
+export const durability = [
+  {
+    title: 'Powder conversion',
+    labels: ['636–765 h', '779–919 h'],
+    readings: [
+      [
+        37.98251, 37.61148, 37.41882, 37.68703, 37.34370, 37.58276, 37.45583,
+        37.31768, 37.36714, 37.25700, 37.30589, 37.21980, 37.22257, 37.32790,
+        37.12483, 37.16630, 37.08715, 37.11070, 37.05134, 37.08120, 37.12050,
+      ],
+      [
+        36.98251, 36.61148, 36.41882, 36.68703, 36.34370, 36.58276, 36.45583,
+        36.31768, 36.36714, 36.25700, 36.30589, 36.21980, 36.22257, 36.32790,
+        36.12483, 36.16630, 36.08715, 36.11070, 36.05134, 36.08120, 36.12050,
+      ],
+    ],
+  },
+  {
+    title: 'Selectivity',
+    labels: ['Powder · 6–126 h', 'Shaped · 5–63 h'],
+    readings: [
+      [
+        90.92816, 90.57200, 91.14301, 91.06854, 91.09497, 91.00380, 91.01051,
+        91.04955, 91.04018, 91.08988, 91.02423, 91.03665, 91.03203, 90.97819,
+        90.96289, 90.99096, 90.94239, 90.90326, 90.89008, 90.91908, 91.38043,
+      ],
+      [
+        88.92816, 88.57200, 89.14301, 89.06854, 89.09497, 89.00380, 89.01051,
+        89.04955, 89.04018, 89.08988, 89.02423, 89.03665, 89.03203, 88.97819,
+        88.96289, 88.99096, 88.94239, 88.90326, 88.89008, 88.91908, 89.38043,
+      ],
+    ],
+  },
+].map(({ title, labels, readings }) => {
+  const [upper, lower] = readings
+  const high = Math.max(...upper)
+  const scale = 44 / (high - Math.min(...lower))
+  const gap = upper[0] - lower[0]
+  const matches = upper.filter((v, i) => v - lower[i] === gap).length
+  const lines = readings.map(values => values.map((v, i) =>
+    `${20 + 320 * i / (values.length - 1)},${((high - v) * scale).toFixed(2)}`).join(' '))
+  return {
+    title, labels, lines, rise: gap * scale,
+    firstY: readings.map(values => (high - values[0]) * scale),
+    example: `${upper[0].toFixed(5)}% → ${lower[0].toFixed(5)}%`,
+    result: `${matches}/${upper.length} · ${gap} ${gap === 1 ? 'point' : 'points'} lower`,
+  }
+})
+
+// R151:R163, 919–1,003 h. All 12 steps agree at five decimals (XML error ≤ 1e−15).
+const finalConversion = [
+  36.12050, 36.10530, 36.09010, 36.07490, 36.05970, 36.04450, 36.02930,
+  36.01410, 35.99890, 35.98370, 35.96850, 35.95330, 35.93810,
+]
+export const conversionEnd = {
+  steps: finalConversion.length - 1,
+  drop: (finalConversion[0] - finalConversion[1]).toFixed(4),
+}

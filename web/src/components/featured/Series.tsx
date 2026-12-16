@@ -1,6 +1,9 @@
-import { filmLines, films, recordings, scaled, segments, series, stationary, type Trace } from './SeriesData'
+import {
+  conversionEnd, durability, filmLines, films, recordings, scaled, segments, series, stationary, type Trace,
+} from './SeriesData'
 
 export const seriesCatalog: Record<number, string> = {
+  4748: 'PMC12089319',
   4641: 'PMC10356781',
   4573: 'PMC11696154',
   4739: 'PMC11081512',
@@ -261,7 +264,53 @@ function Resistance({ progress }: { progress: number }) {
   )
 }
 
+function Durability({ progress }: { progress: number }) {
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label="Fig. 1d. In reading order, all 21 powder conversion readings at 779–919 h are one percentage point below those at 636–765 h. All 21 shaped catalyst selectivities at 5–63 h are two points below powder at 6–126 h. The last 12 conversion steps in the workbook each drop 0.0152 percentage points."
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="20" y="21" fontWeight="650">Fig. 1d · Catalyst source data</text>
+      <text x="340" y="21" textAnchor="end" fill={muted} fontSize="13">In reading order</text>
+      {durability.map(({ title, labels, lines, firstY, rise, example, result }, i) => {
+        const phase = progress - 0.34 * i
+        const align = ease(phase, 0.16, 0.30) - ease(phase, 0.39, 0.50)
+        const showFirst = phase >= 0 && phase < 0.30
+        return (
+          <g key={title} transform={`translate(0 ${42 + 88 * i})`}>
+            <text x="20" fontWeight="600">{title}</text>
+            {showFirst && <text x="340" textAnchor="end" fontSize="13" fontFamily="IBM Plex Mono, monospace">
+              {example}
+            </text>}
+            {phase >= 0.30 && <text x="340" textAnchor="end" fill={teal} fontWeight="600">{result}</text>}
+            {lines.map((points, j) => {
+              const color = j ? orange : teal
+              return (
+                <g key={j}>
+                  <g transform={`translate(${j ? 188 : 20} 14)`}>
+                    <path d="M0 0h14" stroke={color} strokeWidth="3" />
+                    <text x="20" y="4" fontSize="13">{labels[j]}</text>
+                  </g>
+                  <g transform={`translate(0 ${27 - j * rise * align})`}>
+                    <polyline points={points} stroke={color} strokeWidth={j ? 2 : 2.5 + 2.5 * align}
+                      fill="none" strokeLinejoin="round" strokeLinecap="round" />
+                    {showFirst && <circle cx="20" cy={firstY[j]} r="3" fill={color} />}
+                  </g>
+                </g>
+              )
+            })}
+          </g>
+        )
+      })}
+      <path d="M20 211H340" stroke="#d4cdbc" />
+      <text x="20" y="229" fontSize="13" opacity={ease(progress, 0.79, 0.87)}>
+        Conversion ends with {conversionEnd.steps} drops of {conversionEnd.drop} points
+      </text>
+    </svg>
+  )
+}
+
 export function Series({ id, progress }: { id: number; progress: number }) {
+  if (id === 4748) return <Durability progress={progress} />
   if (id === 4641) return <Coherence progress={progress} />
   if (id === 4573) return <Resistance progress={progress} />
   const comparison = scaled[id]
