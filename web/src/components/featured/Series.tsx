@@ -39,6 +39,10 @@ export const seriesCatalog: Record<number, string> = {
   3452: 'PMC10984943',
   3428: 'PMC7817668',
   3476: 'PMC7998027',
+  4132: 'PMC11101624',
+  4697: 'PMC8257765',
+  4156: 'PMC11303686',
+  4699: 'PMC7289805',
 }
 
 const teal = '#007267'
