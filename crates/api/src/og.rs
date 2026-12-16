@@ -12,8 +12,8 @@ use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
 const SITE_NAME: &str = "Audit Science";
-const DEFAULT_TITLE: &str = "Audit Science — Reproducible Checks of Published Research";
-const DEFAULT_DESC: &str = "Inspect reproducible checks of published scientific results, from image comparisons to statistical calculations.";
+const DEFAULT_TITLE: &str = "Audit Science — What peer review missed";
+const DEFAULT_DESC: &str = "We use AI to recheck published studies. Compare images, trace repeated measurements and rerun the calculations yourself.";
 
 const HTML_CACHE_CONTROL: &str = "public, max-age=60, s-maxage=300, stale-while-revalidate=3600";
 const HTML_NOT_FOUND_CACHE: &str = "public, max-age=60, s-maxage=60";
@@ -133,6 +133,8 @@ struct Meta<'a> {
 
 fn inject_html(template: &str, meta: &Meta<'_>, initial_entries: &[(&str, &Bytes)]) -> Bytes {
     let t = html_escape(&meta.title);
+    // The homepage image and site_name already identify the site on small cards.
+    let social_title = t.strip_prefix("Audit Science — ").unwrap_or(&t);
     let d = html_escape(&meta.description);
     let u = html_escape(&meta.url);
     let img = html_escape(&meta.image);
@@ -143,27 +145,23 @@ fn inject_html(template: &str, meta: &Meta<'_>, initial_entries: &[(&str, &Bytes
     <link rel="canonical" href="{u}"/>
     <meta property="og:site_name" content="{SITE_NAME}"/>
     <meta property="og:type" content="{}"/>
-    <meta property="og:title" content="{t}"/>
+    <meta property="og:title" content="{social_title}"/>
     <meta property="og:description" content="{d}"/>
     <meta property="og:url" content="{u}"/>
     <meta property="og:image" content="{img}"/>
+    <meta property="og:image:type" content="image/png"/>
     <meta property="og:image:width" content="1200"/>
     <meta property="og:image:height" content="630"/>
     <meta property="og:image:alt" content="{alt}"/>
     <meta name="twitter:card" content="summary_large_image"/>
-    <meta name="twitter:title" content="{t}"/>
+    <meta name="twitter:title" content="{social_title}"/>
     <meta name="twitter:description" content="{d}"/>
-    <meta name="twitter:image" content="{img}"/>"#,
+    <meta name="twitter:image" content="{img}"/>
+    <meta name="twitter:image:alt" content="{alt}"/>"#,
         meta.og_type
     );
 
-    // Strip the static title & description from template so we don't duplicate them.
-    let mut html = template
-        .replace("<title>Audit Science</title>", "")
-        .replace(
-            r#"<meta name="description" content="Inspect reproducible checks of published scientific results, from image comparisons to statistical calculations."/>"#,
-            "",
-        );
+    let mut html = template.replace("<title>Audit Science</title>", "");
 
     let extra_cap: usize = initial_entries.iter().map(|(_, b)| b.len() + 32).sum();
     let mut payload = String::with_capacity(extra_cap + 64);
@@ -209,6 +207,43 @@ fn html_bytes_response(status: StatusCode, body: Bytes, cache_control: &'static 
         .into_response()
 }
 
+#[derive(serde::Deserialize)]
+struct AuditCounts {
+    total_papers: i64,
+    confirmed_critical: i64,
+}
+
+impl AuditCounts {
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let counts: Self = serde_json::from_slice(bytes).ok()?;
+        (counts.total_papers > 0 && counts.confirmed_critical >= 0).then_some(counts)
+    }
+
+    fn version(&self) -> String {
+        format!("{}-{}", self.total_papers, self.confirmed_critical)
+    }
+}
+
+fn home_meta(base_url: &str, counts: Option<&AuditCounts>) -> Meta<'static> {
+    let mut meta = Meta {
+        title: DEFAULT_TITLE.to_owned(),
+        description: DEFAULT_DESC.to_owned(),
+        url: format!("{base_url}/"),
+        image: format!("{base_url}/og/default.png"),
+        image_alt: SITE_NAME.to_owned(),
+        og_type: "website",
+    };
+    if let Some(counts) = counts {
+        meta.image.push_str(&format!("?v={}", counts.version()));
+        meta.image_alt = format!(
+            "{SITE_NAME} — {} papers audited, {} critical findings",
+            format_number(counts.total_papers),
+            format_number(counts.confirmed_critical),
+        );
+    }
+    meta
+}
+
 pub async fn build_home_html(state: &AppState) -> Result<Bytes, ApiError> {
     let (ov, list, opts) = tokio::join!(
         findings::overview_bytes(state),
@@ -216,24 +251,11 @@ pub async fn build_home_html(state: &AppState) -> Result<Bytes, ApiError> {
         analytics::options_bytes(state),
     );
     let mut initial: Vec<(&str, &Bytes)> = Vec::new();
-    let mut desc = DEFAULT_DESC.to_owned();
+    let counts = ov.as_ref().ok().and_then(|b| AuditCounts::parse(b));
     let mut ok_count = 0usize;
     if let Ok(ref b) = ov {
         ok_count += 1;
         initial.push(("stats.overview", b));
-        if let Ok(v) = serde_json::from_slice::<Value>(b) {
-            let papers = v["total_papers"].as_i64().unwrap_or(0);
-            let crit = v["confirmed_critical"].as_i64().unwrap_or(0);
-            let high = v["confirmed_high"].as_i64().unwrap_or(0);
-            if papers > 0 {
-                desc = format!(
-                    "Reproducible forensic audits across {} published papers — {} confirmed critical and {} high-severity findings with independent cross-model review.",
-                    format_number(papers),
-                    format_number(crit),
-                    format_number(high),
-                );
-            }
-        }
     }
     if let Ok(ref b) = list {
         ok_count += 1;
@@ -243,14 +265,7 @@ pub async fn build_home_html(state: &AppState) -> Result<Bytes, ApiError> {
         ok_count += 1;
         initial.push(("filters.options", b));
     }
-    let meta = Meta {
-        title: DEFAULT_TITLE.to_owned(),
-        description: desc,
-        url: format!("{}/", state.base_url),
-        image: format!("{}/og/default.png", state.base_url),
-        image_alt: "Audit Science — Reproducible Checks of Published Research".to_owned(),
-        og_type: "website",
-    };
+    let meta = home_meta(&state.base_url, counts.as_ref());
     let html = inject_html(&state.index_html, &meta, &initial);
     // Avoid caching a degraded page when the database is completely unreachable.
     if ok_count == 0 {
@@ -275,14 +290,7 @@ pub async fn home_page(State(state): State<AppState>) -> Response {
     {
         Ok(html) => html_bytes_response(StatusCode::OK, html, HTML_CACHE_CONTROL),
         Err(_) => {
-            let meta = Meta {
-                title: DEFAULT_TITLE.to_owned(),
-                description: DEFAULT_DESC.to_owned(),
-                url: format!("{}/", state.base_url),
-                image: format!("{}/og/default.png", state.base_url),
-                image_alt: "Audit Science — Reproducible Checks of Published Research".to_owned(),
-                og_type: "website",
-            };
+            let meta = home_meta(&state.base_url, None);
             html_bytes_response(
                 StatusCode::OK,
                 inject_html(&state.index_html, &meta, &[]),
@@ -713,6 +721,56 @@ fn og_sanitize(s: &str) -> String {
     out
 }
 
+// Match the 16 blades of the masthead mark in web/src/components/Mark.tsx.
+fn brand_mark() -> String {
+    (0..16)
+        .map(|i| {
+            format!(
+                r##"<path d="M6.54 -.88 L17.52 7.35 14.98 11.70 6.54 .88Z" fill="#e74a23" transform="rotate({})"/>"##,
+                i as f32 * 22.5
+            )
+        })
+        .collect()
+}
+
+fn home_card_svg(counts: Option<&AuditCounts>) -> String {
+    let mark = brand_mark();
+    let Some(counts) = counts else {
+        return format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
+  <rect width="1200" height="630" fill="#fcf9ee"/>
+  <g transform="translate(214 315) scale(3.4)">{mark}</g>
+  <text x="312" y="352" font-family="Liberation Sans, sans-serif" font-weight="700" font-size="108" letter-spacing="-5" fill="#21172a">{SITE_NAME}</text>
+</svg>"##
+        );
+    };
+    let papers = format_number(counts.total_papers);
+    let critical = format_number(counts.confirmed_critical);
+    // Allow an extra comma and digit when the corpus passes a million.
+    let size = (1160 / papers.len()).min(880 / critical.len()).min(174);
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
+  <rect width="1200" height="630" fill="#fcf9ee"/>
+  <g transform="translate(124 126) scale(2.5)">{mark}</g>
+  <g font-family="Liberation Sans, sans-serif" font-weight="700" fill="#21172a">
+    <text x="196" y="155" font-size="86" letter-spacing="-4">{SITE_NAME}</text>
+    <path d="M76 214H1124" stroke="#21172a" stroke-width="3"/>
+    <path d="M660 274V482" stroke="#c5bdb2" stroke-width="3"/>
+    <g text-anchor="middle">
+      <g font-family="Liberation Serif, serif" font-weight="400" font-size="{size}" letter-spacing="-6">
+        <text x="350" y="390">{papers}</text>
+        <text x="906" y="390" fill="#dc411c">{critical}</text>
+      </g>
+      <g font-size="48" letter-spacing="-1">
+        <text x="350" y="478">Papers audited</text>
+        <text x="906" y="478">Critical findings</text>
+      </g>
+    </g>
+  </g>
+</svg>"##
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_card_svg(
     accent: &str,
@@ -772,22 +830,15 @@ fn build_card_svg(
         by += 35;
     }
 
-    // 12-ray Audit Science starburst icon at top-left
-    let mut rays = String::new();
-    for i in 0..12 {
-        rays.push_str(&format!(
-            r##"<path d="M18 1 L22 1.7 19 13 17 13Z" fill="#14181f" transform="rotate({} 18 18)"/>"##,
-            i * 30
-        ));
-    }
+    let mark = brand_mark();
 
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <rect width="1200" height="630" fill="#f5f4ef"/>
   <rect x="36" y="36" width="1128" height="558" rx="18" fill="#ffffff" stroke="#e4e3db" stroke-width="2"/>
   <rect x="36" y="36" width="1128" height="9" rx="4" fill="{accent}"/>
-  <g transform="translate(76 68) scale(1.05)">{rays}</g>
-  <text x="126" y="96" font-family="Liberation Serif, DejaVu Serif, Georgia, serif" font-size="28" font-weight="700" fill="#14181f">Audit Science</text>
+  <g transform="translate(95 86)">{mark}</g>
+  <text x="126" y="96" font-family="Liberation Sans, sans-serif" font-size="30" letter-spacing="-1" font-weight="700" fill="#21172a">{SITE_NAME}</text>
   <text x="1124" y="94" text-anchor="end" font-family="Liberation Mono, DejaVu Sans Mono, monospace" font-size="18" fill="#6b7280">audit.science</text>
   <line x1="76" y1="118" x2="1124" y2="118" stroke="#ecebe4" stroke-width="1.5"/>
   {pills_svg}
@@ -836,43 +887,24 @@ fn og_not_found() -> Response {
 }
 
 pub async fn og_default(State(state): State<AppState>) -> Response {
-    const KEY: &str = "og:default";
+    // Only server-side counts determine the rendered content and cache key.
+    // The URL version lets link crawlers pick up a new image on their next fetch.
+    let counts = findings::overview_bytes(&state)
+        .await
+        .ok()
+        .and_then(|b| AuditCounts::parse(&b));
+    let key = match &counts {
+        Some(c) => format!("og:default:{}", c.version()),
+        None => "og:default:brand".to_owned(),
+    };
     let st = state.clone();
     match get_or_load_swr(
-        &state.cache.core,
-        KEY,
+        &state.cache.og_png,
+        &key,
         Duration::from_secs(3600),
         Duration::from_secs(86400),
         move || async move {
-            let mut subtitle = DEFAULT_DESC.to_owned();
-            let mut stats_pill = "VERIFIED AUDITS".to_owned();
-            if let Ok(ov) = findings::overview_bytes(&st).await {
-                if let Ok(v) = serde_json::from_slice::<Value>(&ov) {
-                    let papers = v["total_papers"].as_i64().unwrap_or(0);
-                    let crit = v["confirmed_critical"].as_i64().unwrap_or(0);
-                    let high = v["confirmed_high"].as_i64().unwrap_or(0);
-                    if papers > 0 {
-                        stats_pill = format!("{} PAPERS AUDITED", format_number(papers));
-                        subtitle = format!(
-                            "{} confirmed critical and {} high-severity discrepancies verified by independent cross-model review.",
-                            format_number(crit),
-                            format_number(high),
-                        );
-                    }
-                }
-            }
-            let svg = build_card_svg(
-                "#b42336",
-                "#fce4e8",
-                "#e6b2bc",
-                &stats_pill,
-                &["REPRODUCIBLE CHECKS".into()],
-                "The evidence behind published science, re-examined.",
-                &subtitle,
-                "Images, calculations, spreadsheets & reagent checks",
-                "audit.science",
-            );
-            render_svg_to_png_bounded(&st, svg).await
+            render_svg_to_png_bounded(&st, home_card_svg(counts.as_ref())).await
         },
     )
     .await
@@ -1093,6 +1125,40 @@ pub async fn og_paper(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_preview_uses_confirmed_critical_only_and_tracks_changes() {
+        let counts = AuditCounts::parse(
+            br#"{"total_papers":252595,"confirmed_critical":300,"confirmed_high":433}"#,
+        )
+        .unwrap();
+        let meta = home_meta("https://example.org", Some(&counts));
+        let html = inject_html("<head><title>Audit Science</title></head>", &meta, &[]);
+        let html = std::str::from_utf8(&html).unwrap();
+        assert_eq!(html.matches("<title>").count(), 1);
+        assert!(html.contains(&format!("<title>{DEFAULT_TITLE}</title>")));
+        assert_eq!(html.matches(r#"content="What peer review missed""#).count(), 2);
+        assert_eq!(html.matches("name=\"description\"").count(), 1);
+        assert_eq!(html.matches("default.png?v=252595-300").count(), 2);
+        assert_eq!(html.matches("252,595 papers audited, 300 critical findings").count(), 2);
+        let svg = home_card_svg(Some(&counts));
+        assert!(svg.contains(">252,595</text>") && svg.contains(">300</text>"));
+        assert!(!svg.contains("433"));
+        let next = AuditCounts { confirmed_critical: 301, ..counts };
+        assert_ne!(meta.image, home_meta("https://example.org", Some(&next)).image);
+        let png = render_svg_to_png(&svg, &load_fonts()).unwrap();
+        let image = tiny_skia::Pixmap::decode_png(&png).unwrap();
+        assert_eq!((image.width(), image.height()), (1200, 630));
+    }
+
+    #[test]
+    fn missing_stats_never_imply_zero_findings() {
+        assert!(AuditCounts::parse(br#"{"total_papers":252595}"#).is_none());
+        assert!(AuditCounts::parse(br#"{"total_papers":0,"confirmed_critical":0}"#).is_none());
+        let svg = home_card_svg(None);
+        assert!(svg.contains(SITE_NAME));
+        assert!(!svg.contains("Critical findings"));
+    }
 
     #[test]
     fn renders_crisp_og_png_and_escapes_html_script() {

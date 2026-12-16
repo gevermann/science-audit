@@ -24,7 +24,7 @@ function App() {
   const overview = useRpc('stats.overview', {})
   const { pathname, hash, key } = useLocation()
   useEffect(() => {
-    if (pathname === '/') document.title = 'Audit Science — Reproducible Checks of Published Research'
+    if (pathname === '/') document.title = 'Audit Science — What peer review missed'
     else if (pathname === '/methodology') document.title = 'Methodology — Audit Science'
   }, [pathname])
   useEffect(() => {
