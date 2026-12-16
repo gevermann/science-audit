@@ -15,7 +15,9 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 axum = "0.8"
-tower-http = { version = "0.6", features = ["compression-br", "compression-gzip", "fs", "trace"] }
+bytes = "1"
+resvg = "0.45"
+tower-http = { version = "0.6", features = ["compression-br", "compression-gzip", "fs", "set-header", "trace"] }
 chrono.workspace = true
 
 [dev-dependencies]

@@ -14,7 +14,7 @@ SELECT
     count(DISTINCT paper_id) FILTER (WHERE headline AND venue_tier = 'flagship') AS flagship_high_crit_papers,
     count(DISTINCT paper_id) FILTER (WHERE headline AND (venue_tier = 'flagship' OR citations >= 200))
         AS flagship_or_high_cite_papers,
-    count(*) FILTER (WHERE effective_severity = 'critical' AND conclusion_impact = 'changes_or_invalidates_outcome')
+    count(*) FILTER (WHERE headline AND conclusion_impact = 'changes_or_invalidates_outcome')
         AS outcome_changing_critical,
     count(*) FILTER (WHERE has_visual_proof) AS with_visual_proof_count,
     (SELECT count(*) FROM papers WHERE is_on_pubpeer IS NOT NULL) AS pubpeer_checked_papers,
