@@ -1,6 +1,9 @@
-import { recordings, scaled, series, type Trace } from './SeriesData'
+import { filmLines, films, recordings, scaled, segments, series, stationary, type Trace } from './SeriesData'
 
 export const seriesCatalog: Record<number, string> = {
+  4641: 'PMC10356781',
+  4573: 'PMC11696154',
+  4739: 'PMC11081512',
   4660: 'PMC9259671',
   4708: 'PMC10322970',
   4742: 'PMC11911411',
@@ -166,7 +169,101 @@ function Scaled({ data, progress }: { data: NonNullable<typeof scaled[number]>; 
   )
 }
 
+const shiftedCount = segments.reduce((sum, segment) => sum + segment.count, 0)
+
+function Coherence({ progress }: { progress: number }) {
+  const stage = progress < 0.33 ? 0 : progress < 0.59 ? 1 : progress < 0.82 ? 2 : 3
+  const steps = [
+    ['Female NCL0243 · add 0.10 to 14 values', 'Move the segment 11 frequency bins left'],
+    ['Female NCL0246 · add 0.07 to 22 values', 'Move the segment 17 frequency bins right'],
+    ['Four shorter segments · 14 more values', 'Add a constant to each at the same frequencies'],
+    [`${shiftedCount} of 101 match within 10⁻¹⁵ after shifts`, '36 at different frequencies, 14 at the same ones'],
+  ]
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label="Supp. Fig. 4Ai. Six stationary coherence segments from three female rats match 50 of the male rat’s 101 values within 10⁻¹⁵ after adding constants. Two segments also shift in frequency."
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="20" y="22" fontWeight="650">Supp. Fig. 4Ai · Stationary coherence</text>
+      <path d="M20 40h18" stroke={teal} strokeWidth="4" />
+      <text x="45" y="45">Male NCL0248</text>
+      <path d="M164 40h18" stroke={orange} strokeWidth="3" />
+      <text x="189" y="45">Female rats’ traces</text>
+      <g stroke="#dfd8cd" strokeDasharray="2 4">
+        {[20, 100, 180, 260, 340].map(x => <path key={x} d={`M${x} 55v101`} />)}
+      </g>
+      <g fill="none" strokeLinejoin="round" strokeLinecap="round">
+        <polyline points={stationary} stroke={teal} strokeWidth="5" />
+        {segments.map(({ points, dx, dy }, i) => {
+          const start = [0.09, 0.38, 0.63][Math.min(i, 2)]
+          const align = ease(progress, start, start + 0.18)
+          return <polyline key={i} points={points} stroke={orange} strokeWidth="2.5"
+            opacity={ease(progress, start - 0.09, start)}
+            transform={`translate(${dx * align} ${dy * align})`} />
+        })}
+      </g>
+      <text x="180" y="142" textAnchor="middle" fontWeight="600" opacity={ease(progress, 0.81, 0.88)}>
+        Six segments from three female rats
+      </text>
+      <g fontSize="13" fill={muted}>
+        <text x="20" y="174">0.98 Hz</text>
+        <text x="340" y="174" textAnchor="end">49.80 Hz</text>
+      </g>
+      <path d="M20 184H340" stroke="#d4cdbc" />
+      <text x="20" y="205" fontWeight="600" fill={stage === 3 ? teal : undefined}>{steps[stage][0]}</text>
+      <text x="20" y="225" fontSize="13">{steps[stage][1]}</text>
+    </svg>
+  )
+}
+
+const filmMatches = films.filter(row => row.match).length
+
+function Resistance({ progress }: { progress: number }) {
+  const index = Math.round(ease(progress, 0.08, 0.85) * (films.length - 1))
+  const row = films[index]
+  const done = index === films.length - 1
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label="Heating resistance on a log scale. The transferred 8-cycle film in Fig. 4d and the as-grown 10-cycle film in Supp. Fig. 17a match at 15 of 26 temperatures, including all nine from 82 to 120 °C. Eleven readings differ."
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="20" y="22" fontWeight="650">Heating · Sheet resistance (Ω/□, log scale)</text>
+      <g fontSize="13" fontWeight="600">
+        <path d="M20 40h14" stroke={teal} strokeWidth="4" />
+        <text x="40" y="45">4d · Transferred</text>
+        <path d="M159 40h14" stroke={orange} strokeWidth="3" />
+        <text x="179" y="45">S17a · As-grown, 10 cycles</text>
+      </g>
+      <path d="M20 61H340M20 103H340M20 145H340" stroke="#dfd8cd" strokeDasharray="2 4" />
+      {filmLines.map((points, i) => (
+        <polyline key={i} points={points} fill="none" stroke={i ? orange : teal} strokeWidth={i ? 2 : 4.5}
+          strokeLinejoin="round" strokeLinecap="round" />
+      ))}
+      <path d={`M${row.x} 56V152`} stroke="#21172a" />
+      {films.map(({ x, match }, i) => (
+        <g key={i} transform={`translate(${x} 160)`}>
+          {i > index ? <circle r="2" fill="#d4cdbc" /> : match ? <circle r="2.9" fill={teal} /> :
+            <path d="M-2.5 -2.5L2.5 2.5M-2.5 2.5L2.5 -2.5" stroke="#21172a" strokeWidth="1.6" />}
+        </g>
+      ))}
+      <g fontSize="13" fill={muted}>
+        <text x="20" y="181">25 °C</text>
+        <text x={films[17].x} y="181" textAnchor="middle">82 °C</text>
+        <text x="340" y="181" textAnchor="end">120 °C</text>
+      </g>
+      <text x="20" y="204" fontFamily="IBM Plex Mono, monospace">
+        {row.temperature} °C<tspan x="110" fill={teal}>{row.transferred}</tspan>
+        <tspan x="196">{row.match ? '=' : '≠'}</tspan><tspan x="223">{row.grown}</tspan>
+      </text>
+      <g fontWeight="600">
+        <text x="20" y="226" fill={teal}>● {done ? `${filmMatches} of ${films.length} match exactly` : 'Same reading'}</text>
+        <text x="340" y="226" textAnchor="end">× {done ? `${films.length - filmMatches} differ` : 'Different readings'}</text>
+      </g>
+    </svg>
+  )
+}
+
 export function Series({ id, progress }: { id: number; progress: number }) {
+  if (id === 4641) return <Coherence progress={progress} />
+  if (id === 4573) return <Resistance progress={progress} />
   const comparison = scaled[id]
   if (comparison) return <Scaled data={comparison} progress={progress} />
   const paired = recordings[id]

@@ -7,6 +7,9 @@ export const streamsCatalog: Record<number, string> = {
   4519: 'PMC5698486',
   4614: 'PMC11329676',
   4615: 'PMC12571087',
+  4736: 'PMC9622911',
+  4737: 'PMC9556596',
+  4624: 'PMC11445562',
 }
 
 const orange = '#cb3916'
@@ -158,6 +161,55 @@ const examples: Partial<Record<number, Example>> = {
     blocks: matchedBlocks([70, 71, 75]),
     result: '216 of 216 larval weights match',
     scope: 'First 3 groups · different offsets · nearest 0.01 mg',
+  },
+  // PMC9622911 41467_2022_33986_MOESM4_ESM.xlsx, Fig.1 N6:N9,
+  // MATLAB rng(0) randn draws 1–4 (predocked control).
+  4736: {
+    generator: 'MATLAB · seed 0', source: 'Fig. 1e · predocked control', column: 'N', firstRow: 6,
+    offset: 17.4, scale: 2.2, decimals: 2,
+    draws: [0.5376671395460999, 1.8338850145950842, -2.258846861003651, 0.8621733203681184],
+    published: [18.58, 21.43, 12.43, 19.30],
+    // N6:N20 and O6:O20 use draws 1–15 and 16–30. Q6:Q17 uses 494–505
+    // in the newcomer knockdown table only (the Fig. 1f dots differ).
+    // SEMs F8:F22, I8:I22 and K8:K22 use draws 53–67, 55–69 and 128–142.
+    blocks: matchedBlocks([15, 15, 12, 15, 15, 15]),
+    result: 'All 30 control and knockdown values match',
+    scope: '12 more in the newcomer table · 45 standard errors',
+  },
+  // PMC9556596 41467_2022_33727_MOESM13_ESM.xlsx, fig1 e J23:J26,
+  // MT19937(5489) uniform draws 4–7 (loose groups, cable fraction).
+  4737: {
+    generator: 'MT19937 · seed 5489', source: 'Fig. 1e · cable intensity', column: 'J', firstRow: 23,
+    offset: 0.38, scale: 0.08, decimals: 9,
+    draws: [0.9133758561390194, 0.6323592462254095, 0.09754040499940952, 0.2784982188670484],
+    published: [0.453070068491122, 0.430588739698033, 0.387803232399953, 0.402279857509364],
+    // Rows 10–19 are unmatched in each group. Loose J20:J51 and J52:J111
+    // use draws 1–32 and 33–92. Balanced cables I20:I49 and I50:I102 use
+    // 93–122 and 123–175 except I100. Tight protrusions O20:O113 use
+    // 476–569, leaving O114 unmatched.
+    blocks: [
+      [0, 10], [32, 32], [60, 60],
+      [0, 10], [30, 30], [50, 50], [0, 1], [2, 2],
+      [0, 10], [94, 94], [0, 1],
+    ],
+    result: 'Loose groups · 92 of 102 cable values match',
+    scope: 'Cables and protrusions · 268 of 300 within 7 × 10⁻¹⁶',
+  },
+  // PMC11445562 41467_2024_52961_MOESM4_ESM.zip, Source Data.xlsx,
+  // Fig 2I A2:A5 (resonance wavelength), MATLAB rng(0) rand draws 1001–1004.
+  4624: {
+    generator: 'MATLAB · seed 0', source: 'Fig. 2I · wavelength (nm)', column: 'A', firstRow: 2,
+    offset: 518.5, scale: 6.65, decimals: 5,
+    draws: [0.6311887342690112, 0.355073651878849, 0.9970032716066477, 0.22417149898312716],
+    published: [522.69741, 520.86124, 525.13007, 519.99074],
+    // Fig 2I A2:C51 starts at draws 1001, 1151 and 1601. Fig 3C B2:B366
+    // adds 4 × draws 5570–5770 and 6173–6336 to a fitted trend.
+    // Count readings in complete randn groups of ten only. Fig 4A A2:J11
+    // uses draws 31–40, 161–180, 61–130. Fig 4B A2:C11 uses 131–160,
+    // 4C A4:S13 (blank I) uses 1–120 and 131–190, 5B A7:BH16 uses 11–610.
+    blocks: [[150, 150], [365, 365], [90, 100], [30, 30], [130, 180], [440, 600]],
+    result: '150 chip values and 69 of 91 sets of 10 match',
+    scope: '365 points fit within 0.0000054 after detrending',
   },
 }
 

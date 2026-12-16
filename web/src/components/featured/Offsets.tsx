@@ -1,11 +1,13 @@
 export const offsetsCatalog: Record<number, string> = {
   4643: 'PMC6981167',
+  4711: 'PMC10696095',
   4721: 'PMC7271128',
   4724: 'PMC10896730',
   4729: 'PMC11166998',
   4730: 'PMC11445535',
   4732: 'PMC12408370',
   4733: 'PMC13052164',
+  4741: 'PMC12056112',
 }
 
 type OffsetExample = {
@@ -37,6 +39,22 @@ const examples: Record<number, OffsetExample> = {
     matched: 6, total: 9,
     result: 'pairs differ by exactly 1 cycle',
     scope: 'All 9 shifts round to +1 at the 6 decimals shown.',
+  },
+  // #4711 PMC10696095, 41467_2023_43705_MOESM6_ESM.xlsx, “Suppl Fig 6 ”.
+  // Shoot tip B5:C12 (h) and CLV3 domain E5:F12 (i). Every within-row
+  // difference is a multiple of 10 µm². E5:F7 and E12:F12 shown.
+  4711: {
+    title: 'CLV3 area · µm²', source: 'Suppl. Fig. 6h–i',
+    colA: 'Wild type', colB: 'CLV3::NOA1', shiftUnit: 'µm²',
+    rows: [
+      ['437.664', '437.664', '0', '.664'],
+      ['508.792', '458.792', '−50', '.792'],
+      ['545.408', '445.408', '−100', '.408'],
+      ['461.736', '341.736', '−120', '.736'],
+    ],
+    matched: 8, total: 8,
+    result: 'rows share decimal endings',
+    scope: 'Both shoot tip areas share those digits in all 8 rows.',
   },
   // #4721 PMC7271128, 41467_2020_16629_MOESM4_ESM.xlsx, “Figure 2c” and
   // “Figure 3g” B6:B13 (B6:B9 shown). Mouse vs rat, rows 6:10 in both:
@@ -139,6 +157,22 @@ const examples: Record<number, OffsetExample> = {
     matched: 17, total: 17,
     result: 'pairs share all 6 decimal places',
     scope: '27/27 controls, 94/108 BAT–iWAT pairs identical.',
+  },
+  // #4741 PMC12056112, 41467_2025_59522_MOESM8_ESM.xlsx, “Fig 5f”.
+  // H66:H85 vs H87:H106, rows 66, 75, 79, 85 and their counterparts shown.
+  // H100 − H79 is 3e−15 below +5 in the XML. All other shifts are exact.
+  4741: {
+    title: 'Tomato stem growth · %', source: 'Fig. 5f · 25 °C',
+    colA: '10 µM NAA', colB: '100 µM NAA', shiftUnit: 'percentage points',
+    rows: [
+      ['35.22', '37.22', '+2', '.22'],
+      ['35.67', '41.67', '+6', '.67'],
+      ['36.70', '41.70', '+5', '.70'],
+      ['36.89', '41.89', '+5', '.89'],
+    ],
+    matched: 20, total: 20,
+    result: 'pairs share both decimal digits',
+    scope: 'NIL-TSP4XHS072 · Shifts of 1–6 percentage points.',
   },
 }
 
