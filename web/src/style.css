@@ -243,16 +243,28 @@ p {
   color: var(--accent);
 }
 .featured {
-  padding: 30px 0 36px;
+  padding: clamp(32px, 3.5vw, 48px) 0;
   border-bottom: 1px solid var(--ink);
 }
+.featured .heading {
+  margin-bottom: clamp(22px, 2.2vw, 32px);
+}
 .feature-grid {
+  --feature-gap: clamp(28px, 3.2vw, 48px);
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(18px, 2vw, 32px);
+  gap: var(--feature-gap);
 }
 .feature-grid article {
   position: relative;
+}
+.feature-grid article + article::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 calc(var(--feature-gap) / -2);
+  width: 1px;
+  background: var(--line);
+  pointer-events: none;
 }
 .scene {
   position: relative;
@@ -808,8 +820,13 @@ dialog p {
     text-underline-offset: 5px;
   }
   .feature-grid {
+    --feature-gap: 64px;
     grid-template-columns: minmax(0, 1fr);
-    gap: 32px;
+  }
+  .feature-grid article + article::before {
+    inset: calc(var(--feature-gap) / -2) 0 auto;
+    width: auto;
+    height: 1px;
   }
   .feature-grid article {
     display: grid;
@@ -853,12 +870,6 @@ dialog p {
     margin-top: 22px;
     padding-top: 24px;
     border-top: 1px solid var(--line);
-  }
-  .featured {
-    padding: 21px 0 28px;
-  }
-  .featured .heading {
-    margin-bottom: 14px;
   }
   .featured .heading h2 {
     font-size: min(7.4vw, 30px);
