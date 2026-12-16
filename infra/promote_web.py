@@ -46,8 +46,12 @@ def check_site(url):
                 raise RuntimeError(f"Unexpected redirect from {path}")
             return response.read()
 
-    if b'og:site_name" content="Audit Science"' not in fetch("/") or b"<svg" not in fetch("/favicon.svg"):
-        raise RuntimeError("Homepage or favicon missing")
+    home = fetch("/")
+    bundle = re.search(rb'src="(/assets/index-[\w-]+\.js)"', home)
+    if b'og:site_name" content="Audit Science"' not in home or not bundle:
+        raise RuntimeError("Homepage or entry script missing")
+    if not fetch(bundle[1].decode()) or b"<svg" not in fetch("/favicon.svg"):
+        raise RuntimeError("Homepage assets missing")
     stats = json.loads(fetch("/rpc/stats.overview", {}))
     if stats["total_papers"] <= 0 or min(stats["confirmed_high"], stats["confirmed_critical"]) < 0:
         raise RuntimeError("Invalid audit totals")

@@ -1,6 +1,11 @@
 # Native GitHub push trigger, restricted to main and web build inputs.
 steps:
+  - id: release-tests
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: python3
+    args: [-m, unittest, discover, -s, infra, -p, 'test_*web.py']
   - id: build-and-test
+    waitFor: ['-']
     name: gcr.io/cloud-builders/docker
     entrypoint: bash
     args:
@@ -8,7 +13,7 @@ steps:
       - ${_REGION}-docker.pkg.dev/$PROJECT_ID/audit-science-web
       - $COMMIT_SHA
   - id: stage-check-promote
-    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:slim
+    name: gcr.io/cloud-builders/gcloud
     entrypoint: python3
     args: [infra/promote_web.py]
     env:

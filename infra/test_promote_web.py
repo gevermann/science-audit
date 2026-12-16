@@ -1,5 +1,6 @@
 import os
 import unittest
+from contextlib import ExitStack
 from unittest.mock import patch
 
 import promote_web as release
@@ -11,11 +12,13 @@ import promote_web as release
 })
 class Promotion(unittest.TestCase):
     def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
         digest = "us-central1-docker.pkg.dev/example/audit-science-web/site@sha256:" + "b" * 64
-        self.enterContext(patch.object(release.Path, "read_text", return_value=digest))
-        self.build = self.enterContext(patch.object(release, "gcloud", return_value="current"))
-        self.check = self.enterContext(patch.object(release, "check_site"))
-        self.run = self.enterContext(patch.object(release, "run", side_effect=[
+        stack.enter_context(patch.object(release.Path, "read_text", return_value=digest))
+        self.build = stack.enter_context(patch.object(release, "gcloud", return_value="current"))
+        self.check = stack.enter_context(patch.object(release, "check_site"))
+        self.run = stack.enter_context(patch.object(release, "run", side_effect=[
             '{"status":{"traffic":[{"tag":"check-current","url":"https://preview.example","revisionName":"candidate"}]}}',
             "candidate", "",
         ]))
