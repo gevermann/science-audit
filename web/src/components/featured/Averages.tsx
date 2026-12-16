@@ -46,13 +46,6 @@ const midpoints: Record<number, Midpoint> = {
     groups: [['Uncoated', 6, 6], ['Mitochondrial', 6, 6], ['Other groups', 0, 12]],
     result: '12 exact midpoints in two of four groups',
   },
-  // PMC10067939, Fig s12g K5:M5. Rounded after checking the full-precision values.
-  3761: {
-    title: 'Celastrol · rounded', source: 'Supp. Fig. 12g',
-    inputs: ['0.99035', '1.01781'], cells: ['K5', 'L5', 'M5'], value: '1.00408',
-    groups: [['Celastrol', 70, 70], ['Controls', 0, 28]],
-    result: 'All 70 treated sets match · no controls do',
-  },
   // PMC11186790, fig2i C:E, G:I and K:M, rows 2–8.
   3762: {
     title: 'Heart · rounded', source: 'Fig. 2i',

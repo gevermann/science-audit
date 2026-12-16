@@ -6,27 +6,30 @@ import { ForesightLink } from '../ForesightLink'
 import { Tag } from '../Tag'
 import { label } from '../../common'
 import { Streams } from './Streams'
-import { Staining } from './Staining'
-import { Fixations } from './Fixations'
+import { Midpoint } from './Midpoint'
+import { Formula } from './Formula'
 
 const outcome = 'changes_or_invalidates_outcome'
 const features = [
   {
-    id: 4266,
-    pmcid: 'PMC10724067',
-    title: 'One seed reproduces 2.8 million staining values',
-    summary: 'Every value in a brain staining plot for 15 people matches a random sequence scaled in two bands. The plot can’t independently verify which cells tested positive.',
-    Scene: memo(Staining),
+    id: 3761,
+    pmcid: 'PMC10067939',
+    issue: 'vector_or_data_duplication',
+    title: 'The fourth reading is the average of two others',
+    summary: 'In all 70 treated groups, reading 4 is the average of 2 and 3. Counting it changes seven results from non-significant to significant in our reanalysis.',
+    Scene: memo(Midpoint),
   },
   {
-    id: 4042,
-    pmcid: 'PMC12095463',
-    title: 'A random sequence fits 800 eye-tracking counts',
-    summary: 'A model using seed 50 explains over 99% of the variation in eye-tracker counts. Webcam data alone show no clear link between experience and fewer fixations.',
-    Scene: memo(Fixations),
+    id: 1043,
+    pmcid: 'PMC12350153',
+    issue: 'synthetic_or_prng_data',
+    title: 'A formula recreates 6,396 muscle fiber sizes',
+    summary: 'A two-step calculation using data from aged mice reproduces every fiber size and all 2,144 blank cells in a separate experiment on younger mice.',
+    Scene: memo(Formula),
   },
   {
     id: 3855,
+    issue: 'synthetic_or_prng_data',
     pmcid: 'PMC10915158',
     title: '394 neuron readings match to five decimals',
     summary: 'Rescaling one random sequence reproduces 33 columns across five panels. Those readings underpin the study’s estimates of how reliably neurons responded to ultrasound.',
@@ -104,7 +107,7 @@ export function FeaturedFindings() {
       finding.id !== feature.id ||
       finding.effective_verdict !== 'confirmed' ||
       !finding.cross_model_verified ||
-      finding.issue_type !== 'synthetic_or_prng_data' ||
+      finding.issue_type !== feature.issue ||
       finding.conclusion_impact !== outcome ||
       !['critical', 'high'].includes(finding.effective_severity)
     ) return []

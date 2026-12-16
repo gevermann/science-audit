@@ -11,9 +11,9 @@ const pair = {
 
 for (const [name, ids] of Object.entries({
   Seed: [3944], Formula: [1043], Curves: [3477], Survival: [2233],
-  Averages: [3454, 3854, 3853, 3267, 3462, 3363, 3761, 3762, 3274, 3807, 1347, 3916, 4130, 3297, 3808],
+  Averages: [3454, 3854, 3853, 3267, 3462, 3363, 3762, 3274, 3807, 1347, 3916, 4130, 3297, 3808],
   Series: [3261, 3356, 3428, 3452, 3305, 1162, 774, 3448, 3316, 3476], Gut: [3268], Tumors: [3340],
-  Staining: [4266], Fixations: [4042],
+  Midpoint: [3761], Staining: [4266], Fixations: [4042],
   Streams: [4049, 3855, 4468, 4074, 3872],
   PairedCrops: [3777, 3778, 3779, 4051, 3323, 3342, 3382, 2191, 3272, 3226, 1147, 2944, 3355],
 })) {
@@ -85,4 +85,14 @@ test('the neuron example uses four published cells and reports the five-panel sc
   assert.match(frame, /A2.*98\.36270.*98\.36270.*A5.*98\.64879.*98\.64879/)
   assert.match(frame, /394 of 394 values match at five decimals/)
   assert.match(frame, /33 columns with separate scales and offsets/)
+})
+
+test('the midpoint example compares four readings across all 98 groups', async () => {
+  const { module: { Midpoint } } = await runnerImport('./src/components/featured/Midpoint.tsx')
+  const frame = p => renderToStaticMarkup(createElement(Midpoint, { progress: p }))
+  assert.match(frame(0), /Reading 2.*4\.570.*Reading 3.*4\.588.*Reading 4.*4\.579/)
+  assert.match(frame(0.65), /Treated · 32 of 70/)
+  const held = frame(1)
+  assert.equal(held.match(/>4\.579</g).length, 2)
+  assert.match(held, /Treated · 70 of 70.*Control · 0 of 28/)
 })

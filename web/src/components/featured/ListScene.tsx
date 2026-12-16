@@ -11,6 +11,7 @@ import { Series } from './Series'
 import { Streams } from './Streams'
 import { Staining } from './Staining'
 import { Fixations } from './Fixations'
+import { Midpoint } from './Midpoint'
 import { Averages } from './Averages'
 import { Survival } from './Survival'
 import { PairedCrops } from './PairedCrops'
@@ -36,7 +37,7 @@ const catalog: Record<number, [string, Scene | 'pair']> = {
   1347: ['PMC7611962', Averages],
   3363: ['PMC10382535', Averages],
   3854: ['PMC6754459', Averages],
-  3761: ['PMC10067939', Averages],
+  3761: ['PMC10067939', Midpoint],
   4049: ['PMC11437077', Streams],
   4051: ['PMC5118546', 'pair'],
   3762: ['PMC11186790', Averages],
