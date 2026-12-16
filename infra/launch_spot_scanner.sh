@@ -78,7 +78,7 @@ ENV_FILE=/run/scanner.env
   printf 'BATCH_RUST_THREADS=1\n'
   printf 'BATCH_SOFT_DEADLINE_SEC=%s\n' "\$(( ${MAX_HOURS} * 3600 - 300 ))"
   printf 'CLOUD_RUN_TASK_COUNT=%s\n' "${WORKERS}"
-  printf 'BATCH_JOB_ID=spot-${VM_NAME}-\$(date -u +%Y%m%d%H%M)\n'
+  printf 'BATCH_JOB_ID=spot-%s-%s\n' "${VM_NAME}" "\$(date -u +%Y%m%d%H%M)"
 } > "\$ENV_FILE"
 
 echo "Launching ${WORKERS} parallel workers (mode=${SCAN_MODE}, filter=${CORPUS_FILTER}, max_hours=${MAX_HOURS})..."
