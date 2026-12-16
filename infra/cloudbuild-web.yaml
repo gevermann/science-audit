@@ -1,0 +1,25 @@
+# Native GitHub push trigger, restricted to main and web build inputs.
+steps:
+  - id: build-and-test
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - infra/build_web.sh
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/audit-science-web
+      - $COMMIT_SHA
+  - id: stage-check-promote
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:slim
+    entrypoint: python3
+    args: [infra/promote_web.py]
+    env:
+      - GCP_PROJECT=$PROJECT_ID
+      - GCP_REGION=${_REGION}
+      - BUILD_ID=$BUILD_ID
+      - TRIGGER_ID=${_TRIGGER_ID}
+      - COMMIT_SHA=$COMMIT_SHA
+      - BRANCH_NAME=$BRANCH_NAME
+substitutions:
+  _REGION: us-central1
+options:
+  logging: CLOUD_LOGGING_ONLY
+timeout: 1200s

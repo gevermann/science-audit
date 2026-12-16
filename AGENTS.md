@@ -131,14 +131,25 @@ PATH="$stage/target/debug:$PATH" PYTHONPATH=.:python uv run --with pytest --with
 ```
 *(Tip: if `/tmp` is tight on disk space, export `TMPDIR` and `CARGO_TARGET_DIR` to a scratch directory with free space.)*
 
-### Deploy web app (`audit.science` on Cloud Run)
+### Release the web app (audit.science)
+
+Push the tested, merged commit to `main` once. The native GitHub Cloud Build trigger `audit-science-web` runs automatically on web, API, core, Cargo, Docker and web release pipeline changes. Scanner-only and documentation-only commits outside these paths skip the web release. Batch jobs have their own deployment below.
+
 ```bash
-# Merge the latest main first, resolve conflicts and run the tests above.
+git fetch origin main
+# Merge origin/main, resolve conflicts and run the tests above before pushing.
 git push origin HEAD:main
-bash infra/deploy_web.sh
+# Find the build for the pushed commit, follow it, then check the public site.
+gcloud builds list --region=global --filter="substitutions.COMMIT_SHA=$(git rev-parse HEAD)" --format='table(id,status,createTime)'
+gcloud builds describe BUILD_ID --region=global --format="value(status,logUrl)"
+gcloud run services describe academicreview --region=us-central1 --format="json(status.traffic)"
 ```
 
-Only release the web service from the pushed tip of `main`. The script archives that commit, builds it in Cloud Build, stages the immutable image with zero traffic and checks the tagged revision before promotion. Set `WEB_SMOKE_TEST` to an executable for additional checks against the staged URL. If main advances, release the newer commit instead. A push alone does not deploy. Direct local source uploads can overwrite other sessions’ changes.
+Wait for the build and traffic switch, then verify the changed behavior on the public domain. If a newer web push supersedes yours, check that it contains your commit and follow the newer build. For a deliberate retry of the current remote main only, run `bash infra/deploy_web.sh`. Never run it after a normal push or deploy a local checkout directly.
+
+[Cloud Build](infra/cloudbuild-web.yaml) runs [the build](infra/build_web.sh) and [stages the immutable image](infra/promote_web.py) without traffic. It checks the homepage, favicon, totals and ranked findings, verifies the newest web build and revision, then sends traffic to that specific revision. A failed check keeps the previous revision serving. The release account can update this service and use its dedicated runtime identity. Keep the default Compute Engine account out of this path.
+
+The Docker builder reuses the API runtime and frontend dependencies by input hash, with a weekly refresh. Update the hash inputs and trigger file filters when adding build inputs. The global trigger provides `_TRIGGER_ID` equal to its own ID. Cloud Run and Artifact Registry are in `us-central1`. Run `python3 -m unittest discover -s infra -p 'test_*web.py'` for release checks.
 
 ### Deploy & run `batch_v6` scanner job on Cloud Run
 ```bash
