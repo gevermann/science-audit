@@ -287,6 +287,14 @@ def _extend(groups, method, seed, offset, stride, first, layout):
             if layout == "incremented_seed":
                 current_seed += g
             z = sdf._prng_stream(method, current_seed, n)
+        if layout == "reseeded":
+            # A repeated identical or constant-shifted axis/block is not an independent reseeded draw.
+            if any(
+                len(m["observed"]) == n
+                and np.ptp(col.x - np.asarray(m["observed"])) <= 1.1 * max(col.q, m["q"])
+                for m in matches
+            ):
+                break
         fit = _fit(col, z, allow_edit=layout != "sequential" or off == end)
         if not fit and layout == "sequential" and off != end:
             # An edited row can move the strongest correlation away from gap zero.
@@ -305,7 +313,7 @@ def _extend(groups, method, seed, offset, stride, first, layout):
             match["bits"] = 0.0
             match["excluded"] = "fitted center outside observed range"
     bits = sum(m["bits"] for m in matches)
-    if sum(m["bits"] > 0 for m in matches) < 2 or bits < MIN_BITS:
+    if sum(m["bits"] > 0 and not sdf._is_monotonic(np.asarray(m["observed"])) for m in matches) < 2 or bits < MIN_BITS:
         return
     trials = 2 * len(sdf.prefix_bank()[0]) * (len(LAYOUTS) + 2)
     if layout == "sequential":
@@ -394,10 +402,12 @@ def _lattice(col):
     for a, w in ranges:
         u = (x - a) / w
         with np.errstate(over="ignore"):
-            u_f32 = abs(u - u.astype("f").astype(float)) <= 8 * np.spacing(np.maximum(abs(u), 1e-12))
+            u_f32 = abs(u - u.astype("f").astype(float)) <= 1e-11 * np.maximum(abs(u), 1e-12)
             p100 = x / 100.0
-            pct_f32 = abs(p100 - p100.astype("f").astype(float)) <= 8 * np.spacing(np.maximum(abs(p100), 1e-12))
-        if np.mean(u_f32) >= 0.8 or np.mean(pct_f32) >= 0.8:
+            pct_f32 = abs(p100 - p100.astype("f").astype(float)) <= 1e-11 * np.maximum(abs(p100), 1e-12)
+            x2 = 2.0 * x
+            mid_f32 = abs(x2 - x2.astype("f").astype(float)) <= 1e-11 * np.maximum(abs(x2), 1e-12)
+        if np.mean(u_f32) >= 0.8 or np.mean(pct_f32) >= 0.8 or np.mean(mid_f32) >= 0.8:
             continue
         scaled = u * 2**32
         tol = float(max(eps) * 2**32 / w + 2**-20)

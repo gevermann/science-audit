@@ -432,3 +432,33 @@ def test_v81_volatile_rand_ignores_xvalue_jitter(tmp_path):
     )
     hits = [h for h in sdf.scan_paper([path]) if h["rule"] == "volatile_rand_formula"]
     assert hits == []
+
+
+def test_v82_chained_prng_rejects_repeated_schedules_and_shifted_copies(tmp_path):
+    """Repeated monotonic schedules or constant-shifted copies must not chain under reseeded layout."""
+    # Exact monotonic sampling schedule that previously matched seed 290 across 6 copies (#53950).
+    sched = [0.0, 1.0, 3.0, 5.0, 7.0, 9.0]
+    p1 = _book(tmp_path / "schedule.xlsx", Data={f"Day {i}": sched for i in range(6)})
+    assert not _hits(p1, "chained_short_group_prng")
+
+    # Constant-shifted copies of a single PRNG draw must not chain under reseeded layout (#54645).
+    base = np.round(10.0 + 3.0 * np.random.default_rng(42).normal(size=6), 3)
+    p2 = _book(tmp_path / "shifted.xlsx", Data={f"Host {i}": (base + 2.5 * i).tolist() for i in range(6)})
+    assert not _hits(p2, "chained_short_group_prng")
+
+
+def test_v82_lattice_rejects_excel_rounded_float32_pct_and_midpoints(tmp_path):
+    """15-digit Excel-serialized float32 percentages and float32 midpoints must not fire unseeded_lattice_2m32."""
+    rng = np.random.default_rng(2026)
+    fracs = rng.uniform(0.05, 0.95, size=50).astype(np.float32).astype(float)
+    pcts = np.array([float(f"{v * 100.0:.15g}") for v in fracs], dtype=float)
+    col_pct = v8.Column("cov.xlsx", ["Supp", "D", "%Cov"], list(range(2, 52)), pcts, v8._precision(pcts))
+    assert v8._lattice(col_pct) is None
+
+    # Adjacent float32 midpoints (e.g. bootstrap/median of even-sized float32 sample, #53475/#54689).
+    f1 = rng.uniform(0.5, 0.99, size=50).astype(np.float32)
+    f2 = np.nextafter(f1, np.float32(1.0))
+    mids = 0.5 * (f1.astype(float) + f2.astype(float))
+    col_mid = v8.Column("boot.xlsx", ["Supp", "B", "CI_low"], list(range(2, 52)), mids, v8._precision(mids))
+    assert v8._lattice(col_mid) is None
+
