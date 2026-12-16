@@ -47,11 +47,9 @@ def channel_merge(a, b, left, right, hit):
     u, v, s, t = b.box
     if abs(w - s) > max(2, w * 0.03) or abs(h - t) > max(2, h * 0.03):
         return False
-    if not (
-        (abs(x - u) <= 0.05 * w and 0.95 * h <= abs(y - v) <= 1.3 * h)
-        or (abs(y - v) <= 0.05 * h and 0.95 * w <= abs(x - u) <= 1.3 * w)
-    ):
-        return False
+    grid = (abs(x - u) <= 0.08 * w and abs(y - v) >= 0.9 * h) or (
+        abs(y - v) <= 0.08 * h and abs(x - u) >= 0.9 * w
+    )
     matrix = np.array(hit["matrix"])
     corners = np.float32([[[0, 0], [s, 0], [0, t], [s, t]]])
     shift = cv.perspectiveTransform(corners, matrix) - corners
@@ -60,21 +58,30 @@ def channel_merge(a, b, left, right, hit):
 
     aligned = cv.warpPerspective(right, matrix, (w, h))
     left, right = (im[5:-5, 5:-5].astype("f") for im in (left, aligned))
-    if max(left.mean(), right.mean()) > 110:
-        return False
 
-    # Subtract achromatic content (including white annotations). A channel
-    # absent in one field must contribute independent signal in the merge.
-    def color(im):
-        return (im - im.min(axis=2, keepdims=True)).std(axis=(0, 1))
+    def projections(im):
+        # White lettering is not fluorescence. Keep grayscale phase contrast
+        # as a single plane so it can also match a pseudocolored projection.
+        color = (im - im.min(axis=2, keepdims=True)).std(axis=(0, 1))
+        if color.max() < 8:
+            return ("gray",), [im.mean(axis=2)]
+        channels = tuple(np.flatnonzero(color >= max(8, 0.25 * color.max())))
+        return channels, [im[:, :, c] for c in channels]
 
-    for single, merge in ((left, right), (right, left)):
-        low, high = color(single), color(merge)
-        if low.max() < 12 or not np.any((low < 0.20 * low.max()) & (high > 12)):
-            continue
-        for c in np.flatnonzero(low >= 0.6 * low.max()):
-            x, y = single[:, :, c], merge[:, :, c]
-            if y.std() >= 10 and np.corrcoef(x.ravel(), y.ravel())[0, 1] >= 0.90:
+    ca, planes_a = projections(left)
+    cb, planes_b = projections(right)
+    if ca == cb:
+        return False  # A repeated view in the same stain is still a lead.
+    for p in planes_a:
+        for q in planes_b:
+            if min(p.std(), q.std()) < 10:
+                continue
+            if grid and np.corrcoef(p.ravel(), q.ravel())[0, 1] >= 0.90:
+                return True
+            # Permit nonlinear contrast in a common nuclear mask. Ignore
+            # nearly empty or solid masks and require near-identical support.
+            m, n = (plane > plane.mean() + plane.std() for plane in (p, q))
+            if 0.02 < m.mean() < 0.45 and (m & n).sum() >= 0.95 * (m | n).sum():
                 return True
     return False
 

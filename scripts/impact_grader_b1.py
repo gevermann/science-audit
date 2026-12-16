@@ -85,7 +85,7 @@ def get(url, params=None, delay=0.4, attempts=4):
                 url,
                 params=params,
                 headers={
-                    "User-Agent": "ScienceAudit/1.0 (citation research; https://github.com/marcus)"
+                    "User-Agent": "ScienceAudit/1.0 (citation research; https://audit.science)"
                 },
                 timeout=35,
             )

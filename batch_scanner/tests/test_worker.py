@@ -67,7 +67,7 @@ def test_roundtrip():
             {
                 "id": 1,
                 "status": "new",
-                "scanner_name": "batch_v2/fixture",
+                "scanner_name": "batch_v3/fixture",
                 "score": pytest.approx(0.97),
             }
         ]

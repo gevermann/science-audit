@@ -18,9 +18,33 @@ S3 = "https://pmc-oa-opendata.s3.amazonaws.com/"
 EU = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
 FIGURES = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 XML = {".xml", ".nxml"}
-BOOKS = {".xlsx", ".csv"}
+BOOKS = {".xlsx", ".csv", ".tsv"}
 ASSETS = FIGURES | XML | BOOKS | {".pdf"}
 LIMIT = 512 << 20
+PUBLISHER_BOOK_MAX_FILES = 8
+PUBLISHER_BOOK_MAX_BYTES = 25 << 20
+ALLOWED_PUBLISHER_HOSTS = (
+    "static-content.springer.com",
+    "cdn.elifesciences.org",
+    "journals.plos.org",
+    "ndownloader.figshare.com",
+    "figshare.com",
+    "zenodo.org",
+    "datadryad.org",
+    "osf.io",
+)
+SPRINGER_ESM_RX = re.compile(
+    r"https://static-content\.springer\.com/esm/[^\"'\s<>]+?\.(?:xlsx|csv|tsv)(?:\?[^\"'\s<>]*)?",
+    re.IGNORECASE,
+)
+ELIFE_BOOK_RX = re.compile(
+    r"https://cdn\.elifesciences\.org/articles/[^\"'\s<>]+?\.(?:xlsx|csv|tsv)(?:\?[^\"'\s<>]*)?",
+    re.IGNORECASE,
+)
+XML_BOOK_URL_RX = re.compile(
+    r"https://[A-Za-z0-9.-]+/[^\"'\s<>]+?\.(?:xlsx|csv|tsv)(?:\?[^\"'\s<>]*)?",
+    re.IGNORECASE,
+)
 
 
 class Package:
@@ -147,7 +171,7 @@ class Package:
 
     def europe(self, paper):
         base = EU + paper["pmcid"] + "/"
-        self.download(base + "fullTextXML", "article.xml")
+        self.europe_xml(paper)
         try:
             self.download(base + "supplementaryFiles", "supp.zip")
             self.unpack("supp.zip")
@@ -155,16 +179,153 @@ class Package:
             if e.response.status_code != 404:
                 raise
 
-    def fetch(self, paper):
+    def s3_xml(self, paper):
+        key = paper.get("s3_key") or ""
+        if Path(key).suffix.lower() not in XML:
+            raise ValueError("no XML key")
+        self.download(S3 + quote(key), "article.xml")
+
+    def europe_xml(self, paper):
+        self.download(EU + paper["pmcid"] + "/fullTextXML", "article.xml")
+
+    def _download_bounded(self, url, name, max_bytes=PUBLISHER_BOOK_MAX_BYTES):
+        with self.session.get(
+            url,
+            stream=True,
+            timeout=(5, 15),
+            headers={"User-Agent": "ScienceAudit/2.0 (https://audit.science)"},
+        ) as r:
+            r.raise_for_status()
+            cl = r.headers.get("Content-Length")
+            if cl and cl.isdigit() and int(cl) > max_bytes:
+                raise ValueError("publisher file too large")
+            r.raw.decode_content = True
+            written = 0
+            target = self.root / name
+            try:
+                with target.open("xb") as out:
+                    while chunk := r.raw.read(1 << 18):
+                        written += len(chunk)
+                        if written > max_bytes:
+                            raise ValueError("publisher file too large")
+                        with self.lock:
+                            self.remaining -= len(chunk)
+                            if self.remaining < 0:
+                                raise ValueError("package limit")
+                        out.write(chunk)
+            except Exception:
+                target.unlink(missing_ok=True)
+                raise
+
+    def _discover_publisher_book_urls(self, paper):
+        """Find publicly downloadable publisher Source Data (.xlsx/.csv/.tsv) URLs."""
+        urls = []
+        seen = set()
+
+        def add_url(u):
+            u = u.rstrip(").,;")
+            host = (urlparse(u).hostname or "").lower()
+            if u not in seen and any(host == h or host.endswith("." + h) for h in ALLOWED_PUBLISHER_HOSTS):
+                seen.add(u)
+                urls.append(u)
+
+        # 1) Direct spreadsheet URLs already embedded in fetched PMC XML
+        for f in sorted(self.root.iterdir()):
+            if f.suffix.lower() in XML:
+                try:
+                    txt = f.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                for m in XML_BOOK_URL_RX.finditer(txt):
+                    add_url(m.group(0))
+
+        doi = (paper.get("doi") or "").strip()
+        if not doi:
+            return urls[:PUBLISHER_BOOK_MAX_FILES]
+
+        # 2) Springer Nature family (10.1038/...): public static-content.springer.com ESM links
+        if doi.lower().startswith("10.1038/"):
+            suffix = doi.split("/", 1)[1]
+            article_url = f"https://www.nature.com/articles/{quote(suffix, safe='.-_')}"
+            try:
+                r = self.session.get(
+                    article_url,
+                    timeout=(5, 12),
+                    headers={"User-Agent": "Mozilla/5.0 (compatible; ScienceAudit/2.0; +https://audit.science)"},
+                )
+                if r.status_code == 200 and len(r.content) <= 4_000_000:
+                    html = r.text
+                    for m in SPRINGER_ESM_RX.finditer(html):
+                        add_url(m.group(0))
+            except Exception:  # noqa: BLE001 -- best-effort publisher enrichment
+                pass
+
+        # 3) eLife (10.7554/eLife....): public cdn.elifesciences.org Source Data spreadsheets
+        elif doi.lower().startswith("10.7554/elife."):
+            art_id = doi.split(".", 2)[-1].split(".")[0]
+            article_url = f"https://elifesciences.org/articles/{quote(art_id, safe='')}"
+            try:
+                r = self.session.get(
+                    article_url,
+                    timeout=(5, 12),
+                    headers={"User-Agent": "Mozilla/5.0 (compatible; ScienceAudit/2.0; +https://audit.science)"},
+                )
+                if r.status_code == 200 and len(r.content) <= 4_000_000:
+                    for m in ELIFE_BOOK_RX.finditer(r.text):
+                        add_url(m.group(0))
+            except Exception:  # noqa: BLE001 -- best-effort publisher enrichment
+                pass
+
+        return urls[:PUBLISHER_BOOK_MAX_FILES]
+
+    def enrich_publisher_books(self, paper):
+        """Best-effort fetch of public publisher Source Data spreadsheets missing from PMC."""
+        existing_names = {
+            re.sub(r"^\d+-", "", p.name).lower()
+            for p in self.root.iterdir()
+            if p.suffix.lower() in BOOKS
+        }
+        # Only hit publisher HTML if the PMC package has no spreadsheets yet (or NIHMS deposit).
+        has_books = bool(existing_names)
+        is_nihms = paper.get("corpus_source") == "nih_author_manuscript"
+        if has_books and not is_nihms:
+            return 0
+        urls = self._discover_publisher_book_urls(paper)
+        downloaded = 0
+        for idx, url in enumerate(urls):
+            raw_name = Path(urlparse(url).path).name[-130:]
+            if not raw_name or Path(raw_name).suffix.lower() not in BOOKS:
+                continue
+            if raw_name.lower() in existing_names:
+                continue
+            dest = f"pub{idx}-{raw_name}"
+            try:
+                self._download_bounded(url, dest)
+                existing_names.add(raw_name.lower())
+                downloaded += 1
+            except Exception:  # noqa: BLE001 -- never fail paper on optional publisher asset
+                continue
+        return downloaded
+
+    def fetch(self, paper, *, xml_only=False, fetch_publisher_books=True):
         errors = []
         try:
-            for provider in (self.s3, self.ftp, self.europe):
+            providers = (
+                (self.s3_xml, self.europe_xml)
+                if xml_only
+                else (self.s3, self.ftp, self.europe)
+            )
+            for provider in providers:
                 try:
                     provider(paper)
                     if not any(
-                        p.suffix.lower() in XML | {".pdf"} for p in self.root.iterdir()
+                        p.suffix.lower() in XML
+                        or (not xml_only and p.suffix.lower() == ".pdf")
+                        for p in self.root.iterdir()
                     ):
                         raise ValueError("no full text")
+                    if not xml_only and fetch_publisher_books:
+                        self.enrich_publisher_books(paper)
                     return provider.__name__
                 except Exception as exc:  # noqa: BLE001 -- isolate malformed public inputs
                     errors.append(provider.__name__ + "=" + type(exc).__name__)

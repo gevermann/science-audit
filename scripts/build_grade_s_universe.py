@@ -86,7 +86,7 @@ def client():
     if not hasattr(LOCAL, "session"):
         s = LOCAL.session = requests.Session()
         s.headers["User-Agent"] = (
-            "ScienceAudit/2.0 (bibliometric research; https://science.mbuffett.com)"
+            "ScienceAudit/2.0 (bibliometric research; https://audit.science)"
         )
         s.mount(
             "https://",

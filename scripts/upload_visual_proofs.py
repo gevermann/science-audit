@@ -11,14 +11,13 @@ from pathlib import Path
 
 import pymupdf
 import requests
-from audit_db import CONFIRMED, connect
+from audit_db import CONFIRMED, connect, require_env
 from google.cloud import storage
 from google.oauth2.credentials import Credentials
 from PIL import Image
 from psycopg.types.json import Jsonb
 from xlrd.compdoc import CompDoc
 
-BUCKET = "mbuffett-science-audit-public"
 # Independently inspected review sheets where the SQLite record links a
 # directory rather than the comparison itself. Keys are v1 finding IDs.
 SHEETS = {
@@ -193,6 +192,7 @@ def collect(root, row, hits):
 
 
 def publish(root, live):
+    bucket_name = require_env("GCS_PUBLIC_BUCKET").removeprefix("gs://")
     with connect() as pg:
         rows = pg.execute(f"""SELECT id,paper_id,title,evidence_json FROM findings WHERE {CONFIRMED}
           AND category_raw IN ('image_reuse','image_similarity','flow_cytometry') ORDER BY id""").fetchall()
@@ -219,7 +219,7 @@ def publish(root, live):
                     label = "PDF comparison" if "pdf" in label.lower() else "Published figure comparison"
                 proofs.append(
                     {
-                        "url": f"https://storage.googleapis.com/{BUCKET}/{key}",
+                        "url": f"https://storage.googleapis.com/{bucket_name}/{key}",
                         "kind": kind,
                         "caption": f"{label} — {row['title']}",
                     }
@@ -231,8 +231,9 @@ def publish(root, live):
         print("Findings", len(updates), "of", len(rows), "proofs", len(tasks), flush=True)
         if not live:
             return
+        project = require_env("GCP_PROJECT")
         token = subprocess.check_output(["gcloud", "auth", "print-access-token"], text=True).strip()
-        bucket = storage.Client(project="mbuffett-personal", credentials=Credentials(token)).bucket(BUCKET)
+        bucket = storage.Client(project=project, credentials=Credentials(token)).bucket(bucket_name)
 
         def upload(key):
             data, ext = tasks[key]
@@ -242,7 +243,7 @@ def publish(root, live):
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             list(pool.map(upload, tasks))
-        sample = requests.head(f"https://storage.googleapis.com/{BUCKET}/{next(iter(tasks))}", timeout=20)
+        sample = requests.head(f"https://storage.googleapis.com/{bucket_name}/{next(iter(tasks))}", timeout=20)
         sample.raise_for_status()
         with pg.cursor() as cur:
             cur.executemany("UPDATE findings SET visual_proofs=%s,updated_at=now() WHERE id=%s", updates)

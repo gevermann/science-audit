@@ -33,9 +33,9 @@ impl Finding {
 #[cfg(test)]
 pub(crate) fn fixture(name: &str) -> std::path::PathBuf {
     std::env::var_os("SCIENCE_AUDIT_PAPERS")
+        .or_else(|| std::env::var_os("SCIENCE_AUDIT_CORPUS_DIR"))
+        .or_else(|| std::env::var_os("CORPUS_DIR"))
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            "/home/marcus/.t3/scratch/2026-12-13-i-m-seeing-more-and-eab710a8/data/papers".into()
-        })
+        .unwrap_or_else(|| "data/papers".into())
         .join(name)
 }

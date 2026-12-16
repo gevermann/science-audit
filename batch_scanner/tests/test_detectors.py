@@ -92,16 +92,15 @@ def test_generator_known_values():
 
 
 @pytest.mark.parametrize("method", ["wald", "wilson"])
-def test_full_cohort(tmp_path, method):
+def test_single_full_cohort_row(tmp_path, method):
     path = tmp_path / "t.xml"
     for n in (100, 1000):
         l, u = diag.ci(0.8, n, method)
         path.write_text(
             f"<article><table><tr><th>N</th><th>Cases</th><th>Sensitivity (95% CI)</th></tr><tr><td>1000</td><td>100</td><td>80.0% ({l * 100:.2f}–{u * 100:.2f})</td></tr></table></article>"
         )
-        assert rules(diag.scan(path)) == (
-            {f"sensitivity_full_cohort_{method}"} if n == 1000 else set()
-        )
+        # Even a perfect full-cohort match needs a second independent row.
+        assert not diag.scan(path)
 
 
 def test_matrix():
@@ -200,19 +199,20 @@ def test_pdf(tmp_path):
     with diag.pymupdf.open() as pdf:
         page = pdf.new_page()
         for x in (50, 150, 250, 500):
-            page.draw_line((x, 100), (x, 160))
-        for y in (100, 130, 160):
+            page.draw_line((x, 100), (x, 190))
+        for y in (100, 130, 160, 190):
             page.draw_line((50, y), (500, y))
         for j, values in enumerate(
             [
                 ["N", "Cases", "Sensitivity (95% CI)"],
                 ["1000", "100", "80.0% (77.52-82.48)"],
+                ["1000", "200", "90.0% (88.14-91.86)"],
             ]
         ):
             for x, v in zip((55, 155, 255), values):
                 page.insert_text((x, 120 + j * 30), v)
         pdf.save(path)
-    assert rules(diag.scan(path)) == {"sensitivity_full_cohort_wald"}
+    assert rules(diag.scan(path)) == {"diagnostic_ci_full_n"}
 
 
 def binary_rules(tmp_path, monkeypatch):
@@ -460,3 +460,35 @@ def test_numbered_replicates_mixed_precision(tmp_path):
             writer.writerow([])
     (hit,) = source.scan(path)
     assert hit["rule"] == "duplicate_column" and hit["score"] >= 0.96
+
+
+def test_exact_midpoint_small_values_not_false_positive(tmp_path):
+    path = tmp_path / "conductance.csv"
+    with path.open("w") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["Rep 1", "Rep 2", "Rep 3"])
+        for a, b, c in [
+            (0.000010, 0.000030, 0.000027),
+            (0.000040, 0.000015, 0.000019),
+            (0.000012, 0.000050, 0.000044),
+            (0.000060, 0.000020, 0.000025),
+            (0.000018, 0.000042, 0.000038),
+            (0.000055, 0.000011, 0.000015),
+        ]:
+            writer.writerow([a, b, c])
+    assert "exact_midpoint" not in rules(source.scan(path))
+
+
+def test_iou_exceeds_dice_and_f1_harmonic_bound(tmp_path):
+    xml = tmp_path / "seg.xml"
+    xml.write_text(
+        "<article><table>"
+        "<tr><th>Model</th><th>Dice (%)</th><th>IoU (%)</th><th>Precision (%)</th><th>Recall (%)</th><th>F1 (%)</th></tr>"
+        "<tr><td>BadSeg</td><td>71.52</td><td>87.46</td><td>80.0</td><td>60.0</td><td>75.0</td></tr>"
+        "<tr><td>GoodSeg</td><td>85.00</td><td>73.91</td><td>80.0</td><td>60.0</td><td>68.57</td></tr>"
+        "<tr><td>MacroValid</td><td>82.00</td><td>70.00</td><td>60.0</td><td>60.0</td><td>45.0</td></tr>"
+        "</table></article>"
+    )
+    hits = diag.scan(xml)
+    assert rules(hits) == {"iou_exceeds_dice", "f1_exceeds_harmonic_bound"}
+    assert {h["row"]["model"] for h in hits} == {"BadSeg"}

@@ -7,6 +7,7 @@ import random
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -24,10 +25,26 @@ from .detectors import (
     facs_colony_forensics,
     source_data_forensics,
     visual_sift_forensics,
+    xml_forensics_v4,
+    xml_forensics_v5,
+    xml_forensics_v7,
 )
 from .fetch import BOOKS, FIGURES, XML, FetchError, Package
 from .review import captions, leads
 
+V4_CLINICAL = {"iou_exceeds_dice", "f1_exceeds_harmonic_bound"}
+V5_RULES = {
+    "affine_replicate_formula",
+    "constant_offset_midpoint",
+    "duplicate_reagent_sequence",
+}
+V6_RULES = {
+    "seeded_stream_affine",
+    "partial_column_scale",
+    "partial_column_shift",
+    "partial_column_affine",
+}
+V7_RULES = xml_forensics_v7.V7_RULES | source_data_forensics.V7_RULES
 FILTERS = {
     "all": "TRUE",
     "S_only": "predicted_grade='S'",
@@ -52,7 +69,96 @@ def connect():
             time.sleep(random.uniform(0.1, min(5, 0.25 * 2**attempt)))
 
 
+def rescan_mode():
+    return os.getenv("BATCH_SCAN_MODE") in ("v4_xml_rescan", "v5_rescan", "v6_rescan", "v7_rescan")
+
+
+def v5_rescan_mode():
+    return os.getenv("BATCH_SCAN_MODE") == "v5_rescan"
+
+
+def v6_rescan_mode():
+    return os.getenv("BATCH_SCAN_MODE") == "v6_rescan"
+
+
+def v7_rescan_mode():
+    return os.getenv("BATCH_SCAN_MODE") == "v7_rescan"
+
+
+def scanner_name(hit):
+    if hit.get("module") in ("xml_v7", "source_data_v7") or hit["rule"] in V7_RULES:
+        return "batch_v7/" + hit["rule"]
+    if hit.get("module") == "source_data_v6" or hit["rule"] in V6_RULES:
+        return "batch_v6/" + hit["rule"]
+    if hit.get("module") in ("xml_v5", "source_data_v5") or hit["rule"] in V5_RULES:
+        return "batch_v5/" + hit["rule"]
+    v4 = hit.get("module") == "xml_v4" or hit["rule"] in V4_CLINICAL
+    return ("batch_v4/" if v4 else "batch_v3/") + hit["rule"]
+
+
+def claim_rescan(db, job, count):
+    # Keep the original job and queue state. Failed downloads become eligible
+    # again after the task deadline, without a hot loop on the same paper.
+    if v6_rescan_mode() or v7_rescan_mode():
+        kind = "v7" if v7_rescan_mode() else "v6"
+        filt = FILTERS[os.getenv("BATCH_CORPUS_FILTER", "all")]
+        with db.transaction():
+            return db.execute(
+                f"""UPDATE grade_s_candidates SET impact_signals = impact_signals ||
+                    jsonb_build_object('{kind}_claimed', now()), updated_at=now()
+                WHERE pmcid IN (
+                    SELECT pmcid FROM grade_s_candidates
+                    WHERE {filt} AND scan_status IN ('scanned_clean','flagged')
+                    AND NOT (impact_signals ? '{kind}_done')
+                    AND (NOT (impact_signals ? '{kind}_claimed')
+                         OR (impact_signals->>'{kind}_claimed')::timestamptz < now()-interval '65 minutes')
+                    ORDER BY priority_score DESC,citations DESC,pmcid
+                    FOR UPDATE SKIP LOCKED LIMIT %s)
+                RETURNING *, %s::text AS rescan_job, impact_signals->>'{kind}_claimed' AS lease,
+                    '{kind}'::text AS rescan_kind""",
+                (count, job),
+            ).fetchall()
+    if v5_rescan_mode():
+        grade_clause = (
+            "predicted_grade='S'"
+            if os.getenv("BATCH_CORPUS_FILTER") == "S_only"
+            else "predicted_grade IN ('S','A')"
+        )
+        with db.transaction():
+            return db.execute(
+                f"""UPDATE grade_s_candidates SET impact_signals = impact_signals ||
+                    jsonb_build_object('v5_claimed', now()), updated_at=now()
+                WHERE pmcid IN (
+                    SELECT pmcid FROM grade_s_candidates
+                    WHERE {grade_clause} AND scan_status IN ('scanned_clean','flagged')
+                    AND NOT (impact_signals ? 'v5_done')
+                    AND (NOT (impact_signals ? 'v5_claimed')
+                         OR (impact_signals->>'v5_claimed')::timestamptz < now()-interval '65 minutes')
+                    ORDER BY priority_score DESC,citations DESC,pmcid
+                    FOR UPDATE SKIP LOCKED LIMIT %s)
+                RETURNING *, %s::text AS rescan_job, impact_signals->>'v5_claimed' AS lease, 'v5'::text AS rescan_kind""",
+                (count, job),
+            ).fetchall()
+    with db.transaction():
+        return db.execute(
+            """UPDATE grade_s_candidates SET impact_signals = impact_signals ||
+                jsonb_build_object('v4_xml_claimed', now()), updated_at=now()
+            WHERE pmcid IN (
+                SELECT pmcid FROM grade_s_candidates
+                WHERE predicted_grade='S' AND scan_status IN ('scanned_clean','flagged')
+                AND NOT (impact_signals ? 'v4_xml_done')
+                AND (NOT (impact_signals ? 'v4_xml_claimed')
+                     OR (impact_signals->>'v4_xml_claimed')::timestamptz < now()-interval '65 minutes')
+                ORDER BY priority_score DESC,citations DESC,pmcid
+                FOR UPDATE SKIP LOCKED LIMIT %s)
+            RETURNING *, %s::text AS rescan_job, impact_signals->>'v4_xml_claimed' AS lease""",
+            (count, job),
+        ).fetchall()
+
+
 def claim(db, job, count, corpus):
+    if rescan_mode():
+        return claim_rescan(db, job, count)
     with db.transaction():
         return db.execute(
             f"""
@@ -67,21 +173,55 @@ def claim(db, job, count, corpus):
 
 def finish(db, paper, hits, error):
     state = "failed" if error else "flagged" if hits else "scanned_clean"
+    rescan = "lease" in paper
     ids = []
     with db.transaction():
-        result = db.execute(
-            """UPDATE grade_s_candidates SET scan_status=%s,findings_proposed=%s,
-            error_message=%s,scanned_at=now(),updated_at=now()
-            WHERE pmcid=%s AND scan_status='claimed' AND batch_job_id=%s AND claimed_at=%s""",
-            (
-                state,
-                len(hits),
-                error,
-                paper["pmcid"],
-                paper["batch_job_id"],
-                paper["claimed_at"],
-            ),
-        )
+        if rescan:
+            if error:
+                return "failed", []
+            if paper.get("rescan_kind") in ("v6", "v7"):
+                kind = paper["rescan_kind"]
+                result = db.execute(
+                    f"""UPDATE grade_s_candidates SET impact_signals =
+                        (impact_signals - '{kind}_claimed') || '{{"{kind}_done":true}}'::jsonb,
+                        updated_at=now()
+                    WHERE pmcid=%s AND impact_signals->>'{kind}_claimed'=%s
+                    AND NOT (impact_signals ? '{kind}_done')""",
+                    (paper["pmcid"], paper["lease"]),
+                )
+            elif paper.get("rescan_kind") == "v5":
+                result = db.execute(
+                    """UPDATE grade_s_candidates SET impact_signals =
+                        (impact_signals - 'v5_claimed') || '{"v5_done":true}'::jsonb,
+                        updated_at=now()
+                    WHERE pmcid=%s AND impact_signals->>'v5_claimed'=%s
+                    AND NOT (impact_signals ? 'v5_done')""",
+                    (paper["pmcid"], paper["lease"]),
+                )
+            else:
+                result = db.execute(
+                    """UPDATE grade_s_candidates SET impact_signals =
+                        (impact_signals - 'v4_xml_claimed') || '{"v4_xml_done":true}'::jsonb,
+                        updated_at=now()
+                    WHERE pmcid=%s AND impact_signals->>'v4_xml_claimed'=%s
+                    AND NOT (impact_signals ? 'v4_xml_done')""",
+                    (paper["pmcid"], paper["lease"]),
+                )
+            state = "rescanned"
+        else:
+            result = db.execute(
+                """UPDATE grade_s_candidates SET scan_status=%s,findings_proposed=%s,
+                error_message=%s,scanned_at=now(),updated_at=now()
+                WHERE pmcid=%s AND scan_status='claimed' AND batch_job_id=%s AND claimed_at=%s""",
+                (
+                    state,
+                    len(hits),
+                    error,
+                    paper["pmcid"],
+                    paper["batch_job_id"],
+                    paper["claimed_at"],
+                ),
+            )
         if result.rowcount != 1:
             raise RuntimeError("lost claim")
         if hits:
@@ -93,17 +233,22 @@ def finish(db, paper, hits, error):
                 fingerprint = hashlib.sha256(
                     json.dumps(hit, sort_keys=True).encode()
                 ).hexdigest()
-                name = "batch_v2/" + hit["rule"]
+                name = scanner_name(hit)
                 if db.execute(
                     """SELECT id FROM scanner_hits WHERE paper_id=%s AND scanner_name=%s
-                      AND evidence_json->>'fingerprint'=%s""",
-                    (paper["pmcid"], name, fingerprint),
+                      AND (%s OR evidence_json->>'fingerprint'=%s)""",
+                    (
+                        paper["pmcid"],
+                        name,
+                        name.startswith(("batch_v4/", "batch_v5/", "batch_v6/")),
+                        fingerprint,
+                    ),
                 ).fetchone():
                     continue
                 evidence = dict(
                     hit,
                     fingerprint=fingerprint,
-                    job=paper["batch_job_id"],
+                    job=paper["rescan_job"] if rescan else paper["batch_job_id"],
                     grade=paper["predicted_grade"],
                 )
                 db.execute(
@@ -123,7 +268,7 @@ def finish(db, paper, hits, error):
     return state, ids
 
 
-def rust(root):
+def rust(root, *, fast=False):
     out = root / "rust.jsonl"
     subprocess.run(
         [
@@ -133,6 +278,8 @@ def rust(root):
             "--gencode",
             os.environ["GENCODE"],
             "scan",
+            "--modules",
+            "stats,reagent" if fast else "all",
             "--input",
             str(root),
             "--out",
@@ -158,32 +305,90 @@ def convert(v):
     raise TypeError(type(v).__name__)
 
 
+HIGH_FP_RULES = {
+    "vertical_splice",
+    "sub_band_clone",
+    "dots_clone",
+    "facs_constellation",
+    "raw_replicate_formula",
+}
+
+
+def skip_high_fp():
+    return os.getenv("BATCH_SKIP_HIGH_FP", "0") == "1"
+def fast_mode():
+    return rescan_mode() or os.getenv("BATCH_FAST_CLINICAL_ONLY", "0") == "1"
+
+
 def scan(root):
-    files = sorted(root.iterdir())
+    rescan = rescan_mode()
+    v5_only = v5_rescan_mode()
+    v6_only = v6_rescan_mode()
+    v7_only = v7_rescan_mode()
+    fast = fast_mode()
+    files = sorted(
+        f
+        for f in root.iterdir()
+        if not fast
+        or f.suffix.lower() in XML
+        or ((v5_only or v6_only or v7_only) and f.suffix.lower() in BOOKS)
+    )
     images = {}
     pixels = 0
-    for f in files:
-        if f.suffix.lower() in FIGURES:
-            with Image.open(f) as im:
-                pixels += im.width * im.height
-                if pixels > 320_000_000 or im.width * im.height > 40_000_000:
-                    raise ValueError("pixel budget")
-            image = cv.imread(str(f))
-            if image is None:
-                raise ValueError("unreadable figure")
-            if min(image.shape[:2]) >= 12:
-                images[f.name] = image
-    hits = rust(root)
+    if not fast:
+        for f in files:
+            if f.suffix.lower() in FIGURES:
+                with Image.open(f) as im:
+                    pixels += im.width * im.height
+                    if pixels > 320_000_000 or im.width * im.height > 40_000_000:
+                        raise ValueError("pixel budget")
+                image = cv.imread(str(f))
+                if image is None:
+                    raise ValueError("unreadable figure")
+                if min(image.shape[:2]) >= 12:
+                    images[f.name] = image
+    if v6_only or v7_only:
+        hits = []
+    elif v5_only:
+        hits = [
+            h
+            for h in rust(root, fast=True)
+            if h["rule"] in ("duplicate_reagent_sequence", "wrong_gene_primers", "wrong_gene_knockdown")
+        ]
+    else:
+        hits = [] if rescan else rust(root, fast=fast)
     for f in files:
         if f.suffix.lower() in BOOKS:
-            hits.extend(source_data_forensics.scan(f))
-        if f.suffix.lower() in XML | {".pdf"}:
-            hits.extend(clinical_diag_forensics.scan(f))
-    for engine in (blot_splice_forensics, visual_sift_forensics, facs_colony_forensics):
-        hits.extend(engine.scan(images))
+            book_hits = source_data_forensics.scan(f)
+            if v7_only:
+                hits.extend([h for h in book_hits if h["rule"] in V7_RULES])
+            elif v6_only:
+                hits.extend([h for h in book_hits if h["rule"] in V6_RULES])
+            elif v5_only:
+                hits.extend([h for h in book_hits if h["rule"] in V5_RULES])
+            else:
+                hits.extend(book_hits)
+        if not v5_only and not v6_only and not v7_only and f.suffix.lower() in XML | {".pdf"}:
+            hits.extend(clinical_diag_forensics.scan(f, segmentation_only=rescan))
+        if not v6_only and not v7_only and f.suffix.lower() in XML:
+            if not v5_only:
+                hits.extend(xml_forensics_v4.scan_xml(f))
+            hits.extend(xml_forensics_v5.scan_xml(f))
+        if f.suffix.lower() in XML and (v7_only or not rescan):
+            hits.extend(xml_forensics_v7.scan_xml(f))
+    if not fast:
+        engines = (
+            (visual_sift_forensics,)
+            if skip_high_fp()
+            else (blot_splice_forensics, visual_sift_forensics, facs_colony_forensics)
+        )
+        for engine in engines:
+            hits.extend(engine.scan(images))
+    if skip_high_fp():
+        hits = [h for h in hits if h.get("rule") not in HIGH_FP_RULES]
     labels = (
         captions(f.read_bytes() for f in files if f.suffix.lower() in XML)
-        if hits
+        if hits and not fast
         else {}
     )
     return json.loads(
@@ -195,10 +400,17 @@ def process(paper):
     pmc = paper["pmcid"]
     if not re.fullmatch(r"PMC\d+", pmc):
         raise ValueError("invalid identifier")
-    root = Path("/tmp/work") / pmc
+    work_dir = Path(os.environ.get("BATCH_WORK_DIR") or Path(tempfile.gettempdir()) / "work")
+    root = work_dir / pmc
     root.mkdir(parents=True, exist_ok=False)
     try:
-        provider = Package(root).fetch(paper)
+        provider = Package(root).fetch(
+            paper,
+            xml_only=fast_mode()
+            and not v5_rescan_mode()
+            and not v6_rescan_mode()
+            and not v7_rescan_mode(),
+        )
         extensions = [f.suffix.lower() for f in root.iterdir()]
         assets = {
             "xml": sum(x in XML for x in extensions),
@@ -227,7 +439,7 @@ def main():
 
     # Requeue leases beyond the job's one-hour task deadline. The timestamp
     # fence in finish() prevents late results overwriting a new claim.
-    if index == 0:
+    if index == 0 and not rescan_mode():
         with connect() as db:
             db.execute("""UPDATE grade_s_candidates SET scan_status='pending',
                 batch_job_id=NULL,claimed_at=NULL,updated_at=now()
