@@ -96,6 +96,14 @@ No scanner hit goes directly to the public site:
 4. **Always Report Secondary Anomalies & Detector Feedback:**
    - In every primary-audit and adversarial-review wave summary, include a brief **"Secondary Leads & Detector Ideas"** note flagging (a) any *other* suspicious anomalies spotted in the audited papers/workbooks/figures that could inspire a new generalizable scanner, and (b) recurring false-positive patterns worth filtering out of existing detectors.
 
+### A2. Severity & Outcome Impact Rubric (`conclusion_impact`)
+- **`critical` (`crimson`):** Unmistakable undisclosed synthetic/PRNG data, live `=RAND()` formulas in experimental panels, fabricated midpoints/scaled/shifted/spliced curves reaching published figures, or manipulated/cross-paper image duplications.
+- **`high` (`amber`/`crimson`):** Major mathematical/statistical errors, retracted-source dependencies, or unedited single-panel copy-paste slips reaching published figures.
+- **`changes_or_invalidates_outcome` ("Changes outcome"):** Apply whenever:
+  1. **Undisclosed synthetic/PRNG data, live `=RAND()` formulas, or fabricated/manipulated measurements supply core experimental data** behind a primary figure, key treatment comparison, or headline quantitative claim — because an outcome relying on data that is not what it was claimed to be is no longer established (even if another panel or partial subset still trends in the same direction).
+  2. **Removing or correcting the affected data flips a headline statistical test or removes the primary empirical basis** for a reported result.
+- **`undermines_key_figure`:** Reserve for cases confined to a **source-data-only table** where the published figure plots different numbers, a **single secondary/supporting panel** not carrying a headline claim, or an unedited slip leaving the core outcome intact.
+
 ### B. Image Proof Policy
 - Always extract crops from the **original source PDF/figure** — **never add red boxes, arrows, text labels, or synthetic overlays** onto image comparator crops.
 - Upload clean crops via `scripts/upload_visual_proofs.py` and verify HTTP 200, byte equality, and `Cache-Control: immutable`.
