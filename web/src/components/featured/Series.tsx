@@ -1,9 +1,13 @@
 import {
-  conversionEnd, curveChecks, diffraction, durability, fiberRatios, filmLines, films, nerveRatios, oxygenSpectra,
+  conversionEnd, currentPairs, curveChecks, diffraction, durability, fiberRatios, filmLines, films, nerveRatios, oxygenSpectra,
   poplarBlocks, recordings, scaled, segments, series, stationary, switching, type Trace,
 } from './SeriesData'
 
 export const seriesCatalog: Record<number, string> = {
+  3724: 'PMC11297324',
+  4617: 'PMC9489781',
+  4705: 'PMC9992356',
+  4169: 'PMC11101624',
   3867: 'PMC10776607',
   3773: 'PMC10776607',
   4650: 'PMC13087277',
@@ -189,6 +193,48 @@ function Scaled({ data, progress }: { data: NonNullable<typeof scaled[number]>; 
         strokeDasharray="1" strokeDashoffset={1 - ease(progress, 0, 0.85)} />
       <text x="20" y="205" fontWeight="600" fill={scan === 1 ? teal : muted}>{scan === 1 ? result : operation}</text>
       <text x="20" y="225" fontSize="13" opacity={scan}>{tolerance}</text>
+    </svg>
+  )
+}
+
+function CurrentPairs({ progress }: { progress: number }) {
+  const summary = currentPairs.map(({ source, target, p, q, count }) =>
+    `${source} times ${p}/${q} matches ${target} at all ${count} shared readings`).join('. ')
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label={`Current curves by figure and column, within rounding. ${summary}.`}
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="18" y="21" fontWeight="650" fontSize="15">Six pairs of current curves</text>
+      <text x="342" y="21" textAnchor="end" fontSize="13" fill={muted}>Figure · column</text>
+      <g fontSize="13" fontWeight="600">
+        <text x="18" y="43" fill="#cb3916">Source × factor</text>
+        <text x="232" y="43" fill={teal}>Target</text>
+        <text x="342" y="43" textAnchor="end">Matches</text>
+      </g>
+      {currentPairs.map(({ source, target, p, q, count, low, high, lines }, i) => {
+        const start = 0.07 + 0.09 * i
+        const align = ease(progress, start, start + 0.22)
+        // Zoom both curves together once aligned so small currents stay visible.
+        const range = 1 + (Math.min(1, p / q) - 1) * ease(progress, start + 0.22, start + 0.34)
+        return (
+          <g key={source} transform={`translate(18 ${49 + 27 * i})`}>
+            <path d="M0 0H324" stroke="#dfd8cd" />
+            <text y="18" fill="#cb3916" fontWeight="600">{source}</text>
+            <text x="47" y="18">× {p}/{q}</text>
+            <g transform="translate(107 4)">
+              <ScaledLines lines={lines} scales={[1, p / q]} last={count - 1}
+                low={low * range} high={high * range} width={96} height={19} align={align} />
+            </g>
+            <text x="214" y="18" fill={teal} fontWeight="600">{target}</text>
+            <text x="324" y="18" textAnchor="end" fill={teal} fontWeight="650"
+              opacity={ease(progress, start + 0.22, start + 0.34)}>{count.toLocaleString('en-US')}</text>
+          </g>
+        )
+      })}
+      <path d="M18 211H342" stroke="#d4cdbc" />
+      <text x="18" y="230" fontWeight="600" fill={progress >= 0.86 ? teal : muted}>
+        {progress >= 0.86 ? 'All shared readings agree within rounding' : 'Scale each source to compare the curves'}
+      </text>
     </svg>
   )
 }
@@ -604,14 +650,14 @@ function CurveComparison({ data, progress }: { data: NonNullable<typeof curveChe
       <text x="42" y="46" fontWeight="600">{labels[0]}</text>
       <path d="M158 41h16" stroke={teal} strokeWidth="4" />
       <text x="180" y="46" fontWeight="600">{labels[1]}</text>
-      {plots.map(({ lines, caption, scaleX = 1, scaleY = 1, rise = 0, release }, i) => (
+      {plots.map(({ lines, caption, shiftX = 0, scaleX = 1, scaleY = 1, rise = 0, release }, i) => (
         <g key={caption} transform={`translate(${20 + i * 172} 139)`}>
           <path d={`M0 -82V0H${width}`} stroke="#d4cdbc" fill="none" />
           <path d={`M0 -41H${width}`} stroke="#dfd8cd" strokeDasharray="2 4" />
           <g fill="none" strokeLinejoin="round" strokeLinecap="round" transform="scale(1 -1)">
             <polyline points={lines[1]} stroke={teal} strokeWidth={2.6 + 2 * align} />
             <polyline points={lines[0]} stroke={orange} strokeWidth="1.9"
-              transform={`translate(0 ${rise * align}) scale(${1 + (scaleX - 1) * align} ${1 + (scaleY - 1) * align})`} />
+              transform={`translate(${shiftX * align} ${rise * align}) scale(${1 + (scaleX - 1) * align} ${1 + (scaleY - 1) * align})`} />
             {release && <g opacity={scan}>
               <path d={release} stroke={teal} strokeWidth="6" />
               <path d={release} stroke="#fffcf4" strokeWidth="2.7" />
@@ -638,6 +684,7 @@ function CurveComparison({ data, progress }: { data: NonNullable<typeof curveChe
 }
 
 export function Series({ id, progress }: { id: number; progress: number }) {
+  if (id === 4169) return <CurrentPairs progress={progress} />
   if (id === 3913) return <Fibers progress={progress} />
   if (id === 4688) return <Poplar progress={progress} />
   if (id === 4682) return <Nerves progress={progress} />
