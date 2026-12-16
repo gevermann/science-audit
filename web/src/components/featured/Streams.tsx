@@ -22,6 +22,10 @@ export const streamsCatalog: Record<number, string> = {
   4685: 'PMC13315708',
   4680: 'PMC13793288',
   4679: 'PMC13736489',
+  4627: 'PMC12216149',
+  4546: 'PMC12215560',
+  4485: 'PMC12215560',
+  4664: 'PMC13022412',
 }
 
 const orange = '#cb3916'
@@ -389,6 +393,64 @@ const examples: Partial<Record<number, Example>> = {
     blocks: matchedBlocks([900]),
     result: 'All 900 control readings fit within 0.00005',
     scope: 'The liver trace does not match this sequence',
+  },
+  // PMC12216149 41467_2025_60934_MOESM4_ESM.zip, SourceData.xlsx,
+  // Supplementary Figure 2 D4:D7 (MEC1), NumPy RandomState(1) normal draws 1–4.
+  // D4:D15 uses draws 1–12. Supplementary Figure 3 O4:O15 (hiPSC-epi)
+  // continues with 5 + draws 13–24. The plotted doses differ from the tables.
+  4627: {
+    generator: 'NumPy · seed 1', source: 'Fig. S2a · Torin1 SD', column: 'D', firstRow: 4,
+    offset: 3, scale: 0.5, decimals: 8,
+    draws: [1.6243453636632417, -0.6117564136500754, -0.5281717522634557, -1.0729686221561705],
+    published: [3.81217268183162, 2.69412179317496, 2.73591412386827, 2.46351568892191],
+    blocks: matchedBlocks([12, 12]),
+    result: 'All 24 standard deviations match within 10⁻¹⁴',
+    scope: '12 per dose table · Figs. S2a and S3f',
+  },
+  // PMC12215560 41467_2025_60835_MOESM4_ESM.zip, Source data/ED Fig 2/
+  // ED Fig 2b.xlsx, Sheet1 A3:A6 (ROI_1), NumPy RandomState(42) normal draws 1–4.
+  // A3:G13 uses draws 1–77 down columns. Each fitted scale is a multiple
+  // of √11. Rounding 2√11 to 6.6332 still reproduces all 11 cells in A.
+  4546: {
+    generator: 'NumPy · seed 42', source: 'Fig. S2b · fluorescence (a.u.)', column: 'A', firstRow: 3,
+    offset: 90.5, scale: 6.6332, decimals: 2,
+    draws: numpyNormal42,
+    published: [93.79, 89.58, 94.80, 100.60],
+    blocks: matchedBlocks([11, 11, 11, 11, 11, 11, 11]),
+    result: 'All 77 entries match at two decimals',
+    scope: '11 per region · 7 regions fitted separately',
+  },
+  // PMC12215560 41467_2025_60835_MOESM4_ESM.zip, Source data/ED Fig 1/
+  // ED Fig 1e.xlsx, Sheet1 A2:A5 (BT), NumPy RandomState(42) normal draws 1–4.
+  // A2:E31 (BT) then A32:E65 (ST), down columns using each printed mean
+  // and standard error as offset and scale. The sheet's own summaries differ.
+  4485: {
+    generator: 'NumPy · seed 42', source: 'Fig. S1e · BT voltage (mV)', column: 'A', firstRow: 2,
+    offset: -73.2, scale: 3.75, decimals: 7,
+    draws: numpyNormal42,
+    published: [-71.33732192620788, -73.71849112939195, -70.7711679821224, -67.4886380384699],
+    blocks: matchedBlocks([30, 30, 30, 30, 30, 34, 34, 34, 34, 34]),
+    result: 'All 320 values match within 6 × 10⁻¹⁴',
+    scope: '5 measures per group · printed means and SEMs',
+  },
+  // PMC13022412 41467_2026_70582_MOESM6_ESM.xlsx, Fig. 6ef A3:A6
+  // (D5 L1_ILL_P), R set.seed(555) rnorm draws 1–4. Rows 3–10002:
+  // A:B use draws 1–20000 and D:H use 46055–96054. J:K restart at
+  // seed 2025, draws 1–20000. I is blank. C and L:Q do not match.
+  // Count direct matches only. E and G clip at 25, F at −5 and H at −22.
+  4664: {
+    generator: 'R rnorm · seed 555', source: 'Fig. 6e · D5 expression error', column: 'A', firstRow: 3,
+    offset: 0.5, scale: 7, decimals: 8,
+    draws: [-0.3298603069540712, 0.5036464322032974, 0.37436955486100143, 1.8886198015439388],
+    published: [-1.8090221486785, 4.02552502542308, 3.12058688402701, 13.7203386108076],
+    blocks: [
+      [10000, 10000], [10000, 10000], [0, 10000], [10000, 10000],
+      [9999, 10000], [9972, 10000], [9999, 10000], [9998, 10000],
+      [10000, 10000], [10000, 10000], [0, 10000], [0, 10000],
+      [0, 10000], [0, 10000], [0, 10000], [0, 10000],
+    ],
+    result: '89,968 fit within 10⁻¹⁰ · 32 need clipping',
+    scope: '9 of 16 columns · R seeds 555 and 2025',
   },
 }
 
