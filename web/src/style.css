@@ -2202,6 +2202,72 @@ dialog p {
   padding-top: 22px;
   border-top: 1px solid var(--ink);
 }
+.pipeline .stages-section {
+  margin-top: 12px;
+}
+.pipeline .stage-flow {
+  list-style: none;
+  padding: 0;
+  margin: 18px 0 0;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+}
+.pipeline .stage-card {
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.pipeline .stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.pipeline .stage-badge {
+  padding: 2px 7px;
+  border: 1px solid var(--teal);
+  color: var(--teal);
+  font-weight: 600;
+}
+.pipeline .stage-time {
+  color: var(--muted);
+}
+.pipeline .stage-card h3 {
+  margin: 10px 0 2px;
+  font: 600 17px/1.25 var(--font-serif);
+}
+.pipeline .stage-actor {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--teal);
+}
+.pipeline .stage-desc {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  flex: 1;
+}
+.pipeline .stage-foot {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.pipeline .stage-metric {
+  font: 500 22px/1.15 var(--font-serif);
+  color: var(--ink);
+}
+.pipeline .stage-detail {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
 .pipeline p {
   max-width: 85ch;
   margin-top: 10px;

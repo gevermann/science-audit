@@ -12,6 +12,101 @@ const columns = [
 ] as const
 type Metric = typeof columns[number][0]
 
+function PipelineStages({ data }: { data: PipelineStats }) {
+  const { totals: q, verdicts: v, timings: t, scanners } = data
+  const confirmed = v.breakdown.filter(row => row.effective_verdict === 'confirmed')
+  const confirmedTotal = confirmed.reduce((n, row) => n + row.n, 0)
+  const criticalTotal = confirmed.find(row => row.effective_severity === 'critical')?.n ?? 0
+  const highTotal = confirmed.find(row => row.effective_severity === 'high')?.n ?? 0
+  const flaggedTotal = data.queue_by_source.reduce((n, row) => n + row.flagged, 0)
+  const flagPct = q.scanned_total ? (100 * flaggedTotal) / q.scanned_total : null
+  const totalHits = scanners.reduce((n, row) => n + row.total_hits, 0)
+  const promotedHits = scanners.reduce((n, row) => n + row.promoted, 0)
+  const dismissedHits = scanners.reduce((n, row) => n + row.dismissed, 0)
+  const decidedHits = promotedHits + dismissedHits
+  const promoPct = decidedHits ? (100 * promotedHits) / decidedHits : null
+
+  const stages = [
+    {
+      step: 'Stage 0',
+      name: 'Harvest & Queue',
+      actor: 'Corpus ingestion',
+      summary:
+        'Collects open-access PMC/NIHMS papers, publisher Source Data (Nature Portfolio), and replication archives into the candidate queue ranked by impact tier (S, A, B).',
+      metric: `${number(q.total_candidates)} papers`,
+      detail: `${number(q.pending_total)} pending · ${number(q.claimed_total)} active · ${number(q.failed_total)} failed`,
+      timing: 'Continuous',
+    },
+    {
+      step: 'Stage 1',
+      name: 'Automated Batch Scan',
+      actor: 'Deterministic Rust & Python scanners (Spot VM)',
+      summary:
+        'Runs rule-based detectors over XML tables, Excel/CSV Source Data (PRNGs, shifted clones, fractional carryover, formulas), PDF vectors, and microscopy images (SIFT + VLM pre-triage).',
+      metric: `${number(q.scanned_total)} scanned`,
+      detail: `${number(flaggedTotal)} flagged (${percent(flagPct)}) · ${number(totalHits)} raw leads`,
+      timing: '~2.8 s rescan · ~10 s full',
+    },
+    {
+      step: 'Stage 2',
+      name: 'Primary Forensic Audit',
+      actor: 'Primary auditor agent (Codex)',
+      summary:
+        'Downloads fresh PMC and publisher copies, checks SHA-256 hashes and editorial notices, verifies numbers or image crops against published figures, and filters false positives.',
+      metric: `${number(decidedHits)} leads audited`,
+      detail: `${number(promotedHits)} promoted (${percent(promoPct)}) · ${number(dismissedHits)} dismissed`,
+      timing: '~50 s / lead · ~5 m / 6-hit wave',
+    },
+    {
+      step: 'Stage 3',
+      name: 'Adversarial Review',
+      actor: 'Independent second model (Claude)',
+      summary:
+        'A separate model family re-downloads primary files, writes independent verification scripts from scratch, tests every benign explanation, and confirms, downgrades, or dismisses each finding.',
+      metric: `${percent(v.s2_confirm_pct)} confirmed`,
+      detail: `${number(v.s2_confirmed)} of ${number(v.s2_reviewed)} checked · ${number(v.under_review)} in review`,
+      timing: `Median ${minutes(t.s1_to_s2_median_min)}`,
+    },
+    {
+      step: 'Stage 4',
+      name: 'Grading & Publication',
+      actor: 'Impact grader & PubPeer check',
+      summary:
+        'Fetches live citation counts, assigns Impact Grade (S–D), checks PubPeer for prior discussion to mark novel discoveries, verifies database invariants, and publishes to the live feed.',
+      metric: `${number(confirmedTotal)} published`,
+      detail: `${number(criticalTotal)} critical · ${number(highTotal)} high`,
+      timing: '~2 m / batch',
+    },
+  ]
+
+  return (
+    <section className="stages-section">
+      <h2>How the pipeline works</h2>
+      <p>
+        Every finding moves through five stages—from automated screening across hundreds of thousands of
+        papers to independent two-model verification before publication.
+      </p>
+      <ol className="stage-flow">
+        {stages.map((s) => (
+          <li key={s.step} className="stage-card">
+            <div className="stage-head">
+              <span className="stage-badge">{s.step}</span>
+              <span className="stage-time">{s.timing}</span>
+            </div>
+            <h3>{s.name}</h3>
+            <div className="stage-actor">{s.actor}</div>
+            <p className="stage-desc">{s.summary}</p>
+            <div className="stage-foot">
+              <div className="stage-metric">{s.metric}</div>
+              <div className="stage-detail">{s.detail}</div>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
 function Scanners({ rows }: { rows: Scanner[] }) {
   const [version, setVersion] = useState('All')
   const [sort, setSort] = useState<{ key: Metric | 'version'; descending: boolean }>({
@@ -30,18 +125,18 @@ function Scanners({ rows }: { rows: Scanner[] }) {
     })
   return <section>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2>Scanner hits & precision</h2>
+      <h2>Stage 1 → 2 · Automated scanner hits & audit precision</h2>
       <label>Version <select value={version} onChange={e => setVersion(e.target.value)}>
         {['All', ...versions].map(v => <option key={v}>{v}</option>)}
       </select></label>
     </div>
-    <p>Promotion and false-positive rates use only promoted and dismissed hits. These are proxies for precision and false positives. A dash means no decisions yet.</p>
+    <p>Each automated detector (Stage 1) emits leads into the audit queue. Promotion % and FP % measure outcomes from Primary Forensic Audits (Stage 2) on decided leads only; a dash means no leads have been audited yet.</p>
     <div className="overflow-auto max-h-[65vh]">
       <table>
         <thead className="sticky top-0 bg-(--paper)"><tr>
           <th aria-sort={sort.key !== 'version' ? 'none' : sort.descending ? 'descending' : 'ascending'}>
             <button onClick={() => setSort({ key: 'version', descending: sort.key !== 'version' || !sort.descending })}>
-              Scanner version{sort.key === 'version' && (sort.descending ? ' ↓' : ' ↑')}
+              Scanner rule{sort.key === 'version' && (sort.descending ? ' ↓' : ' ↑')}
             </button>
           </th>
           {columns.map(([key, label]) => <th key={key}
@@ -73,49 +168,51 @@ function Dashboard({ data }: { data: PipelineStats }) {
   const confirmed = v.breakdown.filter(row => row.effective_verdict === 'confirmed')
   const progress = q.grade_s_total ? 100 * q.grade_s_v9_done / q.grade_s_total : null
   return <>
-    <dl className="grid gap-px bg-(--line) sm:grid-cols-2 lg:grid-cols-3 border border-(--line)">
-      <div><dt>Total scanned</dt><dd>{number(q.scanned_total)}</dd>
-        of {number(q.total_candidates)} candidates</div>
-      <div><dt>Pending queue</dt><dd>{number(q.pending_total)}</dd>
-        {number(q.claimed_total)} claimed · {number(q.failed_total)} failed</div>
-      <div><dt>batch_v9 · Grade S rescan</dt><dd>{percent(progress)}</dd>
+    <PipelineStages data={data} />
+    <dl className="grid gap-px bg-(--line) sm:grid-cols-2 lg:grid-cols-3 border border-(--line) mt-8">
+      <div><dt>Stage 1 · Total scanned</dt><dd>{number(q.scanned_total)}</dd>
+        of {number(q.total_candidates)} queued candidates</div>
+      <div><dt>Stage 0 · Pending queue</dt><dd>{number(q.pending_total)}</dd>
+        {number(q.claimed_total)} active · {number(q.failed_total)} failed</div>
+      <div><dt>Stage 1 · batch_v9 Grade S rescan</dt><dd>{percent(progress)}</dd>
         {number(q.grade_s_v9_done)} / {number(q.grade_s_total)} · ≈{number(t.v9_papers_per_hour_est)} papers/hr
         {progress != null && <progress aria-label="Grade S rescan" value={progress} max="100" />}</div>
-      <div><dt>Confirmed findings</dt><dd>{number(confirmed.reduce((n, row) => n + row.n, 0))}</dd>
-        {number(confirmed.find(row => row.effective_severity === 'critical')?.n ?? 0)} critical · {number(v.under_review)} under review</div>
-      <div><dt>Stage 2 confirmation</dt><dd>{percent(v.s2_confirm_pct)}</dd>
+      <div><dt>Stage 4 · Published findings</dt><dd>{number(confirmed.reduce((n, row) => n + row.n, 0))}</dd>
+        {number(confirmed.find(row => row.effective_severity === 'critical')?.n ?? 0)} critical · {number(v.under_review)} awaiting adversarial review</div>
+      <div><dt>Stage 3 · Adversarial confirmation</dt><dd>{percent(v.s2_confirm_pct)}</dd>
         {number(v.s2_confirmed)} of {number(v.s2_reviewed)} cross-model checks</div>
-      <div><dt>Stage 1 → 2 · median</dt><dd>{minutes(t.s1_to_s2_median_min)}</dd>
-        {number(t.s1_to_s2_n)} reviews over seven days</div>
+      <div><dt>Stage 2 → 3 · Median turnaround</dt><dd>{minutes(t.s1_to_s2_median_min)}</dd>
+        Primary audit to adversarial review ({number(t.s1_to_s2_n)} reviews, 7d)</div>
     </dl>
     <section>
-      <h2>Corpus & queue sources</h2>
+      <h2>Stage 0 & 1 · Corpus & queue sources</h2>
+      <p>Candidate papers are prioritized by predicted impact tier (<strong>S</strong> = flagship journals &amp; top citations, <strong>A</strong> = high-priority, <strong>B</strong> = standard backlog). <strong>Flagged</strong> means automated scanners emitted at least one lead; <strong>Scanned clean</strong> means zero leads.</p>
       <div className="overflow-x-auto">
         <table>
-          <thead><tr>{['Source', 'Grade', 'Pending', 'Claimed', 'Flagged', 'Scanned clean', 'Failed', 'Total']
+          <thead><tr>{['Source', 'Tier', 'Pending', 'Active', 'Flagged', 'Scanned clean', 'Failed', 'Total']
             .map(label => <th key={label}>{label}</th>)}</tr></thead>
           <tbody>{data.queue_by_source.map(row => <tr key={row.corpus_source + ':' + row.predicted_grade}>
-            <td>{row.corpus_source}</td><td>{row.predicted_grade}</td>
+            <td className="font-mono text-xs">{row.corpus_source}</td><td>{row.predicted_grade}</td>
             {(['pending','claimed','flagged','scanned_clean','failed','total'] as const)
               .map(key => <td key={key}>{number(row[key])}</td>)}
           </tr>)}</tbody>
         </table>
       </div>
-      <h3 className="mt-6">Audited papers</h3>
+      <h3 className="mt-6">Audited papers by source (Stages 2–4)</h3>
       <ul className="flex flex-wrap gap-x-8 gap-y-2 mt-2">
         {data.audited_sources.map(row => <li key={row.source}>{row.source} <strong>{number(row.papers)}</strong></li>)}
       </ul>
     </section>
     <Scanners rows={data.scanners} />
     <section>
-      <h2>Timing & throughput</h2>
-      <p>Over 24 hours, scanners processed {number(q.scanned_last_24h)} papers and recorded {number(t.hits_last_24h)} hits.
-        Auditors added {number(t.findings_last_24h)} findings and {number(t.reviews_last_24h)} reviews.</p>
-      <p>{number(q.scanned_last_1h)} papers scanned in the past hour. The v9 hourly estimate uses {number(q.v9_last_10m)} v9-complete rows updated in the last ten minutes × 6. Later edits can inflate this estimate.</p>
+      <h2>Timing & throughput across stages</h2>
+      <p>Over the last 24 hours, automated scanners (Stage 1) processed {number(q.scanned_last_24h)} papers and emitted {number(t.hits_last_24h)} leads.
+        Primary auditors (Stage 2) promoted {number(t.findings_last_24h)} findings, and adversarial reviewers (Stage 3) completed {number(t.reviews_last_24h)} independent checks.</p>
+      <p>{number(q.scanned_last_1h)} papers scanned in the past hour. The live v9 hourly estimate uses {number(q.v9_last_10m)} v9-complete rows updated in the last ten minutes × 6.</p>
       <div className="grid gap-8 md:grid-cols-2 mt-6">
         <div>
-          <h3>Stage 1 → 2 · last seven days</h3>
-          <p>Elapsed time from finding creation to review, including time in the queue.</p>
+          <h3>Primary audit → Adversarial review (last 7 days)</h3>
+          <p>Live wall-clock elapsed time from Stage 2 promotion to Stage 3 independent review commit, including queue wait.</p>
           <table><tbody>
             <tr><td>Mean</td><td>{minutes(t.s1_to_s2_avg_min)}</td></tr>
             <tr><td>Median</td><td>{minutes(t.s1_to_s2_median_min)}</td></tr>
@@ -123,8 +220,8 @@ function Dashboard({ data }: { data: PipelineStats }) {
           </tbody></table>
         </div>
         <div>
-          <h3>Benchmark references</h3>
-          <p>Fixed per-step measurements from prior runs.</p>
+          <h3>Per-stage benchmark references</h3>
+          <p>Measured per-paper and per-batch durations from production runs.</p>
           <table className="reference"><tbody>{t.benchmarks.map(([step,time]) =>
             <tr key={step}><td>{step}</td><td>{time}</td></tr>)}</tbody></table>
         </div>
