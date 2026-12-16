@@ -16,6 +16,8 @@ type Example = {
   decimals: number
   draws: Samples
   published: Samples
+  // Matched and examined entries per block, in the audit output's order.
+  blocks: [number, number][]
   result: string
   scope: string
 }
@@ -32,6 +34,14 @@ const examples: Partial<Record<number, Example>> = {
     offset: 2100, scale: 900, decimals: 3,
     draws: [0.9318176767169956, -1.180450993476322, 1.1751491638455143, -0.23443927573146986],
     published: [2938.636, 1037.594, 3157.634, 1889.005],
+    blocks: [
+      [40, 40], [34, 34], [46, 46], [44, 44], [31, 31], [36, 40],
+      [31, 31], [38, 38], [43, 44], [45, 46], [27, 30], [46, 46],
+      [42, 47], [35, 45], [44, 44], [40, 46], [28, 30], [39, 44],
+      [39, 46], [42, 47], [43, 44], [42, 42], [43, 43], [43, 43],
+      [45, 45], [28, 30], [48, 48], [43, 43], [34, 34], [46, 46],
+      [44, 44], [36, 40], [38, 38],
+    ],
     result: '1,303 of 1,359 values match',
     scope: 'Across 33 blocks with different scales',
   },
@@ -41,6 +51,9 @@ const examples: Partial<Record<number, Example>> = {
     offset: 96, scale: 2.9, decimals: 5,
     draws: uniform5489,
     published: [98.36270, 98.62680, 96.36826, 98.64879],
+    blocks: [
+      [60, 60], [84, 84], [128, 128], [42, 42], [80, 80],
+    ],
     result: '394 of 394 values match at five decimals',
     scope: '33 columns with separate scales and offsets',
   },
@@ -50,8 +63,12 @@ const examples: Partial<Record<number, Example>> = {
     offset: -1, scale: 0.001, decimals: 5,
     draws: [0.5376671395460999, 1.8338850145950842, -2.258846861003651, 0.8621733203681184],
     published: [-0.99946, -0.99817, -1.00226, -0.99914],
-    result: '107 of 127 readings match after rounding',
-    scope: 'Three matching stretches at two force levels',
+    // B2:B35, B46:B90 and B101:B128. No model for the two gaps.
+    blocks: [
+      [34, 34], [0, 10], [45, 45], [0, 10], [28, 28],
+    ],
+    result: '107 readings match in three stretches',
+    scope: '34, 45 and 28 readings · two gaps untested',
   },
   // PMC11144272 MOESM21, supp23.csv, first four LPIPS scores.
   4074: {
@@ -59,8 +76,15 @@ const examples: Partial<Record<number, Example>> = {
     offset: 0.18, scale: 0.03, decimals: 9,
     draws: [0.4967141530112327, -0.13826430117118466, 0.6476885381006925, 1.5230298564080254],
     published: [0.194901425, 0.175852071, 0.199430656, 0.225690896],
+    blocks: [
+      [946, 1000], [960, 1000], [937, 1000], [982, 1000], [1000, 1000], [997, 1000],
+      [988, 1000], [1000, 1000], [993, 1000], [998, 1000], [1000, 1000], [997, 1000],
+      [924, 1000], [721, 1000], [1000, 1000], [1000, 1000], [1000, 1000], [1000, 1000],
+      [996, 1000], [988, 1000], [1000, 1000], [949, 1000], [982, 1000], [1000, 1000],
+      [998, 1000], [946, 1000], [902, 1000], [913, 1000],
+    ],
     result: '27,117 of 28,000 scores match directly',
-    scope: 'Across three files · 883 need an extra shift',
+    scope: 'The other 883 match after a further shift',
   },
   // PMC10724067 MOESM11, Extended Data Fig 2c F2:F5, low block.
   4266: {
@@ -68,6 +92,11 @@ const examples: Partial<Record<number, Example>> = {
     offset: 0, scale: 1000, decimals: 0,
     draws: uniform5489,
     published: [815, 906, 127, 913],
+    blocks: [
+      [216329, 216329], [180236, 180236], [153542, 153542], [236687, 236687], [192879, 192879], [202275, 202275],
+      [310775, 310775], [104991, 104991], [133901, 133901], [150718, 150718], [224470, 224470], [223122, 223122],
+      [139311, 139311], [191409, 191409], [133734, 133734],
+    ],
     result: 'All 2,794,379 intensities match',
     scope: '15 columns · two scales split at 1,000',
   },
@@ -77,14 +106,46 @@ const examples: Partial<Record<number, Example>> = {
     offset: 20, scale: 10, decimals: 5,
     draws: [-0.03582603910995154, 1.5646436558140062, -2.6197451040897444, 0.8219025043752238],
     published: [19.64174, 35.64644, 6.19745, 28.21903],
+    // J:L, rows 99–158, with exceptions at K113, K118 and K149.
+    blocks: [
+      [60, 60], [14, 14], [0, 1], [4, 4], [0, 1], [30, 30],
+      [0, 1], [9, 9], [60, 60],
+    ],
     result: '177 of 180 values match at five decimals',
-    scope: 'Three columns · K113 has the opposite sign',
+    scope: 'Exceptions in K113, K118 and K149',
   },
+}
+
+function Coverage({ blocks, progress }: { blocks: Example['blocks']; progress: number }) {
+  const total = blocks.reduce((sum, [, size]) => sum + size, 0)
+  const scan = clamp((progress - 0.57) / 0.32)
+  const gap = blocks.some(([n]) => !n) ? 0 : 2
+  const unit = (324 - gap * (blocks.length - 1)) / total
+  let offset = 0
+  return (
+    <g>
+      {blocks.map(([matches, size], i) => {
+        const x = 18 + offset * unit + i * gap
+        const filled = Math.max(0, Math.min(matches, total * scan - offset))
+        offset += size
+        return (
+          <g key={i}>
+            <rect x={x} y="177" width={size * unit} height="10" fill="#d8d3c9" />
+            <rect x={x} y="177" width={filled * unit} height="10" fill={teal} />
+          </g>
+        )
+      })}
+      {scan > 0 && scan < 1 && <path d={`M${18 + 324 * scan} 174v16`} stroke={orange} strokeWidth="2" />}
+      {scan > 0 && scan < 1 && <text x="18" y="207" fontWeight="600">
+        {Math.floor(total * scan).toLocaleString('en-US')} / {total.toLocaleString('en-US')} checked
+      </text>}
+    </g>
+  )
 }
 
 function Replay({ example, progress }: { example: Example; progress: number }) {
   const { generator, source, column, firstRow, offset, scale, decimals, draws, published, result, scope } = example
-  const clock = (progress - 0.04) / 0.195
+  const clock = (progress - 0.04) / 0.135
   const current = Math.floor(clock)
   const draw = draws[current]
   const recipe = (offset ? offset + ' + ' : '') + scale + '×'
@@ -97,18 +158,18 @@ function Replay({ example, progress }: { example: Example; progress: number }) {
         <text x="18" y="49">
           {recipe}<tspan fill={orange}>{draw === undefined ? 'draw' : String(draw).slice(0, 7) + '…'}</tspan>
         </text>
-        <text x="306" y="49" textAnchor="end" fill={orange} fontWeight="600">
+        <text x="318" y="49" textAnchor="end" fill={orange} fontWeight="600">
           {draw === undefined ? '→ round' : '→ ' + calculate(draw)}
         </text>
       </g>
-      <path d="M18 61H342M18 185H342" stroke="#d4cdbc" />
+      <path d="M18 61H342" stroke="#d4cdbc" />
       <g fill={muted} fontSize="13" fontWeight="600">
         <text x="18" y="79">{column ? 'Cell' : 'Score'}</text>
         <text x="110" y="79" textAnchor="middle">Published</text>
         <text x="232" y="79" textAnchor="middle">Calculated</text>
       </g>
       {published.map((value, i) => {
-        const y = 101 + i * 23
+        const y = 100 + i * 21
         const travel = clamp((clock - i - 0.13) / 0.49)
         const reveal = clamp((clock - i - 0.46) / 0.25)
         const checked = clamp((clock - i - 0.7) / 0.18)
@@ -134,11 +195,11 @@ function Replay({ example, progress }: { example: Example; progress: number }) {
           </g>
         )
       })}
-      <text x="18" y="207" fontWeight="700" fill={progress >= 0.82 ? teal : '#21172a'}>
-        {progress >= 0.82 ? result : 'Compare four consecutive readings'}
-      </text>
+      <Coverage blocks={example.blocks} progress={progress} />
+      {progress <= 0.57 && <text x="18" y="207" fontWeight="600">Four consecutive readings</text>}
+      {progress >= 0.89 && <text x="18" y="207" fontWeight="700" fill={teal}>{result}</text>}
       <text x="18" y="227" fontSize="13" fill={muted}>
-        {progress >= 0.82 ? scope : 'Scale each draw and round to the precision shown'}
+        {progress >= 0.57 ? scope : 'Scale each draw and round to the precision shown'}
       </text>
     </g>
   )

@@ -1,3 +1,6 @@
+import { useId } from 'react'
+import { sensor, survival } from './SourceRows'
+
 // Each example is from the finding's original source workbook. The entire
 // panel's result is stated separately from the selected row's comparison.
 type Midpoint = {
@@ -7,69 +10,70 @@ type Midpoint = {
   cells: [string, string, string]
   value: string
   errorBar?: string
+  groups: [label: string, matches: number, total: number][]
+  layout?: 'grid'
   result: string
 }
 
 const midpoints: Record<number, Midpoint> = {
-  // PMC8169200, Extended Data Fig 5, Panel D. Both channels, rows 3–303.
-  3454: {
-    title: 'Red signal', source: 'Ext. Fig. 5d',
-    inputs: ['1.441998', '1.477946'], cells: ['B3', 'C3', 'D3'], value: '1.459972',
-    result: 'Both colors within 0.00003 at all 301 times',
-  },
   // PMC6368552, Figure 2 C1520:F1525 and five adjacent blocks.
   3853: {
     title: 'Catalyst runs', source: 'Fig. 2c · row 1523',
     inputs: ['53.2', '57.0'], cells: ['Run 2', 'Run 1', 'Run 3'], value: '55.1', errorBar: '1.9',
-    result: '34 of 36 sets follow the ± error bar rule',
+    // Figures 2c, 3 and S10: 34/36, 31/32 and 104/108.
+    groups: [['Fig. 2c', 34, 36], ['Fig. 3', 31, 32], ['Fig. S10', 104, 108]],
+    result: '169 of 176 sets at ± one error bar',
   },
   // PMC8131593, Sup Fig 5 L5:O7, Q5:T7, L12:O14, Q12:T14.
   3267: {
     title: 'TNF-α · ng/mL', source: 'Supp. Fig. 5a',
     inputs: ['0.10412', '0.16230'], cells: ['L5', 'L6', 'L7'], value: '0.13321',
-    result: '16 of 16 within 0.00001 across 5a and 5b',
+    groups: [['Exact', 9, 16], ['Within 0.00001', 16, 16]],
+    result: 'All 16 groups match within 0.00001',
   },
   // PMC11286534, Fig S10a S3:U502.
   3462: {
     title: 'Panc 04.03', source: 'Ext. Fig. 10a',
     inputs: ['193,120', '203,560'], cells: ['S4', 'T4', 'U4'], value: '198,340',
-    result: '500 of 500 midpoints across five cell lines',
+    layout: 'grid',
+    groups: [['Panc 04.03', 100, 100], ['SU.86.86', 100, 100], ['PK-45H', 100, 100], ['Panc 02.03', 100, 100], ['SUIT-2', 100, 100]],
+    result: 'exact midpoints',
   },
   // PMC10382535, figure 4c G6:I11 and O6:Q11. Uncoated group.
   3363: {
     title: 'Uncoated · 10 μm', source: 'Fig. 4c',
     inputs: ['1,114,350', '1,533,825'], cells: ['O6', 'P6', 'Q6'], value: '1,324,087.5',
-    result: '12 of 12 midpoints in two of four groups',
-  },
-  // PMC6754459, FigS4b S4:U18.
-  3854: {
-    title: 'Mosquito survival', source: 'Fig. S4b',
-    inputs: ['98%', '100%'], cells: ['S8', 'T8', 'U8'], value: '99%',
-    result: 'All 15 within 0.000006 percentage points',
+    groups: [['Uncoated', 6, 6], ['Mitochondrial', 6, 6], ['Other groups', 0, 12]],
+    result: '12 exact midpoints in two of four groups',
   },
   // PMC10067939, Fig s12g K5:M5. Rounded after checking the full-precision values.
   3761: {
     title: 'Celastrol · rounded', source: 'Supp. Fig. 12g',
     inputs: ['0.99035', '1.01781'], cells: ['K5', 'L5', 'M5'], value: '1.00408',
-    result: '70 of 70 treated sets match vs 0 of 28 controls',
+    groups: [['Celastrol', 70, 70], ['Controls', 0, 28]],
+    result: 'All 70 treated sets match · no controls do',
   },
   // PMC11186790, fig2i C:E, G:I and K:M, rows 2–8.
   3762: {
-    title: 'Heart', source: 'Fig. 2i',
+    title: 'Heart · rounded', source: 'Fig. 2i',
     inputs: ['0.974844', '1.009704'], cells: ['C2', 'D2', 'E2'], value: '0.992274',
-    result: '19 of 21 sets within 0.0000005',
+    groups: [['Fig. 2i', 19, 21], ['Fig. S6a · aged', 16, 16], ['Fig. S7b · p21', 8, 8], ['Fig. S7c · p21', 5, 16]],
+    result: 'Midpoints recur across four panels',
   },
   // PMC6940392, Figure 6 F:H, J:L and N:P, rows 17–19.
   3274: {
     title: 'Butyrate · Iγ1', source: 'Fig. 6d',
     inputs: ['1.4541', '2.1715'], cells: ['G17', 'H17', 'F17'], value: '1.8128',
-    result: '9 of 9 first entries are exact midpoints',
+    groups: [['Butyrate', 3, 3], ['Propionate', 3, 3], ['Both', 3, 3]],
+    result: 'All nine first readings equal the mean',
   },
   // PMC6702226, Fig5d I4:K9.
   3807: {
     title: 'IL-2 · pg/mL', source: 'Fig. 5d · lymph node',
     inputs: ['1,720', '1,800'], cells: ['I6', 'J6', 'K6'], value: '1,760',
-    result: '6 of 6 lymph node IL-2 groups match',
+    // All of Fig. 5d, across six treatment groups, three signals and two tissues.
+    groups: [['Lymph node', 18, 18], ['Spleen', 17, 18]],
+    result: '35 of 36 sets within 1 part per million',
   },
 }
 
@@ -84,50 +88,138 @@ function ease(p: number, start: number, duration: number) {
   return t * t * (3 - 2 * t)
 }
 
+// Aggregate tallies are grouped by outcome, not by spreadsheet position.
+function Tally({ total, filled, columns, width, height }: {
+  total: number; filled: number; columns: number; width: number; height: number
+}) {
+  const dx = width / columns
+  const dy = height / Math.ceil(total / columns)
+  const gap = Math.min(4, dx * 0.22)
+  const cells = Array.from({ length: total }, (_, i) =>
+    `M${(i % columns) * dx} ${Math.floor(i / columns) * dy}h${dx - gap}v${dy - gap}h-${dx - gap}Z`)
+  return (
+    <>
+      <path fill="#e3dfd6" d={cells.join('')} />
+      <path fill={teal} d={cells.slice(0, filled).join('')} />
+    </>
+  )
+}
+
 function MidpointScene({ item, progress }: { item: Midpoint; progress: number }) {
-  const { title, source, cells, inputs, value, result } = item
-  const travel = ease(progress, 0.1, 0.33)
-  const reveal = ease(progress, 0.4, 0.16)
-  const compare = ease(progress, 0.57, 0.21)
-  const confirm = ease(progress, 0.76, 0.13)
+  const { title, source, cells, inputs, value, groups, result } = item
+  const travel = ease(progress, 0.06, 0.23)
+  const reveal = ease(progress, 0.27, 0.1)
+  const scan = ease(progress, 0.36, 0.54)
+  const total = groups.reduce((sum, [, , n]) => sum + n, 0)
+  const count = Math.floor(scan * total)
   return (
     <g>
-      <text x="18" y="25" fontWeight="650" fontSize="15">{title}</text>
-      <text x="342" y="25" textAnchor="end" fill={muted}>{source}</text>
-      <path d="M18 36H342 M18 196H342" stroke={rule} />
-      <path d="M68 104H292 M180 94V114" stroke="#b8afa4" strokeWidth="1.5" />
+      <text x="18" y="24" fontWeight="650" fontSize="15">{title}</text>
+      <text x="342" y="24" textAnchor="end" fill={muted}>{source}</text>
+      <path d="M18 34H342 M18 115H342 M18 198H342" stroke={rule} />
+      <path d="M65 88H295 M180 82V94" stroke="#b8afa4" />
       <g textAnchor="middle">
         {inputs.map((input, i) => {
-          const x = i ? 292 : 68
+          const x = i ? 295 : 65
+          const point = x + (180 - x) * travel
           return (
             <g key={input}>
-              <text x={x} y="58" fill={muted}>{cells[i]}</text>
-              <text x={x} y="81" fontFamily={mono} fontSize="16">{input}</text>
-              <circle cx={x} cy="104" r="4" />
-              <path d={`M${x} 104H${x + (180 - x) * travel}`} stroke={orange} strokeWidth="2" />
-              <circle cx={x + (180 - x) * travel} cy="104" r="5" fill={orange} />
-              {item.errorBar && (
-                <text x={i ? 236 : 124} y="125" fill={orange} opacity={travel}>{i ? '+' : '−'}{item.errorBar}</text>
-              )}
+              <text x={x} y="52" fill={muted}>{cells[i]}</text>
+              <text x={x} y="73" fontFamily={mono} fontSize="15">{input}</text>
+              <circle cx={x} cy="88" r="3.5" />
+              <path d={`M${x} 88H${point}`} stroke={orange} strokeWidth="2" />
+              <circle cx={point} cy="88" r="4" fill={orange} />
+              {item.errorBar && <text x={i ? 238 : 122} y="106" fill={orange}>{i ? '+' : '−'}{item.errorBar}</text>}
             </g>
           )
         })}
-        <text x="180" y="85" fill={orange} fontWeight="600">Halfway</text>
-        <path d="M180 111V158" stroke={orange} strokeDasharray="3 4" opacity={compare} />
-        <text x="93" y="151" fill={muted} opacity={1 - reveal + ease(compare, 0.92, 0.08)}>Average</text>
-        <text x="267" y="151" fill={muted}>Reported · {cells[2]}</text>
-        <g fontFamily={mono} fontSize="19" fontWeight="600">
-          <text x="93" y="178" opacity={1 - reveal} fill={muted}>?</text>
-          <text x={180 - 87 * compare} y={128 + 50 * compare} opacity={reveal}
-            fill={confirm ? teal : orange} stroke="#fffcf4" strokeWidth="4" paintOrder="stroke">{value}</text>
-          <text x="267" y="178" fill={confirm ? teal : undefined}>{value}</text>
-        </g>
-        <circle cx="180" cy="171" r={13 * confirm} fill={teal} />
-        <path d="M174 168H186 M174 174H186" stroke="#fffcf4" strokeWidth="2" opacity={confirm} />
+        <text x="180" y="52" fill={teal} fontWeight="600">Halfway · {cells[2]}</text>
+        <text x="180" y="73" fontSize="15" fontWeight="600" fill={teal} fontFamily={mono}>{reveal ? value : '?'}</text>
+        <circle cx="180" cy="88" r={5 * reveal} fill={teal} />
+        {groups.map(([label, matches, n], i) => {
+          if (item.layout === 'grid') return (
+            <g key={label} transform={`translate(${23 + i * 65} 122)`}>
+              <Tally total={n} filled={Math.max(0, count - i * n)} columns={10} width={54} height={54} />
+              <text x="26" y="69" fontSize="11.5" fill={muted}>{label}</text>
+            </g>
+          )
+          const checked = Math.min(1, Math.max(0, scan * groups.length - i))
+          const filled = Math.min(matches, Math.floor(checked * n))
+          const width = Math.min(148, n * 16)
+          return (
+            <g key={label} transform={`translate(18 ${115 + (i + 0.5) * 83 / groups.length})`}>
+              <text textAnchor="start" y="5" fontSize="13" fill={muted}>{label}</text>
+              <g transform="translate(104 -6)">
+                <Tally total={n} filled={filled} columns={n} width={width} height={15} />
+              </g>
+              <text x="324" y="5" fontFamily={mono} fontSize="13" textAnchor="end" fill={filled ? teal : muted}>
+                {checked > 0 ? filled : '–'} / {n}
+              </text>
+            </g>
+          )
+        })}
       </g>
-      <text x="18" y="222" fontWeight="600" fill={teal} opacity={confirm}>{result}</text>
-      <text x="18" y="222" fill={muted} opacity={1 - ease(progress, 0.65, 0.1)}>Compare the average with {cells[2]}</text>
+      <text x="18" y="224" fill={teal} fontSize="14" fontWeight="600">
+        {item.layout === 'grid' ? (
+          <><tspan fontFamily={mono} fontSize="16">{count} / {total}</tspan><tspan dx="9">{result}</tspan></>
+        ) : scan === 1 ? result : 'How often does this repeat?'}
+      </text>
     </g>
+  )
+}
+
+function averagePlot([first, second, third]: number[][], height: number) {
+  const mean = first.map((n, i) => (n + second[i]) / 2)
+  const low = Math.min(...first, ...second, ...third)
+  const span = Math.max(...first, ...second, ...third) - low
+  return [first, second, mean, third].map(values =>
+    values.map((n, i) => `${(320 * i / (values.length - 1)).toFixed(2)},${(height * (1 - (n - low) / span)).toFixed(2)}`).join(' '))
+}
+
+const signals = [
+  { name: 'Red', paths: averagePlot(sensor, 43) },
+  { name: 'Far-red', paths: averagePlot(sensor.slice(3), 43) },
+]
+const mosquito = [{ name: 'Mosquito survival', paths: averagePlot(survival, 106) }]
+
+function AverageTraces({ id, progress }: { id: number; progress: number }) {
+  const clip = useId()
+  const dual = id === 3454
+  const plots = dual ? signals : mosquito
+  const total = dual ? sensor[0].length : survival[0].length
+  const calculate = ease(progress, 0.05, 0.35)
+  const scan = ease(progress, 0.4, 0.5)
+  const count = Math.floor(total * scan)
+  const tolerance = dual ? '0.00003 in both colors' : '0.000006 percentage points'
+  const label = dual ? 'Red and far-red signals, Extended Data 5d' : 'Mosquito survival, Figure S4b'
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label={`${label}. Reading 3 is within ${tolerance} of the average of 1 and 2 at all ${total} times.`}
+      fill="#21172a" fontFamily="DM Sans, sans-serif" fontSize="14">
+      <defs>
+        <clipPath id={clip}><rect x="-2" width={324 * calculate} y="-3" height="113" /></clipPath>
+        <clipPath id={clip + 'scan'}><rect x="-2" width={324 * scan} y="-3" height="113" /></clipPath>
+      </defs>
+      <path d="M18 20h19" stroke={orange} strokeWidth="3" />
+      <text x="44" y="25">Mean of 1 and 2</text>
+      <path d="M196 20h19" stroke={teal} strokeWidth="3" />
+      <text x="222" y="25">Reading 3</text>
+      {plots.map(({ name, paths }, i) => (
+        <g key={name} transform={`translate(20 ${55 + i * 69})`}>
+          <text y="-6" fontWeight="600">{name}</text>
+          <text x="320" y="-6" textAnchor="end" fill={muted}>{i === 0 && (dual ? 'Ext. Fig. 5d' : 'Fig. S4b')}</text>
+          {paths.map((points, j) => (
+            <polyline key={j} points={points} fill="none" strokeLinejoin="round" strokeLinecap="round"
+              stroke={j < 2 ? '#a69d9c' : j === 2 ? orange : teal} strokeWidth={[1, 1, 4, 2][j]}
+              clipPath={j < 2 ? undefined : `url(#${clip}${j === 3 ? 'scan' : ''})`}
+              opacity={j < 2 ? 1 - 0.58 * calculate : 1} />
+          ))}
+        </g>
+      ))}
+      <path d="M18 178H342" stroke={rule} />
+      <text x="18" y="201" fontWeight="650" fill={teal}>{count} / {total} time points match</text>
+      <text x="18" y="222" fill={muted}>Within {tolerance}</text>
+    </svg>
   )
 }
 
@@ -270,10 +362,11 @@ function Offsets({ progress }: { progress: number }) {
 }
 
 export function Averages({ id, progress }: { id: number; progress: number }) {
+  if (id === 3454 || id === 3854) return <AverageTraces id={id} progress={progress} />
   const midpoint = midpoints[id]
   const comparison = comparisons[id]
   const label = midpoint
-    ? `${midpoint.title}. ${midpoint.inputs.join(' and ')} average to ${midpoint.value}, matching ${midpoint.cells[2]}. ${midpoint.result}.`
+    ? `${midpoint.title}. ${midpoint.inputs.join(' and ')} average to ${midpoint.value}, matching ${midpoint.cells[2]}. ${midpoint.groups.map(([name, matching, n]) => `${name} ${matching} of ${n}`).join('. ')}. ${midpoint.result}.`
     : comparison
       ? `${comparison.title}. ${comparison.result}.`
       : id === 3297

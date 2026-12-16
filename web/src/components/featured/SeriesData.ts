@@ -1,13 +1,10 @@
+import { growth, neurons, oxygen, uptake } from './SourceRows'
+
 interface Pair {
   title: string
   a: string
   b: string
   result: string
-}
-
-export interface Table extends Pair {
-  field: string
-  rows: [string, string][]
 }
 
 interface Scan extends Pair {
@@ -31,62 +28,15 @@ function makeTrace({ values, shift = 0, ...labels }: Scan) {
 }
 
 export type Trace = ReturnType<typeof makeTrace>
-export const series: Partial<Record<number, Table | Trace>> = {
-  // PMC5826565 · Supplementary Table 1, Fig. 3 D5:H5 vs Suppl. Fig. 2 D4:H4.
-  3261: {
-    title: 'Cell growth · One pair of records', field: 'Day',
-    a: 'Fig. 3a · %', b: 'Suppl. 2a · %',
-    rows: [['1', '87.793427'], ['2', '86.619718'], ['3', '87.089202'], ['4', '76.995305'], ['5', '80.751174']],
-    result: 'All five days after baseline match',
-  },
-  // PMC4297291 · Table S4, SSMDmm H-v-N G4:H73. First five scores, rounded.
-  3316: {
-    title: 'Table S4 · One pair of oxygen tests', field: 'Gene',
-    a: 'BT20 · normal', b: 'SKBR3 · low',
-    rows: [['LSS', '−4.635863'], ['PPAP2C', '−1.818795'], ['ACSS2', '−0.917663'], ['MYC', '−4.571429'], ['SQLE', '−6.639528']],
-    result: 'All 68 numeric scores in this pair match',
-  },
-  // PMC6675628 · Table 5, CIBERSORT input G4-2 and G4-3 B4:F4, clusters 0–4.
-  3340: {
-    title: 'One gene · RP11-206L10.2', field: 'Cluster',
-    a: 'Tumor G4-2', b: 'Tumor G4-3',
-    rows: [['0', '0.007293489'], ['1', '0.001775367'], ['2', '0.005157686'], ['3', '0.002987178'], ['4', '0.010375010']],
-    result: '184,000 values match across all genes',
-  },
-  // PMC10984943 · Figure 1O R3:R13 vs 1Q H3:H13. Nine columns are involved overall.
-  3452: {
-    title: 'Fibroblast states · One pair of columns', field: 'Time',
-    a: 'Fig. 1O · R', b: 'Fig. 1Q · H',
-    rows: [['Start', '0.76%'], ['15 min', '0.44%'], ['30 min', '0.57%'], ['1 hour', '0.64%'], ['2 hours', '0.68%']],
-    result: 'Both columns match at all 11 times',
-  },
-  // PMC7998027 · Fig 2i C5:C36 vs Fig 4g E6:E37. First five consecutive entries.
-  3476: {
-    title: '5OP · Fatty acid versus sugar uptake', field: 'Entry',
-    a: 'Fat cells', b: 'Muscle cells',
-    rows: [['1', '1.130259'], ['2', '0.9116141'], ['3', '1.386898'], ['4', '0.9430732'], ['5', '1.478051']],
-    result: 'All 32 values match in the same order',
-  },
+export const series: Partial<Record<number, Trace>> = {
   // PMC6883167 · MOESM10, Fig 4d E4:E28 and Fig 4e E6:E30, one well per dose.
   3305: makeTrace({
     title: 'Fig. 4 · One trace per cell line', a: 'H460 · 8 nM', b: 'H1703 · 2 nM',
-    left: '0 hours', right: '48 hours', result: '25 readings match at different doses',
+    left: '0 hours', right: '48 hours', result: '975 matches · 900 at different doses',
     values: [
       4.873027, 4.989051, 5.337124, 5.685198, 6.149295, 6.149295, 6.497369, 6.845442, 6.497369, 6.729418,
       7.889662, 8.121711, 9.746053, 10.4422, 10.9063, 11.71847, 12.53064, 12.53064, 13.22679, 14.03896,
       14.15498, 14.96715, 16.35945, 17.40367, 21.11645,
-    ],
-  }),
-  // PMC10066039 · MOESM26, Sheet1 W15:W63 and Z15:Z63, first of three pairs.
-  3356: makeTrace({
-    title: 'Extended Data Fig. 10c · Bacterial growth', a: 'Phe-CA', b: 'Trp-CA',
-    left: '0 hours', right: '24 hours', result: 'All 49 values match in this pair',
-    values: [
-      0.115, 0.103, 0.103, 0.103, 0.104, 0.107, 0.112, 0.116, 0.121, 0.13,
-      0.141, 0.158, 0.179, 0.21, 0.246, 0.28, 0.338, 0.389, 0.439, 0.487,
-      0.524, 0.562, 0.584, 0.612, 0.632, 0.637, 0.639, 0.645, 0.64, 0.64,
-      0.64, 0.62, 0.612, 0.592, 0.581, 0.579, 0.568, 0.565, 0.562, 0.55,
-      0.539, 0.526, 0.514, 0.502, 0.492, 0.479, 0.47, 0.46, 0.451,
     ],
   }),
   // PMC10086027 · MOESM3, Fig.3 N3:N137 and AJ138:AJ272, 3:1 ratio.
@@ -151,7 +101,7 @@ export const series: Partial<Record<number, Table | Trace>> = {
   // PMC6715656 · MOESM4, Figure 2d-638 nm M3:M575 and AH3:AH575.
   3448: makeTrace({
     title: 'Fig. 2d · Brightness at 638 nm', a: '2 min · after', b: '30 min · before',
-    left: 'Reading 1', right: '573', result: 'All 573 brightness readings match',
+    left: 'Reading 1', right: '573', result: 'Three pairs match · 573, 573 and 930 readings',
     values: [
       1810.73, 1792.35, 1803.39, 1858.16, 1876.08, 1889.56, 1934.43, 1883.6, 1835.26, 1841.19,
       1825.87, 1828.56, 1885.19, 1929.09, 1896.85, 1943.64, 1893.98, 1957.5, 1886.27, 1911.87,
@@ -213,20 +163,48 @@ export const series: Partial<Record<number, Table | Trace>> = {
       1296.96, 1315.46, 1286.26,
     ],
   }),
-  // PMC7817668 · Raw data-.xlsx, Figs 1h F7:F93 and Fig 4k T6:T92.
-  3428: makeTrace({
-    title: 'Figs. 1h and 4k · Nerve cell recordings', a: 'Untreated', b: 'PMA treatment',
-    left: 'Reading 1', right: '87', result: 'All 86 readings after the start match',
-    values: [
-      1, 0.993733, 0.986544, 0.978802, 0.972166, 0.981198, 0.820276, 0.717604, 0.658433, 0.612719,
-      0.580829, 0.554286, 0.528848, 0.509124, 0.490691, 0.471889, 0.45788, 0.446452, 0.433364, 0.421014,
-      0.41235, 0.401659, 0.393917, 0.385069, 0.378618, 0.370507, 0.362581, 0.356313, 0.350783, 0.344885,
-      0.339724, 0.336221, 0.32977, 0.32553, 0.320737, 0.316682, 0.313364, 0.309862, 0.305991, 0.303041,
-      0.300645, 0.29659, 0.293456, 0.290876, 0.288664, 0.286452, 0.28424, 0.282212, 0.278894, 0.277604,
-      0.275207, 0.273733, 0.271152, 0.269124, 0.267465, 0.265253, 0.263226, 0.261751, 0.260645, 0.258802,
-      0.256959, 0.256406, 0.253641, 0.252535, 0.250876, 0.249954, 0.248664, 0.246083, 0.24682, 0.244793,
-      0.243871, 0.241843, 0.240369, 0.239078, 0.237604, 0.237419, 0.236129, 0.234101, 0.233917, 0.232442,
-      0.231152, 0.23023, 0.229124, 0.228018, 0.227465, 0.226175, 0.225438,
-    ],
-  }),
+}
+
+// Each line is shared by the sources on its left and right. Each pair
+// uses a single y scale throughout the comparison.
+function pairedLines(title: string, result: string, labels: [string, string][], rows: number[][], marks: 'dots' | 'lines' = 'lines') {
+  const plots = rows.map((row, i) => {
+    const low = Math.min(...row)
+    const span = Math.max(...row) - low
+    return {
+      labels: labels[i],
+      points: row.map((n, k) => [130 * k / (row.length - 1), 1 - (n - low) / span]),
+    }
+  })
+  return { title, result, plots, marks }
+}
+
+export const recordings: Partial<Record<number, ReturnType<typeof pairedLines>>> = {
+  3316: pairedLines('Gene scores · normal vs low oxygen', 'Two cell-line pairs · 68 matches in each', [
+    ['BT20 · normal', 'SKBR3 · low'], ['BT549 · normal', 'MDA-MB-231 · low'],
+  ], oxygen, 'dots'),
+  3476: pairedLines('Fat cells vs muscle cells · uptake', 'Three matches · 32, 43 and 34 readings', [
+    ['2i · 20 µM', '4g · 20 µM'], ['S2k · 5 µM', '4h · 20 µM'], ['S2m · 5 µM', '4g · 20 µM'],
+  ], uptake, 'dots'),
+  // PMC5826565, Fig. 3 D5:H5 and D13:H13 vs Suppl. Fig. 2 D4:H4 and D8:H8.
+  3261: pairedLines('Growth after baseline · days 1–5', 'Two experiments · two five-day matches', [
+    ['Wild type · treated', 'cGAS KO · control'], ['Wild type · treated', 'cGAS KO · control'],
+  ], [
+    [87.79342723004694, 86.61971830985915, 87.08920187793427, 76.99530516431923, 80.75117370892018],
+    [78.19548872180451, 75.93984962406013, 81.9548872180451, 67.96992481203006, 63.408521303258134],
+  ]),
+  3356: pairedLines('Bacterial growth · 0–24 hours', '3 curves × 49 readings · all 147 match',
+    growth.map(() => ['Phe-CA', 'Trp-CA']), growth),
+  3428: pairedLines('Nerve cell recordings · Figs. 1h and 4k', 'All three pairs match at all 87 times',
+    neurons.map(() => ['Untreated', 'PMA treatment']), neurons),
+  // PMC10984943, Figure 1O/1P/1Q columns, rows 3–13. Horizontal spacing is by reading.
+  3452: pairedLines('Cell percentages · 11 readings per column', 'Four sequences recur across nine columns', [
+    ['Fig. 1O · R', 'Fig. 1Q · H and L'], ['Fig. 1O · F', 'Fig. 1P · F'],
+    ['Fig. 1O · I', 'Fig. 1P · I'], ['Fig. 1O · O', 'Fig. 1P · L'],
+  ], [
+    [0.76, 0.44, 0.57, 0.64, 0.68, 1.57, 0.7, 0.93, 0.2, 0.23, 0.17],
+    [0.02, 0.15, 0.36, 0.45, 0.2, 0.89, 0.56, 0.7, 0.23, 0.14, 0.9],
+    [0.02, 0.023, 0.45, 0.89, 0.67, 0.12, 0.15, 0.69, 0.12, 0.36, 0.15],
+    [0.23, 0.89, 0.15, 0.015, 0.45, 0.13, 0.45, 0.12, 2.3, 7.8, 6.3],
+  ]),
 }

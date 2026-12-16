@@ -1,3 +1,5 @@
+import { Gut } from './Gut'
+import { Tumors } from './Tumors'
 import { useState } from 'react'
 import type { Item } from '../../api'
 import { ForesightLink } from '../ForesightLink'
@@ -23,7 +25,7 @@ const catalog: Record<number, [string, Scene | 'pair']> = {
   3853: ['PMC6368552', Averages],
   3297: ['PMC6728375', Averages],
   3305: ['PMC6883167', Series],
-  3340: ['PMC6675628', Series],
+  3340: ['PMC6675628', Tumors],
   4042: ['PMC12095463', Streams],
   3356: ['PMC10066039', Series],
   3267: ['PMC8131593', Averages],
@@ -54,7 +56,7 @@ const catalog: Record<number, [string, Scene | 'pair']> = {
   3428: ['PMC7817668', Series],
   2191: ['PMC5405470', 'pair'],
   3476: ['PMC7998027', Series],
-  3268: ['PMC6327034', Series],
+  3268: ['PMC6327034', Gut],
   3872: ['PMC11443074', Streams],
   3272: ['PMC5803194', 'pair'],
   3226: ['PMC5871851', 'pair'],

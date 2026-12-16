@@ -80,7 +80,17 @@ export function Example({ progress }: { progress: number }) {
 - Give each phase a bounded interval. The scaffold starts at 25%, eases into place over 40% and holds from 65%. Keep final labels readable at `progress=1`. Compute fixed paths and samples outside the component. Use React `useId()` for SVG clip paths. Avoid timers, independent animation loops, random draws during render and network requests inside scenes.
 - Replace one of the three entries in [FeaturedFindings.tsx](FeaturedFindings.tsx). Import the scene and set its finding ID, exact PMCID, journal, title, summary and `Scene: memo(Example)`. The order controls playback. The parent gets the year and status from the API, handles links and hides unavailable, mismatched, corrected, retracted, flagged or no-longer-eligible records. Keep those checks intact.
 - [usePlayback](usePlayback.ts) plays the featured scenes in sequence. Each scene runs for 5.4 seconds when at least 65% visible. Hover or keyboard focus replays a finished scene. Reduced motion holds the final frame.
-- To add a list explainer, register the finding ID and PMCID in [ListScene.tsx](ListScene.tsx). Use a standalone scene or add verified inputs to the appropriate family in [Averages](Averages.tsx), [Series](Series.tsx) or [Streams](Streams.tsx). For paired crops, add concise labels and a visual cue to [PairedCrops](PairedCrops.tsx) and verify whether the two published crops are aligned before enabling a fade. Keep the original crops unmarked. The feed uses the current comparison URLs and notice status from the API. A missing scene falls back to the existing proof image or a text-only row. Rankings change, so never attach evidence by list position.
+- To add a list explainer, register the finding ID and PMCID in [ListScene.tsx](ListScene.tsx). Use a standalone scene or add verified inputs to the appropriate family in [Averages](Averages.tsx), [Series](Series.tsx) or [Streams](Streams.tsx). For paired crops, add only the two source labels to [PairedCrops](PairedCrops.tsx) and verify whether the two published crops are aligned before enabling a fade. Keep the original crops unmarked. The feed uses the current comparison URLs and notice status from the API. A missing scene falls back to the existing proof image or a text-only row. Rankings change, so never attach evidence by list position.
+
+## Match the list animation to the headline
+
+Read the headline with the final frame beside it. A reader should be able to tell which experiments are being compared, what repeats, and how often. If the animation answers a different question, change the animation. In [Gut.tsx](Gut.tsx), the two experiments share 129 measurements across 18 groups. Comparing one group’s graph heights would illustrate a separate issue.
+
+- Begin with one check someone can follow at reading speed. Then widen the view to the whole result. For a midpoint, bring the two readings together, reveal the reported value and tally the matches by treatment or panel. Keep unmatched controls visible. State tolerances for approximate matches.
+- Choose the visual from the data. Draw full traces for repeated time series. Use unconnected points for unrelated observations. Preserve the same scale within each comparison. When several pairs repeat, show the pairs together. A representative example needs a clear scope and the full count.
+- In [SourceRows.ts](SourceRows.ts), store a shared sequence once only after comparing the original cells in both sources, including blanks and row order. Keep the source ranges with the data. For calculated comparisons, retain the independently reported values and test the residuals at source precision.
+- Leave image interpretation to the reader. Label the experimental conditions and figures. Omit instructions about where to look, judgments about apparent similarities and speculative feature descriptions. Keep both crops visible at rest.
+- Check the held frame in context on a narrow screen and compare it with neighboring entries. Add tests for denominators, exceptions and both ends of a sequence. Reuse the playback controls and visual language. Use a dedicated component when a shared layout would lose the main point.
 
 ## Check the frames and the page
 
@@ -91,6 +101,8 @@ pnpm install --frozen-lockfile
 node scripts/featured-frames.mjs Seed 0 0.12 0.50 0.81 0.90 1 > /tmp/seed.html
 node scripts/featured-frames.mjs Curves > /tmp/curves.html
 FINDING_ID=3261 node scripts/featured-frames.mjs Series > /tmp/cell-growth.html
+FINDING_ID=3462 node scripts/featured-frames.mjs Averages > /tmp/drug-combinations.html
+node scripts/featured-frames.mjs Gut > /tmp/gut.html
 pnpm build
 node --test tests/*.test.mjs
 ```
