@@ -83,15 +83,15 @@ def _write_cache(kind: str, key: str, data: Any) -> None:
     tmp.replace(p)
 
 
-def _get_json(client: httpx.Client, url: str, bucket: str, min_interval: float, params: dict | None = None, retries: int = 3) -> dict[str, Any]:
+def _get_json(client: httpx.Client, url: str, bucket: str, min_interval: float, params: dict | None = None, retries: int = 2, timeout: float = 10.0) -> dict[str, Any]:
     last_err = None
     for attempt in range(retries):
         _throttle(bucket, min_interval)
         try:
-            resp = client.get(url, params=params, headers={"User-Agent": UA}, timeout=20.0)
+            resp = client.get(url, params=params, headers={"User-Agent": UA}, timeout=timeout)
             if resp.status_code == 429 or resp.status_code >= 500:
                 last_err = f"HTTP {resp.status_code}"
-                time.sleep(1.5 * (attempt + 1))
+                time.sleep(1.0 * (attempt + 1))
                 continue
             if resp.status_code == 404:
                 return {"_status": 404}
@@ -99,54 +99,67 @@ def _get_json(client: httpx.Client, url: str, bucket: str, min_interval: float, 
             return resp.json()
         except Exception as e:
             last_err = str(e)
-            time.sleep(1.0 * (attempt + 1))
+            time.sleep(0.5 * (attempt + 1))
     return {"_error": last_err or "request_failed"}
 
 
 def resolve_ids_via_epmc(client: httpx.Client, identifiers: list[str]) -> dict[str, dict[str, str]]:
-    """Resolve PMCIDs/DOIs/PMIDs to {doi, pmid, pmcid} using Europe PMC article/search."""
+    """Resolve PMCIDs/DOIs/PMIDs to {doi, pmid, pmcid} via NCBI ID Converter + Europe PMC core fallback."""
     out: dict[str, dict[str, str]] = {}
+    uncached = []
     for ident in identifiers:
         ident = ident.strip()
-        cached = _read_cache("resolve", ident)
-        if cached is not None:
-            out[ident] = cached
-            continue
-        rec: dict[str, str] = {"input": ident}
+        c = _read_cache("resolve", ident)
+        if c is not None:
+            out[ident] = c
+        else:
+            uncached.append(ident)
+    if not uncached:
+        return out
+
+    # Fast batch NCBI ID Converter for PMCIDs/PMIDs/DOIs (1 request for the whole batch!)
+    idconv = _get_json(
+        client,
+        "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/",
+        bucket="ncbi_idconv",
+        min_interval=0.25,
+        params={"ids": ",".join(u[4:] if u.upper().startswith("PMID") else u for u in uncached), "format": "json"},
+        retries=2,
+        timeout=10.0,
+    )
+    by_req: dict[str, dict[str, Any]] = {}
+    for rec in (idconv.get("records") or []) if isinstance(idconv, dict) else []:
+        for k in ("requested-id", "pmcid", "pmid", "doi"):
+            if rec.get(k):
+                by_req[str(rec[k]).lower()] = rec
+
+    for ident in uncached:
+        rec: dict[str, Any] = {"input": ident}
+        lookup_key = ident[4:].lower() if ident.upper().startswith("PMID") else ident.lower()
+        hit = by_req.get(lookup_key) or {}
         if ident.upper().startswith("PMC"):
             rec["pmcid"] = ident.upper()
-            q = f"PMCID:{rec['pmcid']}"
         elif ident.upper().startswith("PMID"):
             rec["pmid"] = ident[4:]
-            q = f"EXT_ID:{rec['pmid']} AND SRC:MED"
         elif ident.startswith("10."):
             rec["doi"] = ident
-            q = f'DOI:"{ident}"'
-        else:
-            q = ident
-        data = _get_json(
-            client,
-            "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
-            bucket="epmc",
-            min_interval=0.25,
-            params={"query": q, "format": "json", "resultType": "core", "pageSize": 1},
-        )
-        hits = ((data.get("resultList") or {}).get("result") or []) if isinstance(data, dict) else []
-        if hits:
-            h = hits[0]
-            if h.get("doi"):
-                rec["doi"] = h["doi"]
-            if h.get("pmid"):
-                rec["pmid"] = str(h["pmid"])
-            if h.get("pmcid"):
-                rec["pmcid"] = h["pmcid"]
-            rec["epmc_core"] = {
-                "pubTypeList": (h.get("pubTypeList") or {}).get("pubType", []),
-                "commentCorrectionList": (h.get("commentCorrectionList") or {}).get("commentCorrection", []),
-                "isOpenAccess": h.get("isOpenAccess"),
-            }
-        else:
-            rec["epmc_resolve_error"] = data.get("_error") if isinstance(data, dict) else None
+        if hit.get("doi"):
+            rec["doi"] = hit["doi"]
+        if hit.get("pmid"):
+            rec["pmid"] = str(hit["pmid"])
+        if hit.get("pmcid"):
+            rec["pmcid"] = hit["pmcid"]
+        # Direct Europe PMC core record by PMID or PMCID (does NOT hit the flaky /search endpoint!)
+        if rec.get("pmid"):
+            core = _get_json(client, f"https://www.ebi.ac.uk/europepmc/webservices/rest/article/MED/{rec['pmid']}", "epmc", 0.2, {"resultType": "core", "format": "json"}, retries=2, timeout=8.0)
+            res = core.get("result") if isinstance(core, dict) else None
+            if isinstance(res, dict):
+                if res.get("doi") and not rec.get("doi"):
+                    rec["doi"] = res["doi"]
+                rec["epmc_core"] = {
+                    "pubTypeList": (res.get("pubTypeList") or {}).get("pubType", []),
+                    "commentCorrectionList": (res.get("commentCorrectionList") or {}).get("commentCorrection", []),
+                }
         _write_cache("resolve", ident, rec)
         out[ident] = rec
     return out
