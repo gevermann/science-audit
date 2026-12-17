@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Shared rate-limited, cached 4-channel notice checker for parallel audit waves.
+
+Checks:
+  1. PubMed E-utilities (esummary + elink) via a cross-process file lock & token bucket
+     (3 req/s without NCBI_API_KEY, 9 req/s with NCBI_API_KEY).
+  2. Europe PMC Article Status Monitor (resilient when general search returns 503) + core record.
+  3. Crossref work record + reverse updates (`filter=update-to:<doi>`).
+
+Caches JSON results for 12 hours in ~/.cache/notice_cache/ so concurrent Stage-1,
+Stage-2, and Stage-3 waves never duplicate upstream requests or trigger HTTP 429s.
+
+Usage:
+  uv run --with httpx python scripts/notice_check.py --dois 10.1038/... 10.7554/...
+  uv run --with httpx python scripts/notice_check.py --pmcids PMC123456 PMC789012
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+CACHE_DIR = Path.home() / ".cache" / "notice_cache"
+LOCK_FILE = CACHE_DIR / ".rate_limit.lock"
+STATE_FILE = CACHE_DIR / ".rate_limit_state.json"
+CACHE_TTL_SECONDS = 12 * 3600
+
+UA = "AuditScienceNoticeCheck/1.0 (mailto:audit@audit.science)"
+
+
+def _throttle(bucket: str, min_interval: float) -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(LOCK_FILE, "a+") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            state: dict[str, float] = {}
+            if STATE_FILE.exists():
+                try:
+                    state = json.loads(STATE_FILE.read_text())
+                except Exception:
+                    state = {}
+            now = time.time()
+            last = float(state.get(bucket, 0.0))
+            wait = min_interval - (now - last)
+            if wait > 0:
+                time.sleep(wait)
+            state[bucket] = time.time()
+            STATE_FILE.write_text(json.dumps(state))
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+
+def _cache_path(kind: str, key: str) -> Path:
+    h = hashlib.sha256(f"{kind}:{key}".encode()).hexdigest()[:24]
+    return CACHE_DIR / f"{kind}_{h}.json"
+
+
+def _read_cache(kind: str, key: str) -> Any | None:
+    p = _cache_path(kind, key)
+    if not p.exists():
+        return None
+    if time.time() - p.stat().st_mtime > CACHE_TTL_SECONDS:
+        return None
+    try:
+        return json.loads(p.read_text())
+    except Exception:
+        return None
+
+
+def _write_cache(kind: str, key: str, data: Any) -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    p = _cache_path(kind, key)
+    tmp = p.with_suffix(f".tmp.{os.getpid()}")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(p)
+
+
+def _get_json(client: httpx.Client, url: str, bucket: str, min_interval: float, params: dict | None = None, retries: int = 3) -> dict[str, Any]:
+    last_err = None
+    for attempt in range(retries):
+        _throttle(bucket, min_interval)
+        try:
+            resp = client.get(url, params=params, headers={"User-Agent": UA}, timeout=20.0)
+            if resp.status_code == 429 or resp.status_code >= 500:
+                last_err = f"HTTP {resp.status_code}"
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            if resp.status_code == 404:
+                return {"_status": 404}
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as e:
+            last_err = str(e)
+            time.sleep(1.0 * (attempt + 1))
+    return {"_error": last_err or "request_failed"}
+
+
+def resolve_ids_via_epmc(client: httpx.Client, identifiers: list[str]) -> dict[str, dict[str, str]]:
+    """Resolve PMCIDs/DOIs/PMIDs to {doi, pmid, pmcid} using Europe PMC article/search."""
+    out: dict[str, dict[str, str]] = {}
+    for ident in identifiers:
+        ident = ident.strip()
+        cached = _read_cache("resolve", ident)
+        if cached is not None:
+            out[ident] = cached
+            continue
+        rec: dict[str, str] = {"input": ident}
+        if ident.upper().startswith("PMC"):
+            rec["pmcid"] = ident.upper()
+            q = f"PMCID:{rec['pmcid']}"
+        elif ident.upper().startswith("PMID"):
+            rec["pmid"] = ident[4:]
+            q = f"EXT_ID:{rec['pmid']} AND SRC:MED"
+        elif ident.startswith("10."):
+            rec["doi"] = ident
+            q = f'DOI:"{ident}"'
+        else:
+            q = ident
+        data = _get_json(
+            client,
+            "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+            bucket="epmc",
+            min_interval=0.25,
+            params={"query": q, "format": "json", "resultType": "core", "pageSize": 1},
+        )
+        hits = ((data.get("resultList") or {}).get("result") or []) if isinstance(data, dict) else []
+        if hits:
+            h = hits[0]
+            if h.get("doi"):
+                rec["doi"] = h["doi"]
+            if h.get("pmid"):
+                rec["pmid"] = str(h["pmid"])
+            if h.get("pmcid"):
+                rec["pmcid"] = h["pmcid"]
+            rec["epmc_core"] = {
+                "pubTypeList": (h.get("pubTypeList") or {}).get("pubType", []),
+                "commentCorrectionList": (h.get("commentCorrectionList") or {}).get("commentCorrection", []),
+                "isOpenAccess": h.get("isOpenAccess"),
+            }
+        else:
+            rec["epmc_resolve_error"] = data.get("_error") if isinstance(data, dict) else None
+        _write_cache("resolve", ident, rec)
+        out[ident] = rec
+    return out
+
+
+def check_pubmed_batch(client: httpx.Client, pmids: list[str]) -> dict[str, Any]:
+    api_key = os.environ.get("NCBI_API_KEY", "").strip()
+    min_interval = 0.12 if api_key else 0.40
+    results: dict[str, Any] = {}
+    uncached: list[str] = []
+    for pmid in pmids:
+        c = _read_cache("pubmed", pmid)
+        if c is not None:
+            results[pmid] = c
+        else:
+            uncached.append(pmid)
+    if not uncached:
+        return results
+
+    # Batch esummary (all uncached PMIDs in 1 request)
+    params: dict[str, Any] = {"db": "pubmed", "id": ",".join(uncached), "retmode": "json"}
+    if api_key:
+        params["api_key"] = api_key
+    esum = _get_json(client, "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi", "pubmed", min_interval, params)
+
+    # Batch elink for erratum/retraction links (all uncached PMIDs in 1 request)
+    elink_params: dict[str, Any] = {
+        "dbfrom": "pubmed",
+        "db": "pubmed",
+        "id": uncached,
+        "retmode": "json",
+    }
+    if api_key:
+        elink_params["api_key"] = api_key
+    elink = _get_json(client, "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/elink.fcgi", "pubmed", min_interval, elink_params)
+
+    elink_by_id: dict[str, list[dict[str, Any]]] = {}
+    for ls in (elink.get("linksets") or []) if isinstance(elink, dict) else []:
+        ids = ls.get("ids") or []
+        if not ids:
+            continue
+        pid = str(ids[0])
+        notice_links = []
+        for ldb in ls.get("linksetdbs") or []:
+            lname = (ldb.get("linkname") or "").lower()
+            if any(k in lname for k in ("errat", "retract", "correct", "concern", "comment", "update")):
+                notice_links.append({"linkname": ldb.get("linkname"), "links": ldb.get("links", [])[:10]})
+        elink_by_id[pid] = notice_links
+
+    esum_res = (esum.get("result") or {}) if isinstance(esum, dict) else {}
+    for pmid in uncached:
+        item = esum_res.get(pmid) or {}
+        rec = {
+            "pmid": pmid,
+            "pubtype": item.get("pubtype", []),
+            "attributes": item.get("attributes", []),
+            "notice_links": elink_by_id.get(pmid, []),
+            "error": esum.get("_error") if isinstance(esum, dict) else None,
+        }
+        _write_cache("pubmed", pmid, rec)
+        results[pmid] = rec
+    return results
+
+
+def check_crossref(client: httpx.Client, doi: str) -> dict[str, Any]:
+    cached = _read_cache("crossref", doi.lower())
+    if cached is not None:
+        return cached
+    work = _get_json(client, f"https://api.crossref.org/works/{doi}", "crossref", 0.15)
+    msg = (work.get("message") or {}) if isinstance(work, dict) else {}
+    rev = _get_json(
+        client,
+        "https://api.crossref.org/works",
+        "crossref",
+        0.15,
+        params={"filter": f"update-to:{doi}", "rows": 10},
+    )
+    rev_items = ((rev.get("message") or {}).get("items") or []) if isinstance(rev, dict) else []
+    rec = {
+        "doi": doi,
+        "update_to": msg.get("update-to", []),
+        "updated_by_count": len(rev_items),
+        "updated_by": [
+            {"doi": x.get("DOI"), "type": x.get("type"), "title": (x.get("title") or [""])[0][:140]}
+            for x in rev_items
+        ],
+        "relation_keys": list((msg.get("relation") or {}).keys()),
+        "error": work.get("_error") or rev.get("_error"),
+    }
+    _write_cache("crossref", doi.lower(), rec)
+    return rec
+
+
+def check_epmc_status(client: httpx.Client, doi: str) -> dict[str, Any]:
+    cached = _read_cache("epmc_status", doi.lower())
+    if cached is not None:
+        return cached
+    # Europe PMC Article Status Monitor works even when general search 503s
+    _throttle("epmc", 0.25)
+    try:
+        resp = client.post(
+            "https://www.ebi.ac.uk/europepmc/webservices/rest/status-update-search",
+            json={"ids": [{"src": "DOI", "id": doi}]},
+            headers={"User-Agent": UA, "Content-Type": "application/json"},
+            timeout=20.0,
+        )
+        if resp.status_code == 200:
+            rec = resp.json()
+            _write_cache("epmc_status", doi.lower(), rec)
+            return rec
+        return {"_status": resp.status_code}
+    except Exception as e:
+        return {"_error": str(e)}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ids", nargs="+", required=True, help="List of PMCIDs, PMIDs (PMID12345), or DOIs")
+    args = ap.parse_args()
+
+    with httpx.Client(follow_redirects=True) as client:
+        resolved = resolve_ids_via_epmc(client, args.ids)
+        pmids = sorted({r["pmid"] for r in resolved.values() if r.get("pmid")})
+        pm_data = check_pubmed_batch(client, pmids) if pmids else {}
+
+        out: dict[str, Any] = {}
+        for ident, rec in resolved.items():
+            doi = rec.get("doi")
+            pmid = rec.get("pmid")
+            out[ident] = {
+                "resolved": {k: rec.get(k) for k in ("pmcid", "pmid", "doi")},
+                "pubmed": pm_data.get(pmid) if pmid else None,
+                "epmc_core": rec.get("epmc_core"),
+                "epmc_status_monitor": check_epmc_status(client, doi) if doi else None,
+                "crossref": check_crossref(client, doi) if doi else None,
+            }
+        print(json.dumps(out, indent=2))
+
+
+if __name__ == "__main__":
+    main()
