@@ -519,8 +519,13 @@ NETWORK_ERRORS = {
 
 def _raise_transient(exc):
     status = getattr(getattr(exc, "response", None), "status_code", 0) or 0
+    if not status and type(exc).__name__ == "RetryError":
+        match = re.search(r"too many (\d{3}) error", str(exc))
+        if match:
+            status = int(match[1])
     if status in (408, 429) or status >= 500 or type(exc).__name__ in NETWORK_ERRORS:
-        raise FetchError("publisher_direct " + type(exc).__name__) from exc
+        detail = f"HTTP {status}" if status else type(exc).__name__
+        raise FetchError("publisher_direct " + detail) from exc
 
 
 def _guard_response(response, **kwargs):

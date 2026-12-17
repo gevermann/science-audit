@@ -59,8 +59,8 @@ FILTERS = {
     "springer_nature": "corpus_source='springer_nature'",
     "datacite_repo": "corpus_source='datacite_repo'",
     "non_pmc": "corpus_source IN ('springer_nature','datacite_repo','blast_radius_springer','blast_radius_non_pmc')",
-    "blast_radius": "(impact_signals ? 'blast_radius' OR corpus_source LIKE 'blast_radius_%')",
-    "blast_radius_pmc": "(corpus_source='blast_radius_pmc' OR (impact_signals ? 'blast_radius' AND pmcid LIKE 'PMC%'))",
+    "blast_radius": "(impact_signals ? 'blast_radius' OR corpus_source IN ('blast_radius_pmc','blast_radius_springer','blast_radius_non_pmc'))",
+    "blast_radius_pmc": "(corpus_source='blast_radius_pmc' OR (impact_signals ? 'blast_radius' AND left(pmcid, 3)='PMC'))",
     "blast_radius_springer": "(corpus_source='blast_radius_springer' OR (impact_signals ? 'blast_radius' AND corpus_source='springer_nature'))",
     "blast_radius_non_pmc": "corpus_source IN ('blast_radius_springer','blast_radius_non_pmc')",
 }
@@ -419,7 +419,8 @@ def scan(root):
                     raise ValueError("unreadable figure")
                 if min(image.shape[:2]) >= 12:
                     images[f.name] = image
-    if v6_only or v7_only or v8_only or v9_only or v10_only:
+    has_docs = any(f.suffix.lower() in XML | {".pdf"} for f in files)
+    if v6_only or v7_only or v8_only or v9_only or v10_only or not has_docs:
         hits = []
     elif v5_only:
         hits = [

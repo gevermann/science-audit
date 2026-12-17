@@ -51,8 +51,19 @@ def test_valid_identifier_and_v10_routing(monkeypatch):
         assert worker.scanner_name({"rule": rule, "module": "source_data_v10"}) == f"batch_v10/{rule}"
     monkeypatch.setenv("BATCH_SCAN_MODE", "v10_rescan")
     assert worker.rescan_mode() and worker.v10_rescan_mode()
-    for name in ("springer_nature", "datacite_repo", "non_pmc", "blast_radius", "A_only"):
+    for name in ("springer_nature", "datacite_repo", "non_pmc", "blast_radius", "blast_radius_pmc", "A_only"):
         assert name in worker.FILTERS
+    for name, expr in worker.FILTERS.items():
+        assert "%" not in expr, f"Filter {name!r} has unescaped % for psycopg"
+
+
+def test_workbook_only_dir_skips_rust(tmp_path, monkeypatch):
+    # Non-PMC publisher_direct downloads only spreadsheets (or empty dir); rust() must not run.
+    called = []
+    monkeypatch.setattr(worker, "rust", lambda *a, **kw: called.append(1) or [])
+    monkeypatch.delenv("BATCH_SCAN_MODE", raising=False)
+    assert worker.scan(tmp_path) == []
+    assert called == []
 
 
 @pytest.mark.skipif(

@@ -57,8 +57,9 @@ CURVE_PAIRS = 20_000
 DENOMINATORS = (1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 16, 20, 24, 32, 64)
 PERCENT_DENOMINATORS = (3, 6, 8, 12)
 HEADER = re.compile(
-    r"(?:^|[^a-z0-9])(?:mean|means|average|avg|ave|sd|s\.d\.?|sem|s\.e\.m\.?|stdev|std|st\.?\s*dev|"
-    r"median|total|sum|normali[sz]ed|norm|fold|baseline|background|bg|nobg|offset|wavelength|"
+    r"(?:^|[^a-z0-9])(?:mean|means|basemean|average|avg|ave|sd|s\.d\.?|sem|s\.e\.m\.?|stdev|std|st\.?\s*dev|"
+    r"median|total|sum|normali[sz]ed|norm|fold|log2?foldchange|padj|p_?val(?:_?adj)?|pct\.?\d*|"
+    r"baseline|background|bg|nobg|offset|wavelength|"
     r"time|temp|temperature|mass|m/z|2\s*-?\s*theta|2θ|ppm|bin|bins|coordinates?|position|"
     r"pixels?|age|years?|conc|conc\.|concentration|dose|molar|log\w*|date|days?|hours?|hr|"
     r"min|minutes?|sec|seconds?|timestamp|index|id|x|y|jitter\w*|x-?axis|y-?axis)(?=$|[^a-z])",
@@ -1285,9 +1286,9 @@ def prism_duplicate_fit_stats(sheet, columns, emit):
         if PRISM_LABEL.match(t):
             labels[c].append(r)
     for c0, rows in labels.items():
+        rows = sorted(r for r in rows if 1 <= r <= sheet.values.shape[0])
         if len(rows) < 4:
             continue
-        rows = sorted(rows)
         first = rows[0]
         right = [c for c in range(c0 + 1, min(c0 + 21, sheet.values.shape[1] + 1))]
         vals = {c: np.array([sheet.values[r - 1, c - 1] for r in rows]) for c in right}
