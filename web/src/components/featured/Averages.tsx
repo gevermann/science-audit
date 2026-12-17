@@ -54,9 +54,8 @@ type Midpoint = {
 
 const orange = '#cb3916'
 const teal = '#007267'
-const mintTag = '#9be8d8'
-const coralTag = '#ff6b42'
-const goldTag = '#f4b942'
+const tealMid = '#229686'
+const tealLight = '#64bfb0'
 const muted = '#645b69'
 const mono = 'IBM Plex Mono, monospace'
 const rule = '#d4cdbc'
@@ -75,9 +74,9 @@ const midpoints: Record<number, Midpoint> = {
       label: 'All 8 Cu/C-6 potentials (−0.5 to −1.2 V)',
       total: 8,
       segments: [
-        { label: '0.1-step offset', count: 6, color: mintTag },
-        { label: 'Midpoint', count: 1, color: coralTag },
-        { label: 'Mid − 1.0', count: 1, color: goldTag },
+        { label: '0.1-step offset', count: 6, color: teal },
+        { label: 'Midpoint', count: 1, color: tealMid },
+        { label: 'Mid − 1.0', count: 1, color: tealLight },
       ],
       slots: [0, 2, 0, 0, 0, 1, 0, 0],
     },
@@ -165,8 +164,8 @@ const midpoints: Record<number, Midpoint> = {
       label: 'All 16 replicate sets',
       total: 16,
       segments: [
-        { label: 'Exact midpoint', count: 9, color: mintTag },
-        { label: 'Within 0.00001', count: 7, color: goldTag },
+        { label: 'Exact midpoint', count: 9, color: teal },
+        { label: 'Within 0.00001', count: 7, color: tealLight },
       ],
     },
     result: '16 of 16 groups match within 0.00001',
@@ -279,12 +278,10 @@ function PartitionBar({ partition, scan }: { partition: Partition; scan: number 
   const barWidth = 324
   const gap = total <= 10 ? 4 : 2.5
   const cellWidth = (barWidth - gap * (total - 1)) / total
-  const tagSize = total <= 10 ? 7.5 : 5.5
-  const tagInset = total <= 10 ? 2.5 : 2
   const legendOffsets = segments.reduce<number[]>((acc, _, i) => {
     if (i === 0) return [0]
     const prev = segments[i - 1]
-    const prevWidth = 26 + (`${prev.label} (${prev.count})`).length * 6.2
+    const prevWidth = 24 + (`${prev.label} (${prev.count})`).length * 6.2
     return [...acc, acc[i - 1] + prevWidth]
   }, [])
   return (
@@ -299,30 +296,16 @@ function PartitionBar({ partition, scan }: { partition: Partition; scan: number 
           const x = i * (cellWidth + gap)
           const active = i < checkedCount && segIdx >= 0
           return (
-            <g key={i}>
-              <rect x={x} y="0" width={cellWidth} height="22" rx="2.5" fill={active ? teal : '#e3dfd6'} />
-              {active && (
-                <rect
-                  x={x + cellWidth - tagSize - tagInset}
-                  y={tagInset}
-                  width={tagSize}
-                  height={tagSize}
-                  rx="1.2"
-                  fill={segments[segIdx].color}
-                  stroke="#fffcf4"
-                  strokeWidth="0.9"
-                />
-              )}
-            </g>
+            <rect key={i} x={x} y="0" width={cellWidth} height="22" rx="2.5"
+              fill={active ? segments[segIdx].color : '#e3dfd6'} />
           )
         })}
       </g>
       <g transform="translate(18 184)" fontSize="11.5" fill={muted}>
         {segments.map((seg, i) => (
           <g key={seg.label} transform={`translate(${legendOffsets[i]} 0)`} opacity={matchedSoFar === matchedTotal || scan > 0 ? 1 : 0.7}>
-            <rect y="-9.5" width="11" height="11" rx="2" fill={teal} />
-            <rect x="5.5" y="-8.5" width="4.5" height="4.5" rx="0.8" fill={seg.color} stroke="#fffcf4" strokeWidth="0.7" />
-            <text x="15" y="0">{seg.label} ({seg.count})</text>
+            <rect y="-8.5" width="9" height="9" rx="1.8" fill={seg.color} />
+            <text x="13.5" y="0">{seg.label} ({seg.count})</text>
           </g>
         ))}
       </g>
