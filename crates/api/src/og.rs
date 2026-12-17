@@ -236,7 +236,7 @@ fn home_meta(base_url: &str, counts: Option<&AuditCounts>) -> Meta<'static> {
     if let Some(counts) = counts {
         meta.image.push_str(&format!("?v={}", counts.version()));
         meta.image_alt = format!(
-            "{SITE_NAME} — {} papers audited, {} findings",
+            "{SITE_NAME} — {} papers audited, {} critical findings",
             format_number(counts.total_papers),
             format_number(counts.confirmed_findings),
         );
@@ -447,7 +447,6 @@ pub async fn finding_page(State(state): State<AppState>, Path(id): Path<i64>) ->
                         .filter(|s| !s.is_empty())
                         .or_else(|| f["title"].as_str())
                         .unwrap_or("Audit finding");
-                    let sev = label(f["effective_severity"].as_str().unwrap_or(""));
                     let journal = p["journal_canonical"].as_str().unwrap_or("");
                     let year = p["year"]
                         .as_i64()
@@ -468,12 +467,7 @@ pub async fn finding_page(State(state): State<AppState>, Path(id): Path<i64>) ->
                     } else {
                         format!("{} ({venue}) — {SITE_NAME}", truncate(headline, 64))
                     };
-                    let prefix = if sev.is_empty() {
-                        String::new()
-                    } else {
-                        format!("[{sev}] ")
-                    };
-                    meta.description = truncate(&format!("{prefix}{summary}"), 210);
+                    meta.description = truncate(&format!("[Critical] {summary}"), 210);
                     meta.image_alt = truncate(headline, 120);
                 }
                 Ok::<Bytes, ApiError>(inject_html(&st.index_html, &meta, &initial))
@@ -578,14 +572,15 @@ pub async fn paper_page(State(state): State<AppState>, Path(pmcid): Path<String>
                         .as_array()
                         .map(|a| a.len())
                         .unwrap_or(0);
-                    let diag_n = v["author_diagnostics"]
-                        .as_array()
-                        .map(|a| a.len())
-                        .unwrap_or(0);
+                    let noun = if headline_n == 1 {
+                        "critical finding"
+                    } else {
+                        "critical findings"
+                    };
                     meta.title = format!("{} — {SITE_NAME}", truncate(title, 76));
                     meta.description = truncate(
                         &format!(
-                            "{journal} ({year}, {} citations) · {headline_n} critical/high and {diag_n} diagnostic findings audited on Audit Science.",
+                            "{journal} ({year}, {} citations) · {headline_n} {noun} audited on Audit Science.",
                             format_number(cites)
                         ),
                         210,
@@ -782,7 +777,7 @@ fn home_card_svg(counts: Option<&AuditCounts>) -> String {
   </g>
   <g font-size="51" font-weight="400" letter-spacing="-1">
     <text x="475" y="310">Papers audited</text>
-    <text x="475" y="459">Findings</text>
+    <text x="475" y="459">Critical findings</text>
   </g>
  </g>
 </svg>"##
@@ -973,15 +968,9 @@ pub async fn og_finding(
                     .map_err(|_| ApiError::Database(sqlx::Error::RowNotFound))?;
                 let f = &v["finding"];
                 let p = &v["paper"];
-                let sev = f["effective_severity"].as_str().unwrap_or("low");
-                let (accent, bg, border) = match sev {
-                    "critical" => ("#b42336", "#fce4e8", "#e6b2bc"),
-                    "high" => ("#a15506", "#fbead3", "#e4c398"),
-                    _ => ("#363d47", "#eaeae4", "#d4d4ce"),
-                };
+                let (accent, bg, border) = ("#b42336", "#fce4e8", "#e6b2bc");
                 let pill = format!(
-                    "{} · {}",
-                    label(sev),
+                    "Critical · {}",
                     label(f["issue_type"].as_str().unwrap_or("discrepancy"))
                 );
                 let mut extras = Vec::new();
@@ -1081,19 +1070,11 @@ pub async fn og_paper(
                     .as_array()
                     .map(|a| a.len())
                     .unwrap_or(0);
-                let diag_n = v["author_diagnostics"]
-                    .as_array()
-                    .map(|a| a.len())
-                    .unwrap_or(0);
-                let (accent, bg, border) = if headline_n > 0 {
-                    ("#b42336", "#fce4e8", "#e6b2bc")
-                } else {
-                    ("#363d47", "#eaeae4", "#d4d4ce")
-                };
+                let (accent, bg, border) = ("#b42336", "#fce4e8", "#e6b2bc");
                 let pill = format!(
-                    "Paper dossier · {} verified {}",
-                    headline_n + diag_n,
-                    if headline_n + diag_n == 1 {
+                    "Paper dossier · {} critical {}",
+                    headline_n,
+                    if headline_n == 1 {
                         "finding"
                     } else {
                         "findings"
@@ -1158,10 +1139,10 @@ mod tests {
         assert_eq!(html.matches(r#"content="What peer review missed""#).count(), 2);
         assert_eq!(html.matches("name=\"description\"").count(), 1);
         assert_eq!(html.matches("default.png?v=252595-4035").count(), 2);
-        assert_eq!(html.matches("252,595 papers audited, 4,035 findings").count(), 2);
+        assert_eq!(html.matches("252,595 papers audited, 4,035 critical findings").count(), 2);
         let svg = home_card_svg(Some(&counts));
         assert!(svg.contains(">252,595</text>") && svg.contains(">4,035</text>"));
-        assert!(svg.contains(">Findings</text>"));
+        assert!(svg.contains(">Critical findings</text>"));
         let next = AuditCounts { confirmed_findings: 4036, ..counts };
         assert_ne!(meta.image, home_meta("https://example.org", Some(&next)).image);
         let png = render_svg_to_png(&svg, &load_fonts()).unwrap();

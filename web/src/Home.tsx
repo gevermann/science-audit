@@ -47,7 +47,7 @@ function AuditTotals({ overview }: { overview?: Overview }) {
       </div>
       <ForesightLink to="/#findings">
         {count(overview?.confirmed_findings)}
-        <span>Findings <ArrowDownRight size={19} aria-hidden="true" /></span>
+        <span>Critical findings <ArrowDownRight size={19} aria-hidden="true" /></span>
       </ForesightLink>
     </div>
   )
@@ -146,7 +146,7 @@ function Feed({ overview }: { overview?: Overview }) {
   return (
     <section id="findings">
       <div className="heading">
-        <h2>Findings</h2>
+        <h2>Critical findings</h2>
       </div>
       <div className="controls">
         <form
@@ -215,7 +215,9 @@ function Feed({ overview }: { overview?: Overview }) {
               number(start + data.items.length - 1) +
               ' of ' +
               number(data.total) +
-              ' outcome-changing findings'
+              (on('outcome')
+                ? ' papers with outcome-changing critical findings'
+                : ' papers with critical findings')
             : data
               ? 'No results'
               : <span className="skel skel-line-sm inline-block align-middle" style={{ width: '180px' }} />}

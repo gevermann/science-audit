@@ -493,12 +493,8 @@ export function FindingDetail() {
       {/* 8. Other findings on this paper — ONLY shown when sibling findings exist */}
       {siblings.length > 0 && (
         <>
-          <h2 className="mt-12">Other findings on this paper</h2>
-          <Related
-            headline={siblings.filter((s) => ['critical', 'high'].includes(s.effective_severity))}
-            diagnostics={siblings.filter((s) => ['medium', 'low'].includes(s.effective_severity))}
-            other={siblings.filter((s) => s.effective_severity === 'inconsequential')}
-          />
+          <h2 className="mt-12">Other critical findings on this paper</h2>
+          <Related headline={siblings} diagnostics={[]} other={[]} />
         </>
       )}
     </div>
@@ -520,11 +516,11 @@ export function PaperDetail() {
       <Back />
       <PaperContext paper={data.paper} dossier />
       <ImpactCard paper={data.paper} />
-      <h2 className="mt-12">Findings</h2>
+      <h2 className="mt-12">Critical findings</h2>
       <Related
         headline={data.headline_findings}
-        diagnostics={data.author_diagnostics}
-        other={data.inconsequential_findings}
+        diagnostics={[]}
+        other={[]}
       />
     </div>
   )
@@ -547,27 +543,29 @@ export function Methodology() {
       </p>
       <p>
         A separate review agent challenges the proposed finding and checks for alternative explanations.
-        The public feed contains only confirmed findings. Paper dossiers also show other review outcomes,
-        labeled separately. Open a finding’s technical appendix to inspect the rationale, available code,
-        output and evidence. The SHA-256 digest identifies the script version.
+        Only confirmed critical findings are published on this site. Open a finding’s technical appendix
+        to inspect the rationale, available code, output and evidence. The SHA-256 digest identifies the
+        script version.
       </p>
-      <h2>How to read severity</h2>
+      <h2>What counts as a critical finding</h2>
+      <p>
+        <strong>Critical findings</strong> is our official category for every discrepancy published on
+        Audit Science: confirmed, reproducible errors that either change a reported outcome or undermine
+        a key figure or table. Lower-severity, minor, legacy cell-line, and unconfirmed diagnostic notes
+        tracked internally in our database are excluded from the public site and counts.
+      </p>
       <dl>
-        <dt className="critical">Critical</dt>
+        <dt className="critical">Changes outcome</dt>
         <dd>
-          The discrepancy directly invalidates a headline claim or central experimental proof, such
-          as an unexplained duplication in a core figure or a reversed primary outcome.
+          The discrepancy directly invalidates a headline claim or central experimental proof—for example,
+          undisclosed synthetic or random-number data supplying a primary figure, or an error that flips a
+          headline statistical result.
         </dd>
-        <dt className="high">High</dt>
+        <dt className="high">Undermines a key figure</dt>
         <dd>
-          A serious discrepancy materially compromises a major figure, primary benchmark winner, or
-          core clinical result.
-        </dd>
-        <dt>Medium and low</dt>
-        <dd>
-          Real, verifiable discrepancies in secondary, supplementary, or alternative-analysis tables
-          or figures where the paper’s main conclusion still stands, plus legacy cell-line warnings.
-          Hidden from the default feed.
+          A serious, verifiable discrepancy compromises a key published figure, table, or supporting panel,
+          even where other experiments in the paper remain separate or the overall conclusion is not
+          re-estimated.
         </dd>
       </dl>
       <h2>How to read paper influence grades</h2>
@@ -578,9 +576,11 @@ export function Methodology() {
       </p>
       <h2>What the numbers mean</h2>
       <p>
-        Each finding describes one discrepancy. A paper can have several. The homepage count includes
-        confirmed findings rated high or critical, excluding legacy cell line issues. The list shows the
-        highest-ranked matching finding for each paper. The audited collection is selective, so these counts cannot estimate error rates across science.
+        Each critical finding describes one confirmed discrepancy; a single paper can have more than one.
+        The homepage total counts all published critical findings across audited papers, while the feed
+        lists the highest-ranked matching critical finding per paper. The audited collection is selective
+        (favoring open-access papers with published Source Data), so these counts cannot estimate error
+        rates across science.
       </p>
       <h2>Evidence and intent</h2>
       <p>

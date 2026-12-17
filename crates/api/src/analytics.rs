@@ -139,9 +139,7 @@ pub struct Concentration {
 
 impl Selection {
     fn levels(self) -> Result<Vec<String>, crate::ApiError> {
-        // The explorer accepts explicit diagnostics, but opens on the headline feed.
-        let explicit = self.severities.is_some();
-        severities(self.severities, explicit)
+        severities(self.severities, false)
     }
 
     fn from_raw_query(raw: Option<&str>) -> Result<Self, ApiError> {
@@ -304,8 +302,8 @@ mod tests {
     fn concentration_defaults_to_headline_findings() {
         let default: Selection = serde_json::from_str("{}").unwrap();
         assert_eq!(default.levels().unwrap(), ["critical", "high"]);
-        let explicit: Selection =
+        let rejected: Selection =
             serde_json::from_str(r#"{"severities":["medium","low"]}"#).unwrap();
-        assert_eq!(explicit.levels().unwrap(), ["low", "medium"]);
+        assert!(rejected.levels().is_err());
     }
 }

@@ -38,6 +38,7 @@ const ITEM_COLUMNS: &str = "f.id, f.paper_id, p.title AS paper_title, p.doi AS p
     CASE WHEN p.has_correction THEN f.evidence_json #>> '{reader_brief,correction_status}' END AS correction_status,
     CASE WHEN f.has_visual_proof THEN f.evidence_json #> '{reader_brief,image_compare}' END AS image_compare";
 const JOIN: &str = " FROM findings f JOIN papers p ON f.paper_id = p.pmcid";
+const PUBLIC_FINDING_FILTER: &str = "f.effective_verdict = 'confirmed' AND f.effective_severity IN ('critical', 'high') AND f.issue_type <> 'legacy_cell_line'";
 // The aggregate always returns one row, regardless of how many studies are linked.
 const IMPACT_JOIN: &str = "
     CROSS JOIN LATERAL (
@@ -184,10 +185,9 @@ pub async fn overview_bytes(state: &AppState) -> Result<Bytes, ApiError> {
             let (counts, featured_findings) = tokio::try_join!(counts_fut, featured_fut)?;
             Ok(Bytes::from(
                 serde_json::to_vec(&Overview {
-                    // The homepage and its social image share the same public total.
-                    confirmed_findings: counts.confirmed_critical
-                        + counts.confirmed_high
-                        + counts.confirmed_medium_low,
+                    // The homepage and its social image share the same public total
+                    // of confirmed critical findings (critical + high in DB, excluding legacy cell lines).
+                    confirmed_findings: counts.confirmed_critical + counts.confirmed_high,
                     counts,
                     featured_findings,
                 })
@@ -236,12 +236,8 @@ pub struct Filters {
     sort: Sort,
 }
 
-pub fn severities(input: Option<Vec<String>>, diagnostics: bool) -> Result<Vec<String>, ApiError> {
-    let allowed: &[&str] = if diagnostics {
-        &["critical", "high", "medium", "low"]
-    } else {
-        &["critical", "high"]
-    };
+pub fn severities(input: Option<Vec<String>>, _diagnostics: bool) -> Result<Vec<String>, ApiError> {
+    let allowed: &[&str] = &["critical", "high"];
     let mut values = input.unwrap_or_else(|| allowed.iter().map(|s| s.to_string()).collect());
     if values.is_empty() || values.iter().any(|s| !allowed.contains(&s.as_str())) {
         return Err(ApiError::BadRequest("Invalid severity selection"));
@@ -399,9 +395,7 @@ impl Filters {
             .push(" WHERE f.effective_verdict = 'confirmed' AND f.effective_severity = ANY(")
             .push_bind(levels)
             .push(")");
-        if self.exclude_legacy_cell_lines.unwrap_or(true) {
-            query.push(" AND f.issue_type <> 'legacy_cell_line'");
-        }
+        query.push(" AND f.issue_type <> 'legacy_cell_line'");
         if self.only_novel {
             query.push(" AND p.is_novel_discovery");
         }
@@ -748,7 +742,8 @@ async fn related(
         "SELECT {ITEM_COLUMNS}{JOIN}{IMPACT_JOIN}
          WHERE EXISTS (SELECT 1 FROM finding_papers fp
                        WHERE fp.finding_id = f.id AND fp.paper_id = $1)
-           AND f.id IS DISTINCT FROM $2{IMPACT}"
+           AND f.id IS DISTINCT FROM $2
+           AND {PUBLIC_FINDING_FILTER}{IMPACT}"
     ))
     .bind(pmcid)
     .bind(except)
@@ -778,7 +773,8 @@ pub async fn detail_bytes(state: &AppState, id: i64) -> Result<Bytes, ApiError> 
                 let finding_res: Result<Finding, sqlx::Error> = sqlx::query_as(&format!(
                     "SELECT {ITEM_COLUMNS}, f.auditor_agent, f.category_raw, f.initial_severity,
                     f.initial_confidence, f.evidence_json, f.verification_script, f.verification_output,
-                    f.verification_sha256, f.cross_model_verified, f.vlm_visual_verified, f.updated_at{JOIN} WHERE f.id = $1"
+                    f.verification_sha256, f.cross_model_verified, f.vlm_visual_verified, f.updated_at{JOIN}
+                    WHERE f.id = $1 AND {PUBLIC_FINDING_FILTER}"
                 ))
                 .bind(id)
                 .fetch_one(&pool)
@@ -887,8 +883,8 @@ pub async fn paper_bytes(state: &AppState, pmcid: &str) -> Result<Bytes, ApiErro
                     related(&pool, &pmcid_owned, None),
                 );
                 let (paper, all_related) = match res {
-                    Ok(pair) => pair,
-                    Err(sqlx::Error::RowNotFound) => {
+                    Ok((paper, all_related)) if !all_related.is_empty() => (paper, all_related),
+                    Ok(_) | Err(sqlx::Error::RowNotFound) => {
                         neg.insert(neg_key, Duration::from_secs(60));
                         return Err(ApiError::Database(sqlx::Error::RowNotFound));
                     }
@@ -957,6 +953,11 @@ mod tests {
         assert_eq!(request.pagination(), (1, 20, 0));
         assert_eq!(severities(None, false).unwrap(), ["critical", "high"]);
         assert!(severities(Some(vec!["low".into()]), false).is_err());
+        assert!(severities(Some(vec!["medium".into()]), true).is_err());
+        assert!(severities(Some(vec!["low".into()]), true).is_err());
+        assert!(PUBLIC_FINDING_FILTER.contains("effective_verdict = 'confirmed'"));
+        assert!(PUBLIC_FINDING_FILTER.contains("effective_severity IN ('critical', 'high')"));
+        assert!(PUBLIC_FINDING_FILTER.contains("issue_type <> 'legacy_cell_line'"));
         let request: Filters =
             serde_json::from_value(json!({"page":3,"page_size":500})).unwrap();
         assert_eq!(request.pagination(), (3, 100, 200));
