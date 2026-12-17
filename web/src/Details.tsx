@@ -133,9 +133,15 @@ function PaperContext({
       </div>
       <NoticeBanners paper={p} brief={brief} placement={dossier ? 'all' : 'source'} />
       <div className="links">
-        <ExternalLink href={'https://pmc.ncbi.nlm.nih.gov/articles/' + encodeURIComponent(p.pmcid) + '/'}>
-          PubMed Central
-        </ExternalLink>
+        {/^PMC\d+$/i.test(p.pmcid) ? (
+          <ExternalLink href={'https://pmc.ncbi.nlm.nih.gov/articles/' + encodeURIComponent(p.pmcid) + '/'}>
+            PubMed Central
+          </ExternalLink>
+        ) : /^PMID(\d+)$/i.test(p.pmcid) ? (
+          <ExternalLink href={'https://pubmed.ncbi.nlm.nih.gov/' + p.pmcid.slice(4) + '/'}>
+            PubMed
+          </ExternalLink>
+        ) : null}
         {p.doi && (
           <ExternalLink href={'https://doi.org/' + p.doi.replace(/^https?:\/\/(dx\.)?doi\.org\//, '')}>
             DOI
