@@ -32,8 +32,8 @@ type Partition = {
   label: string
   total: number
   segments: { label: string; count: number; color: string }[]
-  // Optional ordered per-slot mapping [segmentIndex, shortBadge?]; defaults to contiguous segments.
-  slots?: [segment: number, badge?: string][]
+  // Optional ordered per-slot segment index; defaults to contiguous segments.
+  slots?: number[]
 }
 
 type Midpoint = {
@@ -54,7 +54,9 @@ type Midpoint = {
 
 const orange = '#cb3916'
 const teal = '#007267'
-const amber = '#b76b00'
+const mintTag = '#9be8d8'
+const coralTag = '#ff6b42'
+const goldTag = '#f4b942'
 const muted = '#645b69'
 const mono = 'IBM Plex Mono, monospace'
 const rule = '#d4cdbc'
@@ -73,14 +75,11 @@ const midpoints: Record<number, Midpoint> = {
       label: 'All 8 Cu/C-6 potentials (−0.5 to −1.2 V)',
       total: 8,
       segments: [
-        { label: '0.1-step offset', count: 6, color: teal },
-        { label: 'Midpoint', count: 1, color: orange },
-        { label: 'Mid − 1.0', count: 1, color: amber },
+        { label: '0.1-step offset', count: 6, color: mintTag },
+        { label: 'Midpoint', count: 1, color: coralTag },
+        { label: 'Mid − 1.0', count: 1, color: goldTag },
       ],
-      slots: [
-        [0, '+1.2'], [2, 'm−1'], [0, '+1.2'], [0, '+1.4'],
-        [0, '−1.8'], [1, 'mid'], [0, '+1.0'], [0, '+0.9'],
-      ],
+      slots: [0, 2, 0, 0, 0, 1, 0, 0],
     },
     result: '8 of 8 Cu/C-6 potentials are algebraically linked',
   },
@@ -166,8 +165,8 @@ const midpoints: Record<number, Midpoint> = {
       label: 'All 16 replicate sets',
       total: 16,
       segments: [
-        { label: 'Exact midpoint', count: 9, color: teal },
-        { label: 'Within 0.00001', count: 7, color: '#2f9e8f' },
+        { label: 'Exact midpoint', count: 9, color: mintTag },
+        { label: 'Within 0.00001', count: 7, color: goldTag },
       ],
     },
     result: '16 of 16 groups match within 0.00001',
@@ -268,22 +267,24 @@ function Groups({ groups, layout, scan, count }: {
 
 function PartitionBar({ partition, scan }: { partition: Partition; scan: number }) {
   const { label, total, segments, slots } = partition
-  const ordered: [number, string | undefined][] = slots
-    ? slots.map(([seg, badge]) => [seg, badge])
+  const ordered: number[] = slots
+    ? slots
     : [
-        ...segments.flatMap((seg, segIdx) => Array.from({ length: seg.count }, (): [number, undefined] => [segIdx, undefined])),
-        ...Array.from({ length: Math.max(0, total - segments.reduce((s, x) => s + x.count, 0)) }, (): [number, undefined] => [-1, undefined]),
+        ...segments.flatMap((seg, segIdx) => Array.from({ length: seg.count }, () => segIdx)),
+        ...Array.from({ length: Math.max(0, total - segments.reduce((s, x) => s + x.count, 0)) }, () => -1),
       ]
-  const matchedTotal = ordered.filter(([seg]) => seg >= 0).length
+  const matchedTotal = ordered.filter(seg => seg >= 0).length
   const checkedCount = Math.floor(scan * total)
-  const matchedSoFar = ordered.slice(0, checkedCount).filter(([seg]) => seg >= 0).length
+  const matchedSoFar = ordered.slice(0, checkedCount).filter(seg => seg >= 0).length
   const barWidth = 324
   const gap = total <= 10 ? 4 : 2.5
   const cellWidth = (barWidth - gap * (total - 1)) / total
+  const tagSize = total <= 10 ? 7.5 : 5.5
+  const tagInset = total <= 10 ? 2.5 : 2
   const legendOffsets = segments.reduce<number[]>((acc, _, i) => {
     if (i === 0) return [0]
     const prev = segments[i - 1]
-    const prevWidth = 24 + (`${prev.label} (${prev.count})`).length * 6.2
+    const prevWidth = 26 + (`${prev.label} (${prev.count})`).length * 6.2
     return [...acc, acc[i - 1] + prevWidth]
   }, [])
   return (
@@ -294,18 +295,23 @@ function PartitionBar({ partition, scan }: { partition: Partition; scan: number 
         {scan > 0 ? matchedSoFar : '–'} / {total}
       </text>
       <g transform="translate(18 143)">
-        {ordered.map(([segIdx, badge], i) => {
+        {ordered.map((segIdx, i) => {
           const x = i * (cellWidth + gap)
           const active = i < checkedCount && segIdx >= 0
-          const color = active ? segments[segIdx].color : '#e3dfd6'
           return (
             <g key={i}>
-              <rect x={x} y="0" width={cellWidth} height="24" rx="2.5" fill={color} />
-              {badge && active && (
-                <text x={x + cellWidth / 2} y="15.5" textAnchor="middle"
-                  fontFamily={mono} fontSize="10.5" fontWeight="600" fill="#fffcf4">
-                  {badge}
-                </text>
+              <rect x={x} y="0" width={cellWidth} height="22" rx="2.5" fill={active ? teal : '#e3dfd6'} />
+              {active && (
+                <rect
+                  x={x + cellWidth - tagSize - tagInset}
+                  y={tagInset}
+                  width={tagSize}
+                  height={tagSize}
+                  rx="1.2"
+                  fill={segments[segIdx].color}
+                  stroke="#fffcf4"
+                  strokeWidth="0.9"
+                />
               )}
             </g>
           )
@@ -314,8 +320,9 @@ function PartitionBar({ partition, scan }: { partition: Partition; scan: number 
       <g transform="translate(18 184)" fontSize="11.5" fill={muted}>
         {segments.map((seg, i) => (
           <g key={seg.label} transform={`translate(${legendOffsets[i]} 0)`} opacity={matchedSoFar === matchedTotal || scan > 0 ? 1 : 0.7}>
-            <rect y="-8.5" width="8.5" height="8.5" rx="1.5" fill={seg.color} />
-            <text x="13" y="0">{seg.label} ({seg.count})</text>
+            <rect y="-9.5" width="11" height="11" rx="2" fill={teal} />
+            <rect x="5.5" y="-8.5" width="4.5" height="4.5" rx="0.8" fill={seg.color} stroke="#fffcf4" strokeWidth="0.7" />
+            <text x="15" y="0">{seg.label} ({seg.count})</text>
           </g>
         ))}
       </g>
