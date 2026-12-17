@@ -38,6 +38,13 @@ const ITEM_COLUMNS: &str = "f.id, f.paper_id, p.title AS paper_title, p.doi AS p
     CASE WHEN p.has_correction THEN f.evidence_json #>> '{reader_brief,correction_status}' END AS correction_status,
     CASE WHEN f.has_visual_proof THEN f.evidence_json #> '{reader_brief,image_compare}' END AS image_compare";
 const JOIN: &str = " FROM findings f JOIN papers p ON f.paper_id = p.pmcid";
+// The aggregate always returns one row, regardless of how many studies are linked.
+const IMPACT_JOIN: &str = "
+    CROSS JOIN LATERAL (
+        SELECT GREATEST(COALESCE(p.impact_score, 0), COALESCE(MAX(lp.impact_score), 0)) AS effective_impact
+        FROM finding_papers fp JOIN papers lp ON lp.pmcid = fp.paper_id
+        WHERE fp.finding_id = f.id
+    ) AS linked";
 const IMPACT_SCORE: &str = "(
     CASE f.effective_severity
         WHEN 'critical' THEN 65.0
@@ -59,7 +66,7 @@ const IMPACT_SCORE: &str = "(
         WHEN 'undermines_key_figure' THEN 4.0
         ELSE 0.0
     END
-    + COALESCE(p.impact_score, 0) * 0.45
+    + linked.effective_impact * 0.45
     + CASE
         WHEN p.venue_tier = 'flagship'
             OR p.journal_canonical IN (
@@ -84,7 +91,7 @@ const IMPACT_SCORE: &str = "(
     + CASE WHEN f.cross_model_verified THEN 3.0 ELSE 0.0 END
 )";
 const IMPACT: &str =
-    " ORDER BY (f.effective_severity = 'critical') DESC, COALESCE(p.impact_score, 0) DESC,
+    " ORDER BY (f.effective_severity = 'critical') DESC, linked.effective_impact DESC,
     CASE f.effective_severity WHEN 'high' THEN 2
     WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END, f.has_visual_proof DESC,
     p.is_novel_discovery DESC, CASE p.venue_tier WHEN 'flagship' THEN 1 WHEN 'leading_specialty'
@@ -164,12 +171,12 @@ pub async fn overview_bytes(state: &AppState) -> Result<Bytes, ApiError> {
                 "SELECT * FROM (
                     SELECT DISTINCT ON (f.paper_id)
                         {ITEM_COLUMNS}, {IMPACT_SCORE} AS _rank_score
-                    {JOIN}
+                    {JOIN}{IMPACT_JOIN}
                     WHERE f.effective_verdict = 'confirmed'
                     AND f.effective_severity IN ('critical', 'high')
                     AND f.issue_type <> 'legacy_cell_line'
                     AND f.has_visual_proof
-                    ORDER BY f.paper_id, {IMPACT_SCORE} DESC, f.id DESC
+                    ORDER BY f.paper_id, _rank_score DESC, f.id DESC
                 ) AS featured
                 ORDER BY _rank_score DESC, citations DESC, id DESC LIMIT 6"
             );
@@ -389,7 +396,6 @@ impl Filters {
     fn query<'a>(&'a self, select: &str, levels: &'a [String]) -> QueryBuilder<'a, Postgres> {
         let mut query = QueryBuilder::new(select.to_owned());
         query
-            .push(JOIN)
             .push(" WHERE f.effective_verdict = 'confirmed' AND f.effective_severity = ANY(")
             .push_bind(levels)
             .push(")");
@@ -434,15 +440,24 @@ impl Filters {
                 .push(" AND (f.search_tsv @@ websearch_to_tsquery('english', ")
                 .push_bind(q)
                 .push(")");
-            for col in ["f.paper_id", "p.title", "p.journal_canonical"] {
-                query
-                    .push(" OR ")
+            // Primary studies participate in this search via the synced primary link too.
+            query
+                .push(" OR p.journal_canonical ILIKE ")
+                .push_bind(format!("%{literal}%"))
+                .push(
+                    " ESCAPE '!' OR EXISTS (SELECT 1 FROM finding_papers fp
+                    JOIN papers lp ON lp.pmcid = fp.paper_id
+                    WHERE fp.finding_id = f.id AND (",
+                );
+            let mut matches = query.separated(" OR ");
+            for col in ["fp.paper_id", "lp.title", "lp.doi"] {
+                matches
                     .push(col)
-                    .push(" ILIKE ")
-                    .push_bind(format!("%{literal}%"))
-                    .push(" ESCAPE '!'");
+                    .push_unseparated(" ILIKE ")
+                    .push_bind_unseparated(format!("%{literal}%"))
+                    .push_unseparated(" ESCAPE '!'");
             }
-            query.push(")");
+            query.push(")))");
         }
         query
     }
@@ -455,7 +470,7 @@ impl Filters {
     ) -> QueryBuilder<'a, Postgres> {
         let inner_select = format!(
             "SELECT * FROM (SELECT DISTINCT ON (f.paper_id) \
-            {ITEM_COLUMNS}, {IMPACT_SCORE} AS _rank_score"
+            {ITEM_COLUMNS}, linked.effective_impact, {IMPACT_SCORE} AS _rank_score{JOIN}{IMPACT_JOIN}"
         );
         let mut query = self.query(&inner_select, levels);
         match self.sort {
@@ -463,16 +478,13 @@ impl Filters {
                 query.push(" ORDER BY f.paper_id, f.created_at DESC, f.id DESC");
             }
             _ => {
-                query
-                    .push(" ORDER BY f.paper_id, ")
-                    .push(IMPACT_SCORE)
-                    .push(" DESC, f.id DESC");
+                query.push(" ORDER BY f.paper_id, _rank_score DESC, f.id DESC");
             }
         }
         let outer_order = match self.sort {
             Sort::Impact => " ORDER BY _rank_score DESC, citations DESC, id DESC",
             Sort::RealWorldImpact => {
-                " ORDER BY impact_score DESC NULLS LAST, _rank_score DESC, citations DESC, id DESC"
+                " ORDER BY effective_impact DESC, _rank_score DESC, citations DESC, id DESC"
             }
             Sort::Citations => " ORDER BY citations DESC, _rank_score DESC, id DESC",
             Sort::Newest => " ORDER BY created_at DESC, id DESC",
@@ -496,7 +508,7 @@ async fn execute_list_query(
     page_size: i64,
     offset: i64,
 ) -> Result<Bytes, ApiError> {
-    let mut count_q = filters.query("SELECT count(DISTINCT f.paper_id)", levels);
+    let mut count_q = filters.query(&format!("SELECT count(DISTINCT f.paper_id){JOIN}"), levels);
     let mut items_q = filters.list_query(levels, page_size, offset);
     let (total, items): (i64, Vec<Item>) = tokio::try_join!(
         count_q.build_query_scalar().fetch_one(pool),
@@ -651,6 +663,19 @@ struct Paper {
 }
 
 #[derive(Serialize, FromRow)]
+struct LinkedPaper {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    summary: PaperSummary,
+    authors: Value,
+    notice_details: Value,
+    role: String,
+    figure_ref: String,
+    #[sqlx(rename = "link_notes")]
+    notes: String,
+}
+
+#[derive(Serialize, FromRow)]
 struct Finding {
     #[serde(flatten)]
     #[sqlx(flatten)]
@@ -694,6 +719,7 @@ pub struct PaperId {
 pub struct Detail {
     finding: Finding,
     paper: Paper,
+    linked_papers: Vec<LinkedPaper>,
     reviews: Vec<Review>,
     sibling_findings: Vec<Item>,
 }
@@ -719,7 +745,10 @@ async fn related(
     except: Option<i64>,
 ) -> Result<Vec<Item>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "SELECT {ITEM_COLUMNS}{JOIN} WHERE f.paper_id = $1 AND f.id IS DISTINCT FROM $2{IMPACT}"
+        "SELECT {ITEM_COLUMNS}{JOIN}{IMPACT_JOIN}
+         WHERE EXISTS (SELECT 1 FROM finding_papers fp
+                       WHERE fp.finding_id = f.id AND fp.paper_id = $1)
+           AND f.id IS DISTINCT FROM $2{IMPACT}"
     ))
     .bind(pmcid)
     .bind(except)
@@ -763,8 +792,17 @@ pub async fn detail_bytes(state: &AppState, id: i64) -> Result<Bytes, ApiError> 
                     Err(e) => return Err(ApiError::Database(e)),
                 };
                 let pmcid = finding.item.finding.paper_id.clone();
-                let (paper, sibling_findings, reviews) = tokio::try_join!(
+                let (paper, linked_papers, sibling_findings, reviews) = tokio::try_join!(
                     parent(&pool, &pmcid),
+                    sqlx::query_as::<_, LinkedPaper>(
+                        "SELECT p.*, fp.role, fp.figure_ref, fp.notes AS link_notes
+                         FROM finding_papers fp JOIN papers p ON p.pmcid = fp.paper_id
+                         WHERE fp.finding_id = $1
+                         ORDER BY (fp.role = 'primary') DESC, p.impact_score DESC NULLS LAST,
+                                  p.year DESC NULLS LAST, fp.paper_id"
+                    )
+                    .bind(id)
+                    .fetch_all(&pool),
                     related(&pool, &pmcid, Some(id)),
                     sqlx::query_as::<_, Review>(
                         "SELECT * FROM reviews WHERE finding_id = $1 ORDER BY created_at, id"
@@ -776,6 +814,7 @@ pub async fn detail_bytes(state: &AppState, id: i64) -> Result<Bytes, ApiError> 
                     serde_json::to_vec(&Detail {
                         finding,
                         paper,
+                        linked_papers,
                         reviews,
                         sibling_findings,
                     })
@@ -958,15 +997,16 @@ mod tests {
         assert!(matches!(filters.sort, Sort::RealWorldImpact));
         let levels = severities(None, false).unwrap();
         for select in ["SELECT count(*)", "SELECT f.id"] {
+            let select = format!("{select}{JOIN}");
             assert!(
                 filters
-                    .query(select, &levels)
+                    .query(&select, &levels)
                     .sql()
                     .contains("p.impact_grade = ANY($2)")
             );
             assert!(
                 !Filters::default()
-                    .query(select, &levels)
+                    .query(&select, &levels)
                     .sql()
                     .contains("p.impact_grade = ANY")
             );
@@ -980,13 +1020,15 @@ mod tests {
         )
         .unwrap();
         let levels = severities(None, false).unwrap();
-        let query = filters.query("SELECT f.id", &levels);
+        let query = filters.query(&format!("SELECT f.id{JOIN}"), &levels);
         let sql = query.sql();
         assert!(
             sql.contains("search_tsv")
                 && sql.contains("legacy_cell_line")
                 && sql.contains("AND p.is_novel_discovery")
         );
+        assert!(sql.contains("EXISTS (SELECT 1 FROM finding_papers"));
+        assert!(sql.contains("lp.doi ILIKE"));
         assert!(!sql.contains("DROP") && !sql.contains("unsafe"));
     }
 
@@ -994,11 +1036,13 @@ mod tests {
     fn list_deduplicates_one_finding_per_paper_and_ranks_by_composite_score() {
         let filters = Filters::default();
         let levels = severities(None, false).unwrap();
-        let count_sql = filters.query("SELECT count(DISTINCT f.paper_id)", &levels);
+        let count_sql = filters.query(&format!("SELECT count(DISTINCT f.paper_id){JOIN}"), &levels);
         assert!(count_sql.sql().contains("count(DISTINCT f.paper_id)"));
         let list_sql = filters.list_query(&levels, 20, 0);
         let sql = list_sql.sql();
         assert!(sql.contains("SELECT DISTINCT ON (f.paper_id)"));
+        assert!(sql.contains("MAX(lp.impact_score)"));
+        assert!(sql.contains("linked.effective_impact * 0.45"));
         assert!(sql.contains("changes_or_invalidates_outcome"));
         assert!(sql.contains("synthetic_or_prng_data"));
         assert!(sql.contains("ORDER BY _rank_score DESC, citations DESC, id DESC"));

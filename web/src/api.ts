@@ -37,6 +37,11 @@ export interface Paper extends Publication {
   has_expression_of_concern: boolean
   notice_details?: unknown
 }
+export interface LinkedPaper extends Paper {
+  role: 'primary' | 'counterpart' | 'retracted_source'
+  figure_ref: string
+  notes: string
+}
 export interface Item extends Publication {
   id: number
   paper_id: string
@@ -105,7 +110,13 @@ export interface Methods {
   ]
   'findings.get': [
     { id: number },
-    { finding: Finding; paper: Paper; reviews: Review[]; sibling_findings: Item[] },
+    {
+      finding: Finding
+      paper: Paper
+      linked_papers?: LinkedPaper[]
+      reviews: Review[]
+      sibling_findings: Item[]
+    },
   ]
   'papers.get': [
     { pmcid: string },

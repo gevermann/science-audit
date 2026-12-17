@@ -9,7 +9,7 @@ import { ExternalLink } from './components/ExternalLink'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowUpRight, Copy } from 'lucide-react'
-import { useRpc, type Paper } from './api'
+import { useRpc, type LinkedPaper, type Paper } from './api'
 import { Badges, title, summary, label, number, Status, ProofImage, Related, Tier, cleanMarkup } from './common'
 
 function parseCorrectionNotice(paper: Paper, brief: ReaderBrief | null) {
@@ -100,7 +100,7 @@ function PaperContext({
   dossier = false,
   kicker,
 }: {
-  paper: Paper
+  paper: Paper | LinkedPaper
   brief?: ReaderBrief | null
   dossier?: boolean
   kicker?: string
@@ -108,11 +108,19 @@ function PaperContext({
   const authors = p.authors
     .map((a) => (typeof a === 'string' ? a : a.name || [a.given, a.family].filter(Boolean).join(' ')))
     .filter(Boolean)
-  const Heading = dossier ? 'h1' : 'h2'
+  const linked = 'role' in p
+  const Heading = dossier ? 'h1' : linked ? 'h3' : 'h2'
   return (
     <section className={dossier ? 'paper' : 'fd-card fd-source-card'}>
       <div className={dossier ? 'kicker' : 'fd-kicker'}>
-        {kicker || (dossier ? 'Paper dossier' : 'Source paper')}
+        {linked ? (
+          <>
+            {p.role === 'retracted_source' ? 'Retracted source' : 'Counterpart study'}
+            {p.figure_ref.trim() && <span className="normal-case"> · {p.figure_ref.trim()}</span>}
+          </>
+        ) : (
+          kicker || (dossier ? 'Paper dossier' : 'Source paper')
+        )}
       </div>
       <Heading>
         {dossier ? (
@@ -131,7 +139,7 @@ function PaperContext({
         <span>{number(p.citations)} citations</span>
         <span className="font-mono">{p.pmcid}</span>
       </div>
-      <NoticeBanners paper={p} brief={brief} placement={dossier ? 'all' : 'source'} />
+      <NoticeBanners paper={p} brief={brief} placement={dossier || linked ? 'all' : 'source'} />
       <div className="links">
         {/^PMC\d+$/i.test(p.pmcid) ? (
           <ExternalLink href={'https://pmc.ncbi.nlm.nih.gov/articles/' + encodeURIComponent(p.pmcid) + '/'}>
@@ -200,6 +208,7 @@ export function FindingDetail() {
   if (error) return <Status error={error} />
   if (!data) return <FindingDetailSkeleton />
   const { finding: f, paper, reviews, sibling_findings: siblings } = data
+  const linkedStudies = data.linked_papers?.filter((study) => study.pmcid !== f.paper_id) ?? []
   const brief = getReaderBrief(f.evidence_json)
   const glossary = brief?.glossary
   // Track annotated terms per reading flow so each term gets a tooltip on its first appearance
@@ -441,6 +450,15 @@ export function FindingDetail() {
         brief={brief}
         kicker={hasStudySection ? '5 · Source paper' : '4 · Source paper'}
       />
+
+      {linkedStudies.length > 0 && (
+        <section className="fd-stack fd-linked-studies">
+          <h2>Linked studies</h2>
+          {linkedStudies.map((study) => (
+            <PaperContext key={study.pmcid} paper={study} />
+          ))}
+        </section>
+      )}
 
       {/* Technical & reproducibility appendix */}
       <details className="technical fd-technical">

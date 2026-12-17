@@ -190,7 +190,23 @@ def check_invariants(db_url: str, check_proof_sample: int = 0) -> tuple[list[dic
     if rows:
         warn("stale_claimed_corpus_candidates", len(rows), rows)
 
-    # 9. Check sample of public proof PNGs return HTTP 200
+    # 9. The primary paper trigger must cover every finding, including older rows.
+    rows = query_json(
+        db_url,
+        """
+        SELECT f.id, f.paper_id
+        FROM findings f
+        WHERE NOT EXISTS (
+            SELECT 1 FROM finding_papers fp
+            WHERE fp.finding_id = f.id AND fp.paper_id = f.paper_id AND fp.role = 'primary'
+        )
+        ORDER BY f.id
+        """,
+    )
+    if rows:
+        fail("finding_missing_primary_paper", len(rows), rows)
+
+    # 10. Check sample of public proof PNGs return HTTP 200
     if check_proof_sample > 0:
         sample_rows = query_json(
             db_url,

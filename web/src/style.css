@@ -1646,7 +1646,8 @@ dialog p {
   color: var(--muted);
   margin-bottom: 6px;
 }
-.fd-card h2 {
+.fd-card h2,
+.fd-linked-studies h3 {
   margin: 0 0 12px;
   font: 600 clamp(22px, 2.2vw, 26px) / 1.25 var(--font-serif);
   letter-spacing: -0.015em;
@@ -2073,11 +2074,17 @@ dialog p {
 }
 
 /* 5. Source Paper & Appendix unified */
-.fd-source-card h2 a {
+.fd-linked-studies > h2 {
+  margin: 12px 0 0;
+}
+.fd-linked-studies .fd-kicker {
+  overflow-wrap: anywhere;
+}
+.fd-source-card :is(h2, h3) a {
   color: inherit;
   text-decoration: none;
 }
-.fd-source-card h2 a:hover {
+.fd-source-card :is(h2, h3) a:hover {
   color: var(--crimson);
 }
 .fd-authors {
