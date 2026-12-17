@@ -235,7 +235,7 @@ def check_crossref(client: httpx.Client, doi: str) -> dict[str, Any]:
         "https://api.crossref.org/works",
         "crossref",
         0.15,
-        params={"filter": f"update-to:{doi}", "rows": 10},
+        params={"filter": f"updates:{doi}", "rows": 10},
     )
     rev_items = ((rev.get("message") or {}).get("items") or []) if isinstance(rev, dict) else []
     rec = {
