@@ -108,6 +108,41 @@ No scanner hit goes directly to the public site:
 - Always extract crops from the **original source PDF/figure** — **never add red boxes, arrows, text labels, or synthetic overlays** onto image comparator crops.
 - Upload clean crops via `scripts/upload_visual_proofs.py` and verify HTTP 200, byte equality, and `Cache-Control: immutable`.
 
+### B2. Canonical `evidence_json.reader_brief` & `StructuredVisual` Schema
+Every confirmed finding's `evidence_json.reader_brief` MUST strictly match `ReaderBrief` (`web/src/readerBrief.ts`) and `StructuredVisualData` (`web/src/components/StructuredVisual.tsx`):
+```json
+{
+  "study_type": "Short study domain label",
+  "paper_overview": "2–3 plain-English sentences describing the paper, journal/year, and what the affected figure/table claims (REQUIRED for Section 1 · The study).",
+  "what_we_found_title": "Concise factual headline for the anomaly",
+  "what_we_found": "Plain-English explanation of the exact reproducible anomaly (NEVER use legacy key `what_happened`).",
+  "scope_tone": "crimson | amber | teal | neutral",
+  "scope_verdict": "One-sentence summary of what the anomaly affects.",
+  "scope_explanation": "Plain-English explanation of what is affected and what remains intact (NEVER use legacy key `why_it_matters`).",
+  "visual": {
+    "kicker": "Source Data audit · Fig. X (MOESM#)",
+    "title": "Descriptive title for the visual comparison",
+    "subtitle": "Optional one-line subtitle",
+    "stats": [
+      { "label": "Metric", "value": "9 / 9", "tone": "crimson", "note": "Optional context" }
+    ],
+    "table": {
+      "headers": ["Col 1", "Col 2", "Col 3"],
+      "align": ["left", "right", "right"],
+      "rows": [
+        ["Row A", { "text": "1.2345", "mono": true }, { "text": "Exact match", "tone": "crimson" }]
+      ]
+    },
+    "caption": "Short factual source caption"
+  }
+}
+```
+- **FORBIDDEN shapes (render blank or broken boxes on the site):**
+  - Never emit flat `visual: { "type": "table", "columns": [...], "rows": [...] }` — tabular data MUST live under `visual.table: { headers, align?, rows }`.
+  - Never emit top-level `table_headers`, `table_rows`, `visual_type`, or `visual_title` outside `visual`.
+  - Never omit `paper_overview`, and never use legacy `what_happened` / `why_it_matters` in place of `what_we_found` / `scope_explanation`.
+  - Visual-forensics findings with GCS side-by-side image crops (`image_pairs` / `visual_proofs`) may omit `visual` (rendered via `ImageComparator`), or include a canonical `visual` summary alongside the crops.
+
 ### C. Database & Concurrency Discipline
 - Wrap all multi-table promotions/reviews/backfills in **one atomic transaction** taking `SELECT pg_advisory_xact_lock(99001)` before allocating IDs (`MAX(id) + 1`).
 - Always preserve existing `evidence_json` keys when adding/updating `reader_brief` (`evidence_json || jsonb_build_object(...)`).

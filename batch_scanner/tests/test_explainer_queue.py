@@ -15,7 +15,7 @@ def test_project_catalogs():
 def test_catalogs_only_read_named_exported_maps(tmp_path):
     for index, name in enumerate(("ListScene", "Averages", "Series", "Streams", "PairedCrops", "Offsets")):
         key = "bespoke" if index == 0 else name[0].lower() + name[1:]
-        entry = "['PMC88', Survival]" if index == 0 else "'PMC88'"
+        entry = "['PMC88', Survival]" if index == 0 else ("'DOI_10.1038_s41560-020-0666-x'" if index == 1 else "'PMC88'")
         (tmp_path / f"{name}.tsx").write_text(f"""
 const examples = {{ 99: 'PMC200' }}
 // export const {key}Catalog = {{ 90: 'PMC20' }}
