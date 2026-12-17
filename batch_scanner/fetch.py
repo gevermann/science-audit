@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import tarfile
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -27,6 +28,21 @@ ASSETS = FIGURES | XML | (BOOKS - {".xls"}) | {".pdf"}
 LIMIT = 512 << 20
 PUBLISHER_BOOK_MAX_FILES = 24
 PUBLISHER_BOOK_MAX_BYTES = int(os.getenv("PUBLISHER_BOOK_MAX_BYTES", str(60 << 20)))
+_PUBLISHER_LOCK = Lock()
+_PUBLISHER_NEXT_AT = 0.0
+
+
+def _pace_publisher():
+    interval = float(os.getenv("PUBLISHER_MIN_INTERVAL_SEC", "0") or 0)
+    if interval <= 0:
+        return
+    global _PUBLISHER_NEXT_AT
+    with _PUBLISHER_LOCK:
+        now = time.monotonic()
+        wait = max(0.0, _PUBLISHER_NEXT_AT - now)
+        _PUBLISHER_NEXT_AT = max(now, _PUBLISHER_NEXT_AT) + interval
+    if wait > 0:
+        time.sleep(wait)
 ALLOWED_PUBLISHER_HOSTS = (
     "static-content.springer.com",
     "media.springernature.com",
@@ -60,12 +76,14 @@ class Package:
         self.remaining = LIMIT
         self.lock = Lock()
         self.session = requests.Session()
+        paced = float(os.getenv("PUBLISHER_MIN_INTERVAL_SEC", "0") or 0) > 0
         self.session.mount(
             "https://",
             HTTPAdapter(
                 max_retries=Retry(
-                    total=2,
-                    backoff_factor=0.5,
+                    total=4 if paced else 2,
+                    backoff_factor=1.5 if paced else 0.5,
+                    respect_retry_after_header=True,
                     status_forcelist=[429, 500, 502, 503, 504],
                 )
             ),
@@ -288,6 +306,7 @@ class Package:
 
         if article_url:
             try:
+                _pace_publisher()
                 r = self.session.get(
                     article_url,
                     timeout=(5, 12),
