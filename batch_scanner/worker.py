@@ -26,6 +26,7 @@ from .detectors import (
     source_data_forensics,
     source_data_forensics_v8,
     source_data_forensics_v9,
+    source_data_forensics_v10,
     visual_sift_forensics,
     xml_forensics_v4,
     xml_forensics_v5,
@@ -48,10 +49,20 @@ V6_RULES = {
 }
 V8_RULES = source_data_forensics_v8.V8_RULES
 V7_RULES = xml_forensics_v7.V7_RULES | source_data_forensics.V7_RULES
+V10_RULES = source_data_forensics_v10.V10_RULES
 FILTERS = {
     "all": "TRUE",
     "S_only": "predicted_grade='S'",
+    "A_only": "predicted_grade='A'",
+    "B_only": "predicted_grade='B'",
     "nih_author_manuscript": "corpus_source='nih_author_manuscript'",
+    "springer_nature": "corpus_source='springer_nature'",
+    "datacite_repo": "corpus_source='datacite_repo'",
+    "non_pmc": "corpus_source IN ('springer_nature','datacite_repo','blast_radius_springer','blast_radius_non_pmc')",
+    "blast_radius": "(impact_signals ? 'blast_radius' OR corpus_source LIKE 'blast_radius_%')",
+    "blast_radius_pmc": "(corpus_source='blast_radius_pmc' OR (impact_signals ? 'blast_radius' AND pmcid LIKE 'PMC%'))",
+    "blast_radius_springer": "(corpus_source='blast_radius_springer' OR (impact_signals ? 'blast_radius' AND corpus_source='springer_nature'))",
+    "blast_radius_non_pmc": "corpus_source IN ('blast_radius_springer','blast_radius_non_pmc')",
 }
 
 
@@ -73,7 +84,15 @@ def connect():
 
 
 def rescan_mode():
-    return os.getenv("BATCH_SCAN_MODE") in ("v4_xml_rescan", "v5_rescan", "v6_rescan", "v7_rescan", "v8_rescan", "v9_rescan")
+    return os.getenv("BATCH_SCAN_MODE") in (
+        "v4_xml_rescan",
+        "v5_rescan",
+        "v6_rescan",
+        "v7_rescan",
+        "v8_rescan",
+        "v9_rescan",
+        "v10_rescan",
+    )
 
 
 def v5_rescan_mode():
@@ -96,7 +115,13 @@ def v9_rescan_mode():
     return os.getenv("BATCH_SCAN_MODE") == "v9_rescan"
 
 
+def v10_rescan_mode():
+    return os.getenv("BATCH_SCAN_MODE") == "v10_rescan"
+
+
 def scanner_name(hit):
+    if hit.get("module") == "source_data_v10" or hit["rule"] in V10_RULES:
+        return "batch_v10/" + hit["rule"]
     if hit["rule"] in source_data_forensics_v9.V9_RULES:
         return "batch_v9/" + hit["rule"]
     if hit.get("module") == "source_data_v8" or hit["rule"] in V8_RULES:
@@ -114,8 +139,24 @@ def scanner_name(hit):
 def claim_rescan(db, job, count):
     # Keep the original job and queue state. Failed downloads become eligible
     # again after the task deadline, without a hot loop on the same paper.
-    if v6_rescan_mode() or v7_rescan_mode() or v8_rescan_mode() or v9_rescan_mode():
-        kind = "v9" if v9_rescan_mode() else "v8" if v8_rescan_mode() else "v7" if v7_rescan_mode() else "v6"
+    if (
+        v6_rescan_mode()
+        or v7_rescan_mode()
+        or v8_rescan_mode()
+        or v9_rescan_mode()
+        or v10_rescan_mode()
+    ):
+        kind = (
+            "v10"
+            if v10_rescan_mode()
+            else "v9"
+            if v9_rescan_mode()
+            else "v8"
+            if v8_rescan_mode()
+            else "v7"
+            if v7_rescan_mode()
+            else "v6"
+        )
         filt = FILTERS[os.getenv("BATCH_CORPUS_FILTER", "all")]
         with db.transaction():
             return db.execute(
@@ -194,7 +235,7 @@ def finish(db, paper, hits, error):
         if rescan:
             if error:
                 return "failed", []
-            if paper.get("rescan_kind") in ("v6", "v7", "v8", "v9"):
+            if paper.get("rescan_kind") in ("v6", "v7", "v8", "v9", "v10"):
                 kind = paper["rescan_kind"]
                 result = db.execute(
                     f"""UPDATE grade_s_candidates SET impact_signals =
@@ -339,7 +380,8 @@ def reserved_leads(hits, labels):
     # Group first so a prolific rule cannot exhaust the paper budget.
     grouped = list(leads(hits, labels))
     if len(grouped) > 256:
-        grouped.sort(key=lambda h: h["rule"] not in source_data_forensics_v9.V9_RULES)
+        priority_rules = V10_RULES | source_data_forensics_v9.V9_RULES
+        grouped.sort(key=lambda h: h["rule"] not in priority_rules)
         print(f"paper hit cap dropped {len(grouped)-256} rules", flush=True)
     return grouped[:256]
 
@@ -351,13 +393,17 @@ def scan(root):
     v7_only = v7_rescan_mode()
     v8_only = v8_rescan_mode()
     v9_only = v9_rescan_mode()
+    v10_only = v10_rescan_mode()
     fast = fast_mode()
     files = sorted(
         f
         for f in root.iterdir()
         if not fast
         or f.suffix.lower() in XML
-        or ((v5_only or v6_only or v7_only or v8_only or v9_only) and f.suffix.lower() in BOOKS)
+        or (
+            (v5_only or v6_only or v7_only or v8_only or v9_only or v10_only)
+            and f.suffix.lower() in BOOKS
+        )
     )
     images = {}
     pixels = 0
@@ -373,7 +419,7 @@ def scan(root):
                     raise ValueError("unreadable figure")
                 if min(image.shape[:2]) >= 12:
                     images[f.name] = image
-    if v6_only or v7_only or v8_only or v9_only:
+    if v6_only or v7_only or v8_only or v9_only or v10_only:
         hits = []
     elif v5_only:
         hits = [
@@ -388,9 +434,19 @@ def scan(root):
         disclosed = source_data_forensics_v8.disclosed_books(
             books, (f for f in files if f.suffix.lower() in XML)
         )
-        if v9_only or not rescan:
+        if v10_only or not rescan:
+            book_hits = source_data_forensics_v10.scan_paper(
+                books,
+                disclosed=disclosed,
+                xml=(f for f in files if f.suffix.lower() in XML),
+                only=v10_only,
+            )
+        elif v9_only:
             book_hits = source_data_forensics_v9.scan_paper(
-                books, disclosed=disclosed, xml=(f for f in files if f.suffix.lower() in XML), only=v9_only
+                books,
+                disclosed=disclosed,
+                xml=(f for f in files if f.suffix.lower() in XML),
+                only=True,
             )
         else:
             book_hits = source_data_forensics.scan_paper(books, disclosed=disclosed)
@@ -403,7 +459,7 @@ def scan(root):
         else:
             hits.extend(book_hits)
     for f in files:
-        if v8_only or v9_only:
+        if v8_only or v9_only or v10_only:
             continue
         if not v5_only and not v6_only and not v7_only and f.suffix.lower() in XML | {".pdf"}:
             hits.extend(clinical_diag_forensics.scan(f, segmentation_only=rescan))
@@ -433,9 +489,18 @@ def scan(root):
     )
 
 
+def valid_identifier(pmc):
+    return (
+        isinstance(pmc, str)
+        and len(pmc) <= 255
+        and ".." not in pmc
+        and bool(re.fullmatch(r"(?:PMC\d+|PMID\d+|DOI_[A-Za-z0-9._-]+)", pmc))
+    )
+
+
 def process(paper):
     pmc = paper["pmcid"]
-    if not re.fullmatch(r"PMC\d+", pmc):
+    if not valid_identifier(pmc):
         raise ValueError("invalid identifier")
     work_dir = Path(os.environ.get("BATCH_WORK_DIR") or Path(tempfile.gettempdir()) / "work")
     root = work_dir / pmc
@@ -448,7 +513,8 @@ def process(paper):
             and not v6_rescan_mode()
             and not v7_rescan_mode()
             and not v8_rescan_mode()
-            and not v9_rescan_mode(),
+            and not v9_rescan_mode()
+            and not v10_rescan_mode(),
         )
         extensions = [f.suffix.lower() for f in root.iterdir()]
         assets = {

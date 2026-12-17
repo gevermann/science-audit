@@ -31,11 +31,28 @@ def test_fallback(tmp_path, monkeypatch):
     monkeypatch.setattr(pkg, "s3", fails)
     monkeypatch.setattr(pkg, "ftp", fails)
     monkeypatch.setattr(pkg, "europe", success)
-    assert pkg.fetch({}) == "success"
+    assert pkg.fetch({"pmcid": "PMC123456"}) == "success"
     monkeypatch.setattr(pkg, "europe", fails)
     with pytest.raises(FetchError) as info:
-        pkg.fetch({})
+        pkg.fetch({"pmcid": "PMC123456"})
     assert "sensitive" not in str(info.value)
+
+
+def test_valid_identifier_and_v10_routing(monkeypatch):
+    assert worker.valid_identifier("PMC1234567")
+    assert worker.valid_identifier("PMID38123456")
+    assert worker.valid_identifier("DOI_10.1038_s41929-021-00606-0")
+    assert not worker.valid_identifier("../etc/passwd")
+    assert not worker.valid_identifier("DOI_10.1038_.._bad")
+    assert not worker.valid_identifier("DOI_10.1038/bad")
+    assert not worker.valid_identifier("")
+
+    for rule in worker.V10_RULES:
+        assert worker.scanner_name({"rule": rule, "module": "source_data_v10"}) == f"batch_v10/{rule}"
+    monkeypatch.setenv("BATCH_SCAN_MODE", "v10_rescan")
+    assert worker.rescan_mode() and worker.v10_rescan_mode()
+    for name in ("springer_nature", "datacite_repo", "non_pmc", "blast_radius", "A_only"):
+        assert name in worker.FILTERS
 
 
 @pytest.mark.skipif(

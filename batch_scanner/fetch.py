@@ -1,5 +1,6 @@
-"""Fetch one version of one PMC article into bounded, ephemeral storage."""
+"""Fetch one version of one article into bounded, ephemeral storage."""
 
+import html
 import os
 import re
 import shutil
@@ -8,7 +9,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, unquote, urljoin, urlparse
 
 import requests
 from defusedxml import ElementTree as ET
@@ -21,13 +22,14 @@ S3 = "https://pmc-oa-opendata.s3.amazonaws.com/"
 EU = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
 FIGURES = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 XML = {".xml", ".nxml"}
-BOOKS = {".xlsx", ".csv", ".tsv"}
-ASSETS = FIGURES | XML | BOOKS | {".pdf"}
+BOOKS = {".xlsx", ".xls", ".csv", ".tsv"}
+ASSETS = FIGURES | XML | (BOOKS - {".xls"}) | {".pdf"}
 LIMIT = 512 << 20
 PUBLISHER_BOOK_MAX_FILES = 24
 PUBLISHER_BOOK_MAX_BYTES = int(os.getenv("PUBLISHER_BOOK_MAX_BYTES", str(60 << 20)))
 ALLOWED_PUBLISHER_HOSTS = (
     "static-content.springer.com",
+    "media.springernature.com",
     "cdn.elifesciences.org",
     "journals.plos.org",
     "ndownloader.figshare.com",
@@ -37,7 +39,9 @@ ALLOWED_PUBLISHER_HOSTS = (
     "osf.io",
 )
 SPRINGER_ESM_RX = re.compile(
-    r"https://static-content\.springer\.com/esm/[^\"'\s<>]+?\.(?:xlsx|csv|tsv|zip)(?:\?[^\"'\s<>]*)?",
+    r"https://(?:static-content\.springer\.com/esm/|"
+    r"media\.springernature\.com/(?:original|full)/springer-static/)"
+    r"[^\x22'\s<>?#]+?\.(?:xlsx?|csv|tsv|zip)\b(?:\?[^\x22'\s<>]*)?",
     re.IGNORECASE,
 )
 ELIFE_BOOK_RX = re.compile(
@@ -192,6 +196,9 @@ class Package:
         self.download(EU + paper["pmcid"] + "/fullTextXML", "article.xml")
 
     def _download_bounded(self, url, name, max_bytes=PUBLISHER_BOOK_MAX_BYTES):
+        max_bytes = min(max_bytes, self.remaining)
+        if max_bytes <= 0:
+            raise ValueError("package limit")
         with self.session.get(
             url,
             stream=True,
@@ -232,7 +239,7 @@ class Package:
 
         def discover(text, pattern):
             for match in pattern.finditer(text):
-                add_url(match[0])
+                add_url(html.unescape(match[0]))
             if not text.strip():
                 return
             try:
@@ -368,11 +375,11 @@ class Package:
         urls = self._discover_publisher_book_urls(paper)
         return len(self.fetch_tables(urls, existing_names))
 
-    def fetch_tables(self, urls, existing_names=None, *, errors=None):
+    def fetch_tables(self, urls, existing_names=None, *, errors=None, strict=False):
         existing_names = set(existing_names or ())
         downloaded = []
         for idx, url in enumerate(urls):
-            if len(downloaded) >= PUBLISHER_BOOK_MAX_FILES:
+            if len(downloaded) >= PUBLISHER_BOOK_MAX_FILES or self.remaining <= 0:
                 break
             raw_name = Path(urlparse(url).path).name[-130:]
             if not raw_name or Path(raw_name).suffix.lower() not in BOOKS | {".zip"}:
@@ -388,14 +395,82 @@ class Package:
                 )
                 existing_names.add(raw_name.lower())
 
+            except FetchError:
+                raise
             except Exception as exc:  # noqa: BLE001 -- optional publisher asset
+                if strict:
+                    _raise_transient(exc)
                 if errors is not None:
                     errors.append({"url": url, "error": type(exc).__name__})
         return downloaded
 
+    def publisher_direct(self, paper):
+        """Fetch only public tables. A paper may legitimately have none."""
+        # external_repos imports Package for its bounded archive downloader.
+        from .external_repos import RepositoryClient, extract_repo_links
+
+        self.session.hooks["response"].append(_guard_response)
+        links = []
+        urls = []
+        if (paper.get("doi") or "").strip().lower().startswith("10.1038/"):
+            try:
+                urls = self._discover_publisher_book_urls(
+                    paper,
+                    include_xml=False,
+                    strict=True,
+                    on_article=lambda text: links.extend(extract_repo_links(text)),
+                )
+            except (requests.RequestException, ValueError, etree.ParserError) as exc:
+                _raise_transient(exc)
+        sources = paper.get("source_urls")
+        if isinstance(sources, list) and sources:
+            # Parse stored DOIs through the same allowlisted resolver as HTML.
+            text = " ".join(html.escape(v) for v in sources if isinstance(v, str))
+            links.extend(
+                extract_repo_links(f'<section id="data-availability">{text}</section>')
+            )
+
+        tables = self.fetch_tables(urls, strict=True)
+        if not links or len(tables) >= PUBLISHER_BOOK_MAX_FILES or self.remaining <= 0:
+            return
+        client = RepositoryClient(self.root)
+        client.package.session.hooks["response"].append(_guard_response)
+        client.count = len(tables)
+        client.package.remaining = self.remaining
+        seen = set()
+        try:
+            for link in links:
+                key = link["repo"], link["id"], link.get("version")
+                if key in seen:
+                    continue
+                if (
+                    len(seen) >= PUBLISHER_BOOK_MAX_FILES
+                    or client.count >= PUBLISHER_BOOK_MAX_FILES
+                    or client.package.remaining <= 0
+                ):
+                    break
+                seen.add(key)
+                if link["repo"] in ("dryad", "dataverse"):
+                    _fetch_public_dataset(client, link)
+                    continue
+                for result in client.fetch(link):
+                    if result.get("error") in NETWORK_ERRORS:
+                        raise FetchError("repository " + result["error"])
+        finally:
+            self.remaining = client.package.remaining
+            client.close()
+
     def fetch(self, paper, *, xml_only=False, fetch_publisher_books=True):
         errors = []
         try:
+            if paper.get("corpus_source") in (
+                "springer_nature",
+                "datacite_repo",
+                "cell_press",
+                "science_aaas",
+            ) or not re.fullmatch(r"PMC\d+", str(paper.get("pmcid", ""))):
+                self.publisher_direct(paper)
+                return "publisher_direct"
             providers = (
                 (self.s3_xml, self.europe_xml)
                 if xml_only
@@ -425,6 +500,112 @@ class Package:
 
 class FetchError(Exception):
     pass
+
+
+# RepositoryClient reports recoverable failures by exception class name.
+NETWORK_ERRORS = {
+    "Timeout",
+    "ReadTimeout",
+    "ConnectTimeout",
+    "ConnectionError",
+    "SSLError",
+    "ProxyError",
+    "RetryError",
+    "ChunkedEncodingError",
+    "ProtocolError",
+    "ReadTimeoutError",
+}
+
+
+def _raise_transient(exc):
+    status = getattr(getattr(exc, "response", None), "status_code", 0) or 0
+    if status in (408, 429) or status >= 500 or type(exc).__name__ in NETWORK_ERRORS:
+        raise FetchError("publisher_direct " + type(exc).__name__) from exc
+
+
+def _guard_response(response, **kwargs):
+    # Inspect before requests follows a redirect or RepositoryClient turns a
+    # server error into an ambiguous HTTPError result.
+    if response.status_code in (408, 429) or response.status_code >= 500:
+        response.close()
+        raise FetchError(f"publisher_direct HTTP {response.status_code}")
+    if response.is_redirect:
+        target = urlparse(urljoin(response.url, response.headers["Location"]))
+        hosts = ALLOWED_PUBLISHER_HOSTS + (
+            "nature.com",
+            "github.com",
+            "raw.githubusercontent.com",
+            "dataverse.harvard.edu",
+            "amazonaws.com",
+            "storage.googleapis.com",
+        )
+        if (
+            target.scheme != "https"
+            or target.username is not None
+            or not any(
+                target.hostname == host or (target.hostname or "").endswith("." + host)
+                for host in hosts
+            )
+        ):
+            response.close()
+            raise ValueError("untrusted repository redirect")
+
+
+def _public_dataset_files(client, link):
+    """Resolve only public file IDs on fixed hosts. Never follow a supplied URL."""
+    raw = unquote(link["url"])
+    if link["repo"] == "dryad":
+        match = re.search(r"10\.5061/dryad\.[\w.-]+", raw, re.IGNORECASE)
+        if not match:
+            return
+        base = "https://datadryad.org"
+        client._pace()
+        with client.package.session.get(
+            base + "/dataset/doi:" + match[0], timeout=20
+        ) as page:
+            page.raise_for_status()
+            tree = markup.fromstring(page.content)
+        for a in tree.xpath("//a[@href]"):
+            if re.fullmatch(r"/downloads/file_stream/\d+", a.get("href")):
+                yield a.text_content().strip(), base + a.get("href")
+    else:
+        match = re.search(r"10\.7910/dvn/[a-z0-9]+", raw, re.IGNORECASE)
+        if not match:
+            return
+        base = "https://dataverse.harvard.edu/api"
+        dataset = client._json(
+            base + "/datasets/:persistentId/?persistentId=doi:" + match[0].upper()
+        )
+        for item in dataset["data"]["latestVersion"]["files"]:
+            file = item["dataFile"]
+            if item.get("restricted") or not str(file["id"]).isdigit():
+                continue
+            name = file.get("originalFileName") or file["filename"]
+            yield name, f"{base}/access/datafile/{file['id']}?format=original"
+
+
+def _fetch_public_dataset(client, link):
+    try:
+        for name, url in _public_dataset_files(client, link):
+            if (
+                client.count >= PUBLISHER_BOOK_MAX_FILES
+                or client.package.remaining <= 0
+            ):
+                break
+            if Path(name).suffix.lower() not in BOOKS | {".zip"}:
+                continue
+            client._pace()
+            try:
+                paths = client.package.download_tables(
+                    url,
+                    f"repo-{client.count}-{Path(name).name[-120:]}",
+                    PUBLISHER_BOOK_MAX_FILES - client.count,
+                )
+                client.count += len(paths)
+            except (requests.RequestException, ValueError, zipfile.BadZipFile) as exc:
+                _raise_transient(exc)
+    except (requests.RequestException, ValueError, KeyError, etree.ParserError) as exc:
+        _raise_transient(exc)
 
 
 def fetch_publisher_assets_by_doi(doi, root):

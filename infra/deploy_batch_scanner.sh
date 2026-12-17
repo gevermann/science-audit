@@ -21,7 +21,7 @@ corpus_bucket="${GCS_CORPUS_BUCKET:?Set GCS_CORPUS_BUCKET (e.g. your-science-aud
 corpus_bucket="${corpus_bucket#gs://}"
 region="${GCP_REGION:-us-central1}"
 job="${BATCH_SCANNER_JOB:-science-audit-batch-scanner}"
-image="$region-docker.pkg.dev/$project/cloud-run-source-deploy/$job:v8-$(date -u +%Y%m%d%H%M%S)"
+image="$region-docker.pkg.dev/$project/cloud-run-source-deploy/$job:v10-$(date -u +%Y%m%d%H%M%S)"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 # Only send scanner sources. In particular exclude .env, corpora and receipts.
