@@ -392,6 +392,7 @@ def test_conflicting_total(tmp_path):
 
 def test_default_full_scan(tmp_path, monkeypatch):
     monkeypatch.delenv("BATCH_FAST_CLINICAL_ONLY", raising=False)
+    (tmp_path / "article.xml").write_text("<article/>")
     calls = []
     monkeypatch.setattr(worker, "rust", lambda _, fast: calls.append(fast) or [])
     for engine in (

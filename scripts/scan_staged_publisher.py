@@ -1,0 +1,66 @@
+"""Check staged publisher tables without contacting publishers."""
+import argparse
+import multiprocessing
+import os
+import sys
+import tempfile
+import time
+import uuid
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+for entry in (str(ROOT / "python"), str(ROOT)):
+    if entry not in sys.path:
+        sys.path.insert(0, entry)
+from batch_scanner import worker
+from batch_scanner.fetch import FetchError
+from batch_scanner.staged import load_bundle
+from scripts.audit_db import connect, get_env
+
+
+def check(paper):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        load_bundle(paper, root)
+        return worker.scan(root)
+
+
+def run(db, pool, workers, watch):
+    job = str(uuid.uuid4())
+    while True:
+        batch = worker.claim(db, job, workers, "staged_offline")
+        if not batch:
+            if not watch:
+                return
+            time.sleep(15)
+            continue
+        tasks = [(paper, pool.submit(check, paper)) for paper in batch]
+        for paper, task in tasks:
+            try:
+                hits, error = task.result(), None
+            except Exception as exc:
+                detail = f" {exc}" if isinstance(exc, FetchError) else ""
+                hits, error = [], f"staged check: {type(exc).__name__}{detail}"
+            state, ids = worker.finish(db, paper, hits, error)
+            print(paper["pmcid"], state, ids, error or "", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--watch", action="store_true")
+    args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("--workers must be >= 1")
+    if worker.fast_mode():
+        parser.error("staged checking requires normal scan mode")
+    if get_env("GCP_PROJECT"):
+        os.environ["GCP_PROJECT"] = get_env("GCP_PROJECT")
+    with ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context("spawn")) as pool, connect() as db:
+        db.autocommit = True
+        run(db, pool, args.workers, args.watch)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,121 @@
+"""Publish the manifest last, and check only its verified tables."""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import urlparse
+
+from .fetch import BOOKS, FetchError, PUBLISHER_BOOK_MAX_FILES
+
+
+@lru_cache
+def bucket(name):
+    from google.auth.exceptions import DefaultCredentialsError
+    from google.cloud import storage
+    from google.oauth2.credentials import Credentials
+
+    project = os.getenv("GCP_PROJECT")
+    try:
+        client = storage.Client(project=project)
+    except DefaultCredentialsError:
+        if not project:
+            try:
+                project = subprocess.check_output(
+                    ["gcloud", "config", "get-value", "project"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                ).strip()
+            except (OSError, subprocess.CalledProcessError):
+                project = ""
+        if not project or project == "(unset)":
+            raise
+
+        def refresh(request, scopes):
+            token = subprocess.check_output(["gcloud", "auth", "print-access-token"], text=True)
+            return token.strip(), datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=45)
+
+        client = storage.Client(project=project, credentials=Credentials(None, refresh_handler=refresh))
+    return client.bucket(name)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def publish(root, pmcid, urls, local_dir, bucket_name):
+    files = sorted(p for p in root.iterdir() if p.suffix.lower() in BOOKS)
+    if any(not path.stat().st_size for path in files):
+        raise FetchError("empty table")
+    signals = dict(staged_at=datetime.now(timezone.utc).isoformat(),
+                   staged_files=len(files), staged_urls=urls)
+    if not files:
+        return signals
+    manifest = root / "manifest.json"
+    manifest.write_text(json.dumps(dict(pmcid=pmcid, **signals,
+                                        sha256={p.name: digest(p) for p in files})))
+    if bucket_name:
+        prefix = f"staged_publisher/{pmcid}/"
+        target = bucket(bucket_name)
+        for path in [*files, manifest]:
+            target.blob(prefix + path.name).upload_from_filename(str(path))
+        signals["staged_gcs_prefix"] = f"gs://{bucket_name}/{prefix}"
+    if local_dir:
+        target = local_dir / pmcid
+        if target.exists():
+            shutil.rmtree(target)
+        target.mkdir(parents=True)
+        for path in [*files, manifest]:
+            path.replace(target / path.name)
+        signals["staged_local_dir"] = str(target.resolve())
+    return signals
+
+
+def load_bundle(paper, root, *, local=True):
+    signals = paper.get("impact_signals") or {}
+    directory = signals.get("staged_local_dir")
+    if local and directory and (Path(directory) / "manifest.json").is_file():
+        def copy(name):
+            try:
+                shutil.copyfile(Path(directory) / name, root / name)
+            except OSError as exc:
+                raise FetchError("staged file unavailable") from exc
+    else:
+        prefix = urlparse(signals.get("staged_gcs_prefix", ""))
+        if prefix.scheme != "gs" or not prefix.netloc:
+            raise FetchError("staged bundle unavailable")
+        prefix_path = prefix.path.lstrip("/")
+        if prefix_path and not prefix_path.endswith("/"):
+            prefix_path += "/"
+        source = bucket(prefix.netloc)
+
+        def copy(name):
+            try:
+                source.blob(prefix_path + name).download_to_filename(str(root / name))
+            except Exception as exc:
+                raise FetchError("staged file unavailable") from exc
+
+    copy("manifest.json")
+    manifest_path = root / "manifest.json"
+    try:
+        manifest = json.loads(manifest_path.read_bytes())
+    except (ValueError, OSError) as exc:
+        raise FetchError("invalid staged manifest") from exc
+    finally:
+        manifest_path.unlink(missing_ok=True)
+    files = manifest.get("sha256") if isinstance(manifest, dict) else None
+    if (not isinstance(files, dict)
+            or manifest.get("pmcid") != paper["pmcid"]
+            or len(files) != signals.get("staged_files")
+            or not 0 < len(files) <= PUBLISHER_BOOK_MAX_FILES):
+        raise FetchError("invalid staged manifest")
+    for name, checksum in files.items():
+        if not isinstance(name, str) or Path(name).name != name or Path(name).suffix.lower() not in BOOKS:
+            raise FetchError("invalid staged filename")
+        copy(name)
+        if digest(root / name) != checksum:
+            raise FetchError("staged checksum mismatch")

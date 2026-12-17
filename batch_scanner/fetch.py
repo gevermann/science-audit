@@ -19,6 +19,8 @@ from lxml import html as markup
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from .pacing import FetchError, HostPacer, PublisherAdapter
+
 S3 = "https://pmc-oa-opendata.s3.amazonaws.com/"
 EU = "https://www.ebi.ac.uk/europepmc/webservices/rest/"
 FIGURES = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
@@ -74,6 +76,7 @@ class Package:
     def __init__(self, root):
         self.root = root
         self.remaining = LIMIT
+        self.staged_urls = None
         self.lock = Lock()
         self.session = requests.Session()
         paced = float(os.getenv("PUBLISHER_MIN_INTERVAL_SEC", "0") or 0) > 0
@@ -306,7 +309,8 @@ class Package:
 
         if article_url:
             try:
-                _pace_publisher()
+                if not isinstance(self.session.get_adapter(article_url), PublisherAdapter):
+                    _pace_publisher()
                 r = self.session.get(
                     article_url,
                     timeout=(5, 12),
@@ -333,6 +337,8 @@ class Package:
             return []
         target = self.root / name
         self._download_bounded(url, name)
+        if self.staged_urls is not None:
+            self.staged_urls.append(url)
         if target.suffix.lower() != ".zip":
             return [target]
         tables = []
@@ -423,12 +429,23 @@ class Package:
                     errors.append({"url": url, "error": type(exc).__name__})
         return downloaded
 
-    def publisher_direct(self, paper):
+    def publisher_direct(self, paper, *, pacer=None):
         """Fetch only public tables. A paper may legitimately have none."""
         # external_repos imports Package for its bounded archive downloader.
         from .external_repos import RepositoryClient, extract_repo_links
 
-        self.session.hooks["response"].append(_guard_response)
+        staging = pacer is not None
+        if pacer is None:
+            minimum = float(os.getenv("PUBLISHER_MIN_INTERVAL_SEC") or 0) or 2.5
+            pacer = HostPacer(minimum, max(30, minimum))
+
+        def configure(package):
+            package.session.mount("https://", PublisherAdapter(pacer, staging=staging))
+            package.session.hooks["response"].append(_guard_response)
+            package.staged_urls = self.staged_urls
+
+        self.staged_urls = []
+        configure(self)
         links = []
         urls = []
         if (paper.get("doi") or "").strip().lower().startswith("10.1038/"):
@@ -440,6 +457,8 @@ class Package:
                     on_article=lambda text: links.extend(extract_repo_links(text)),
                 )
             except (requests.RequestException, ValueError, etree.ParserError) as exc:
+                if staging:
+                    raise FetchError(f"publisher_direct {type(exc).__name__}") from exc
                 _raise_transient(exc)
         sources = paper.get("source_urls")
         if isinstance(sources, list) and sources:
@@ -449,11 +468,16 @@ class Package:
                 extract_repo_links(f'<section id="data-availability">{text}</section>')
             )
 
-        tables = self.fetch_tables(urls, strict=True)
+        if staging and not links and not (paper.get("doi") or "").strip().lower().startswith("10.1038/"):
+            raise FetchError("no supported publisher or repository")
+        errors = []
+        tables = self.fetch_tables(urls, strict=True, errors=errors)
+        if staging and errors:
+            raise FetchError("incomplete publisher download")
         if not links or len(tables) >= PUBLISHER_BOOK_MAX_FILES or self.remaining <= 0:
             return
         client = RepositoryClient(self.root)
-        client.package.session.hooks["response"].append(_guard_response)
+        configure(client.package)
         client.count = len(tables)
         client.package.remaining = self.remaining
         seen = set()
@@ -470,10 +494,10 @@ class Package:
                     break
                 seen.add(key)
                 if link["repo"] in ("dryad", "dataverse"):
-                    _fetch_public_dataset(client, link)
+                    _fetch_public_dataset(client, link, staging=staging)
                     continue
                 for result in client.fetch(link):
-                    if result.get("error") in NETWORK_ERRORS:
+                    if result.get("error") in NETWORK_ERRORS or (staging and result.get("error")):
                         raise FetchError("repository " + result["error"])
         finally:
             self.remaining = client.package.remaining
@@ -482,6 +506,10 @@ class Package:
     def fetch(self, paper, *, xml_only=False, fetch_publisher_books=True):
         errors = []
         try:
+            if (paper.get("impact_signals") or {}).get("staged_gcs_prefix"):
+                from .staged import load_bundle
+                load_bundle(paper, self.root, local=False)
+                return "gcs_staged"
             if paper.get("corpus_source") in (
                 "springer_nature",
                 "datacite_repo",
@@ -515,10 +543,6 @@ class Package:
             raise FetchError(",".join(errors))
         finally:
             self.session.close()
-
-
-class FetchError(Exception):
-    pass
 
 
 # RepositoryClient reports recoverable failures by exception class name.
@@ -608,7 +632,7 @@ def _public_dataset_files(client, link):
             yield name, f"{base}/access/datafile/{file['id']}?format=original"
 
 
-def _fetch_public_dataset(client, link):
+def _fetch_public_dataset(client, link, *, staging=False):
     try:
         for name, url in _public_dataset_files(client, link):
             if (
@@ -627,8 +651,12 @@ def _fetch_public_dataset(client, link):
                 )
                 client.count += len(paths)
             except (requests.RequestException, ValueError, zipfile.BadZipFile) as exc:
+                if staging:
+                    raise FetchError(f"dataset {type(exc).__name__}") from exc
                 _raise_transient(exc)
     except (requests.RequestException, ValueError, KeyError, etree.ParserError) as exc:
+        if staging:
+            raise FetchError(f"dataset {type(exc).__name__}") from exc
         _raise_transient(exc)
 
 

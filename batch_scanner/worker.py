@@ -33,6 +33,7 @@ from .detectors import (
     xml_forensics_v7,
 )
 from .fetch import BOOKS, FIGURES, XML, FetchError, Package
+from .pacing import RateLimited
 from .review import captions, leads
 
 V4_CLINICAL = {"iou_exceeds_dice", "f1_exceeds_harmonic_bound"}
@@ -52,6 +53,9 @@ V7_RULES = xml_forensics_v7.V7_RULES | source_data_forensics.V7_RULES
 V10_RULES = source_data_forensics_v10.V10_RULES
 FILTERS = {
     "all": "TRUE",
+    "pmc_oa": "corpus_source='pmc_oa'",
+    "staged_publisher": "(impact_signals ? 'staged_gcs_prefix') AND COALESCE((impact_signals->>'staged_files')::int, 0) > 0",
+    "staged_offline": "(impact_signals ? 'staged_at') AND COALESCE((impact_signals->>'staged_files')::int, 0) > 0",
     "S_only": "predicted_grade='S'",
     "A_only": "predicted_grade='A'",
     "B_only": "predicted_grade='B'",
@@ -568,6 +572,16 @@ def main():
             hits = []
             try:
                 hits, provider, assets = process(paper)
+            except RateLimited as exc:
+                with connect() as db:
+                    if "lease" not in paper:
+                        db.execute("""UPDATE grade_s_candidates SET scan_status='pending',
+                            batch_job_id=NULL,claimed_at=NULL,error_message=NULL,updated_at=now()
+                            WHERE pmcid=%s AND scan_status='claimed' AND batch_job_id=%s AND claimed_at=%s""",
+                            (paper["pmcid"], paper["batch_job_id"], paper["claimed_at"]))
+                log(pmcid=paper["pmcid"], deferred=str(exc))
+                count += 1
+                continue
             except Exception as exc:  # noqa: BLE001 -- isolate malformed public inputs
                 failed += 1
                 import traceback
