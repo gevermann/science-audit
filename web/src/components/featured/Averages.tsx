@@ -28,6 +28,14 @@ export const averagesCatalog: Record<number, string> = {
 
 // Each example is from the finding's original source workbook. The entire
 // panel's result is stated separately from the selected row's comparison.
+type Partition = {
+  label: string
+  total: number
+  segments: { label: string; count: number; color: string }[]
+  // Optional ordered per-slot mapping [segmentIndex, shortBadge?]; defaults to contiguous segments.
+  slots?: [segment: number, badge?: string][]
+}
+
 type Midpoint = {
   title: string
   source: string
@@ -37,23 +45,44 @@ type Midpoint = {
   errorBar?: string
   note?: string
   groups: [label: string, matches: number, total: number][]
+  partition?: Partition
   layout?: 'grid'
   // Third value is √(a × b): halfway between the inputs on a log scale.
   formula?: 'geometric'
   result: string
 }
 
+const orange = '#cb3916'
+const teal = '#007267'
+const amber = '#b76b00'
+const muted = '#645b69'
+const mono = 'IBM Plex Mono, monospace'
+const rule = '#d4cdbc'
+
 const midpoints: Record<number, Midpoint> = {
   // DOI_10.1038_s41560-020-0666-x, 41560_2020_666_MOESM4_ESM.xlsx, sheet
   // Acetone (Supplementary Fig. 19), Cu/C-6 AA6:AC13, example AA11:AC11.
-  // AB-AA = +1.2, +1.4, +1.0, +0.9, -1.8 and +1.2 at rows 6, 8, 9, 10, 12 and 13;
-  // AC11 = (AA11 + AB11) / 2 and AC7 = (AA7 + AB7) / 2 - 1.0.
+  // Ordered by potential (-0.5 V to -1.2 V, rows 6 to 13):
+  // R6 +1.2, R7 mid-1.0, R8 +1.2, R9 +1.4, R10 -1.8, R11 mid, R12 +1.0, R13 +0.9.
   9008: {
     title: 'Acetone FE · Cu/C-6', source: 'Supp. Fig. 19 · −1.0 V',
     inputs: ['5.83137', '9.78377'], cells: ['AA11', 'AB11', 'AC11'], value: '7.80757',
     note: 'Trial 3 = mean of trials 1 and 2',
-    groups: [['Offset n × 0.1', 6, 8], ['Exact midpoint', 1, 8], ['Midpoint − 1.0', 1, 8]],
-    result: 'All 8 Cu/C-6 potentials are linked',
+    groups: [],
+    partition: {
+      label: 'All 8 Cu/C-6 potentials (−0.5 to −1.2 V)',
+      total: 8,
+      segments: [
+        { label: '0.1-step offset', count: 6, color: teal },
+        { label: 'Midpoint', count: 1, color: orange },
+        { label: 'Mid − 1.0', count: 1, color: amber },
+      ],
+      slots: [
+        [0, '+1.2'], [2, 'm−1'], [0, '+1.2'], [0, '+1.4'],
+        [0, '−1.8'], [1, 'mid'], [0, '+1.0'], [0, '+0.9'],
+      ],
+    },
+    result: '8 of 8 Cu/C-6 potentials are algebraically linked',
   },
   // PMID29743679, 41586_2018_110_MOESM13_ESM.xlsx. ED Figure 5i2 F7:H14
   // (Tie2-cre;Notch1fl/fl, example Anf F7:H7): H = √(F × G) within 2.3e-15
@@ -132,8 +161,16 @@ const midpoints: Record<number, Midpoint> = {
   3267: {
     title: 'TNF-α · ng/mL', source: 'Supp. Fig. 5a',
     inputs: ['0.10412', '0.16230'], cells: ['L5', 'L6', 'L7'], value: '0.13321',
-    groups: [['Exact', 9, 16], ['Within 0.00001', 16, 16]],
-    result: 'All 16 groups match within 0.00001',
+    groups: [],
+    partition: {
+      label: 'All 16 replicate sets',
+      total: 16,
+      segments: [
+        { label: 'Exact midpoint', count: 9, color: teal },
+        { label: 'Within 0.00001', count: 7, color: '#2f9e8f' },
+      ],
+    },
+    result: '16 of 16 groups match within 0.00001',
   },
   // PMC11286534, Fig S10a S3:U502.
   3462: {
@@ -173,12 +210,6 @@ const midpoints: Record<number, Midpoint> = {
     result: '35 of 36 sets within 1 part per million',
   },
 }
-
-const orange = '#cb3916'
-const teal = '#007267'
-const muted = '#645b69'
-const mono = 'IBM Plex Mono, monospace'
-const rule = '#d4cdbc'
 
 function ease(p: number, start: number, duration: number) {
   const t = Math.min(1, Math.max(0, (p - start) / duration))
@@ -235,12 +266,69 @@ function Groups({ groups, layout, scan, count }: {
   )
 }
 
+function PartitionBar({ partition, scan }: { partition: Partition; scan: number }) {
+  const { label, total, segments, slots } = partition
+  const ordered: [number, string | undefined][] = slots
+    ? slots.map(([seg, badge]) => [seg, badge])
+    : [
+        ...segments.flatMap((seg, segIdx) => Array.from({ length: seg.count }, (): [number, undefined] => [segIdx, undefined])),
+        ...Array.from({ length: Math.max(0, total - segments.reduce((s, x) => s + x.count, 0)) }, (): [number, undefined] => [-1, undefined]),
+      ]
+  const matchedTotal = ordered.filter(([seg]) => seg >= 0).length
+  const checkedCount = Math.floor(scan * total)
+  const matchedSoFar = ordered.slice(0, checkedCount).filter(([seg]) => seg >= 0).length
+  const barWidth = 324
+  const gap = total <= 10 ? 4 : 2.5
+  const cellWidth = (barWidth - gap * (total - 1)) / total
+  const legendOffsets = segments.reduce<number[]>((acc, _, i) => {
+    if (i === 0) return [0]
+    const prev = segments[i - 1]
+    const prevWidth = 24 + (`${prev.label} (${prev.count})`).length * 6.2
+    return [...acc, acc[i - 1] + prevWidth]
+  }, [])
+  return (
+    <g textAnchor="start">
+      <text x="18" y="134" fontSize="12.5" fill={muted}>{label}</text>
+      <text x="342" y="134" textAnchor="end" fontFamily={mono} fontSize="13.5" fontWeight="650"
+        fill={matchedSoFar ? teal : muted}>
+        {scan > 0 ? matchedSoFar : '–'} / {total}
+      </text>
+      <g transform="translate(18 143)">
+        {ordered.map(([segIdx, badge], i) => {
+          const x = i * (cellWidth + gap)
+          const active = i < checkedCount && segIdx >= 0
+          const color = active ? segments[segIdx].color : '#e3dfd6'
+          return (
+            <g key={i}>
+              <rect x={x} y="0" width={cellWidth} height="24" rx="2.5" fill={color} />
+              {badge && active && (
+                <text x={x + cellWidth / 2} y="15.5" textAnchor="middle"
+                  fontFamily={mono} fontSize="10.5" fontWeight="600" fill="#fffcf4">
+                  {badge}
+                </text>
+              )}
+            </g>
+          )
+        })}
+      </g>
+      <g transform="translate(18 184)" fontSize="11.5" fill={muted}>
+        {segments.map((seg, i) => (
+          <g key={seg.label} transform={`translate(${legendOffsets[i]} 0)`} opacity={matchedSoFar === matchedTotal || scan > 0 ? 1 : 0.7}>
+            <rect y="-8.5" width="8.5" height="8.5" rx="1.5" fill={seg.color} />
+            <text x="13" y="0">{seg.label} ({seg.count})</text>
+          </g>
+        ))}
+      </g>
+    </g>
+  )
+}
+
 function MidpointScene({ item, progress }: { item: Midpoint; progress: number }) {
-  const { title, source, cells, inputs, value, groups, result } = item
+  const { title, source, cells, inputs, value, groups, partition, result } = item
   const travel = ease(progress, 0.06, 0.23)
   const reveal = ease(progress, 0.27, 0.1)
   const scan = ease(progress, 0.36, 0.54)
-  const total = groups.reduce((sum, [, , n]) => sum + n, 0)
+  const total = partition ? partition.total : groups.reduce((sum, [, , n]) => sum + n, 0)
   const count = Math.floor(scan * total)
   return (
     <g>
@@ -267,7 +355,9 @@ function MidpointScene({ item, progress }: { item: Midpoint; progress: number })
         <text x="180" y="73" fontSize="15" fontWeight="600" fill={teal} fontFamily={mono}>{reveal ? value : '?'}</text>
         <circle cx="180" cy="88" r={5 * reveal} fill={teal} />
         {item.note && <text x="180" y="108" fontSize="13" fill={muted}>{item.note}</text>}
-        <Groups groups={groups} layout={item.layout} scan={scan} count={count} />
+        {partition
+          ? <PartitionBar partition={partition} scan={scan} />
+          : <Groups groups={groups} layout={item.layout} scan={scan} count={count} />}
       </g>
       <text x="18" y="224" fill={teal} fontSize="14" fontWeight="600">
         {item.layout === 'grid' ? (
@@ -548,7 +638,11 @@ export function Averages({ id, progress }: { id: number; progress: number }) {
         midpoint.title, midpoint.source,
         `${midpoint.inputs.join(' and ')} ${midpoint.formula === 'geometric' ? 'have geometric mean' : 'average to'} ${midpoint.value}, matching ${midpoint.cells[2]}`,
         midpoint.note,
-        ...midpoint.groups.map(([name, matching, n]) => `${name} ${matching} of ${n}`),
+        ...(midpoint.partition
+          ? [
+              `${midpoint.partition.label}: ${midpoint.partition.segments.map(s => `${s.label} ${s.count}`).join(', ')} of ${midpoint.partition.total}`,
+            ]
+          : midpoint.groups.map(([name, matching, n]) => `${name} ${matching} of ${n}`)),
         midpoint.result,
       ].filter(Boolean).join('. ') + '.'
     : copied
