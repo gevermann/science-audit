@@ -1,9 +1,12 @@
-"""Run a single publisher downloader, separately from any direct-fetch workers."""
+"""Run the publisher source-data downloader with per-host pacing and optional concurrency."""
 import argparse
 import json
 import os
+import signal
 import sys
 import tempfile
+import threading
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as wait_futures
 from pathlib import Path
 
 from psycopg.types.json import Jsonb
@@ -15,7 +18,7 @@ for entry in (str(ROOT / "python"), str(ROOT)):
 from batch_scanner import worker
 from batch_scanner.fetch import FetchError, Package
 from batch_scanner.pacing import HostPacer, RateLimited
-from batch_scanner.staged import publish
+from batch_scanner.staged import doi_prefix_sql, matches_doi_prefixes, parse_doi_prefixes, publish
 from scripts.audit_db import connect, get_env
 
 CORPORA = {key: worker.FILTERS[key] for key in (
@@ -35,61 +38,188 @@ def stage(paper, pacer, local_dir, bucket_name):
         return publish(root, pmcid, package.staged_urls, local_dir, bucket_name)
 
 
-def run(db, args, pacer):
+def _install_signal_handlers(stop_event):
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+    previous = {}
+
+    def handle(signum, _frame):
+        if stop_event.is_set():
+            prev = previous.get(signum)
+            if callable(prev):
+                prev(signum, _frame)
+            elif signum == signal.SIGINT:
+                raise KeyboardInterrupt
+            else:
+                raise SystemExit(128 + signum)
+        stop_event.set()
+        print(json.dumps({"signal": signal.Signals(signum).name, "status": "draining"}), flush=True)
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        previous[sig] = signal.getsignal(sig)
+        signal.signal(sig, handle)
+    return previous
+
+
+def _restore_signal_handlers(previous):
+    for sig, handler in previous.items():
+        signal.signal(sig, handler)
+
+
+def _fetch_candidates(db, corpus, doi_clause, doi_params, excluded, count):
+    where = (
+        f"{corpus} AND scan_status='pending' AND NOT (impact_signals ? 'staged_at') "
+        "AND NOT (pmcid = ANY(%s::text[]))"
+    )
+    params = [list(excluded)]
+    if doi_clause:
+        where += f" AND {doi_clause}"
+        params.extend(doi_params)
+    order = (
+        f"ORDER BY {worker.FILTERS['blast_radius_springer']} DESC, "
+        "(predicted_grade='S') DESC NULLS LAST,priority_score DESC,citations DESC,pmcid"
+    )
+    if count == 1:
+        row = db.execute(
+            f"SELECT pmcid,doi,source_urls FROM grade_s_candidates WHERE {where} {order} LIMIT 1",
+            tuple(params),
+        ).fetchone()
+        return [row] if row else []
+    params.append(count)
+    return db.execute(
+        f"SELECT pmcid,doi,source_urls FROM grade_s_candidates WHERE {where} {order} LIMIT %s",
+        tuple(params),
+    ).fetchall()
+
+
+def _record_staged(db, pmcid, signals):
+    count = signals["staged_files"]
+    result = db.execute("""UPDATE grade_s_candidates SET impact_signals=impact_signals || %s,
+        scan_status=CASE WHEN %s THEN 'scanned_clean' ELSE scan_status END,
+        scanned_at=CASE WHEN %s THEN now() ELSE scanned_at END, updated_at=now()
+        WHERE pmcid=%s AND scan_status='pending' AND NOT (impact_signals ? 'staged_at')""",
+        (Jsonb(signals), count == 0, count == 0, pmcid))
+    if result.rowcount != 1:
+        raise RuntimeError("candidate claimed concurrently")
+    return count
+
+
+def run(db, args, pacer, *, stop_event=None):
     corpus = CORPORA[args.corpus]
+    concurrency = max(1, int(getattr(args, "concurrency", 1) or 1))
+    doi_prefixes = parse_doi_prefixes(getattr(args, "doi_prefix", None))
+    doi_clause, doi_params = doi_prefix_sql(doi_prefixes)
     if not db.execute("SELECT pg_try_advisory_lock(99002) AS locked").fetchone()["locked"]:
         raise SystemExit("publisher downloader already running")
     if args.reset_429:
+        reset_where = f"{corpus} AND scan_status='failed' AND error_message LIKE %s"
+        reset_params = ["%HTTP 429%"]
+        if doi_clause:
+            reset_where += f" AND {doi_clause}"
+            reset_params.extend(doi_params)
         result = db.execute(f"""UPDATE grade_s_candidates SET scan_status='pending',
             error_message=NULL,claimed_at=NULL,batch_job_id=NULL,updated_at=now()
-            WHERE {corpus} AND scan_status='failed' AND error_message LIKE %s""",
-            ("%HTTP 429%",))
+            WHERE {reset_where}""",
+            tuple(reset_params))
         print("requeued", result.rowcount, flush=True)
+    if stop_event is None:
+        stop_event = threading.Event()
+    previous_handlers = _install_signal_handlers(stop_event)
     deferred = []
     staged = files = empty = 0
-    while args.limit is None or staged + len(deferred) < args.limit:
-        paper = db.execute(f"""SELECT pmcid,doi,source_urls FROM grade_s_candidates
-            WHERE {corpus} AND scan_status='pending' AND NOT (impact_signals ? 'staged_at')
-            AND NOT (pmcid = ANY(%s::text[]))
-            ORDER BY {worker.FILTERS['blast_radius_springer']} DESC,
-                (predicted_grade='S') DESC NULLS LAST,priority_score DESC,citations DESC,pmcid
-            LIMIT 1""", (deferred,)).fetchone()
-        if not paper:
-            break
-        try:
-            signals = stage(paper, pacer, args.local_dir, args.gcs_bucket)
-        except RateLimited as exc:
-            print(paper["pmcid"], "pending", str(exc), flush=True)
-            deferred.append(paper["pmcid"])
-            break
-        except FetchError as exc:
-            deferred.append(paper["pmcid"])
-            print(paper["pmcid"], "pending", str(exc), flush=True)
-            continue
-        count = signals["staged_files"]
-        result = db.execute("""UPDATE grade_s_candidates SET impact_signals=impact_signals || %s,
-            scan_status=CASE WHEN %s THEN 'scanned_clean' ELSE scan_status END,
-            scanned_at=CASE WHEN %s THEN now() ELSE scanned_at END, updated_at=now()
-            WHERE pmcid=%s AND scan_status='pending' AND NOT (impact_signals ? 'staged_at')""",
-            (Jsonb(signals), count == 0, count == 0, paper["pmcid"]))
-        if result.rowcount != 1:
-            raise RuntimeError("candidate claimed concurrently")
-        staged += 1
-        files += count
-        empty += count == 0
-        if staged % 10 == 0:
-            report(pacer, staged, files, empty, deferred)
-    report(pacer, staged, files, empty, deferred)
+    try:
+        if concurrency == 1:
+            while not stop_event.is_set() and (args.limit is None or staged + len(deferred) < args.limit):
+                rows = _fetch_candidates(db, corpus, doi_clause, doi_params, deferred, 1)
+                if not rows:
+                    break
+                paper = rows[0]
+                if doi_prefixes and not matches_doi_prefixes(paper, doi_prefixes):
+                    deferred.append(paper["pmcid"])
+                    continue
+                try:
+                    signals = stage(paper, pacer, args.local_dir, args.gcs_bucket)
+                except RateLimited as exc:
+                    print(paper["pmcid"], "pending", str(exc), flush=True)
+                    deferred.append(paper["pmcid"])
+                    break
+                except FetchError as exc:
+                    deferred.append(paper["pmcid"])
+                    print(paper["pmcid"], "pending", str(exc), flush=True)
+                    continue
+                count = _record_staged(db, paper["pmcid"], signals)
+                staged += 1
+                files += count
+                empty += count == 0
+                if staged % 10 == 0:
+                    report(pacer, staged, files, empty, deferred)
+        else:
+            in_flight = {}
+            rate_limited = False
+            exhausted = False
+            with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                try:
+                    while True:
+                        if not stop_event.is_set() and not rate_limited and not exhausted:
+                            slots = concurrency - len(in_flight)
+                            if args.limit is not None:
+                                remaining = args.limit - (staged + len(deferred) + len(in_flight))
+                                slots = min(slots, remaining)
+                            if slots > 0:
+                                excluded = deferred + [p["pmcid"] for p in in_flight.values()]
+                                rows = _fetch_candidates(db, corpus, doi_clause, doi_params, excluded, slots)
+                                if len(rows) < slots:
+                                    exhausted = True
+                                for paper in rows:
+                                    if doi_prefixes and not matches_doi_prefixes(paper, doi_prefixes):
+                                        deferred.append(paper["pmcid"])
+                                        continue
+                                    fut = pool.submit(stage, paper, pacer, args.local_dir, args.gcs_bucket)
+                                    in_flight[fut] = paper
+                        if not in_flight:
+                            break
+                        done, _ = wait_futures(in_flight, timeout=0.5, return_when=FIRST_COMPLETED)
+                        for fut in done:
+                            paper = in_flight.pop(fut)
+                            try:
+                                signals = fut.result()
+                            except RateLimited as exc:
+                                print(paper["pmcid"], "pending", str(exc), flush=True)
+                                deferred.append(paper["pmcid"])
+                                rate_limited = True
+                                continue
+                            except FetchError as exc:
+                                deferred.append(paper["pmcid"])
+                                print(paper["pmcid"], "pending", str(exc), flush=True)
+                                continue
+                            count = _record_staged(db, paper["pmcid"], signals)
+                            staged += 1
+                            files += count
+                            empty += count == 0
+                            if staged % 10 == 0:
+                                report(pacer, staged, files, empty, deferred)
+                except BaseException:
+                    for fut in in_flight:
+                        fut.cancel()
+                    raise
+        report(pacer, staged, files, empty, deferred)
+    finally:
+        _restore_signal_handlers(previous_handlers)
 
 
 def report(pacer, staged, files, empty, deferred):
+    throttles, intervals = pacer.snapshot()
     print(json.dumps(dict(staged=staged, files=files, zero_files=empty, pending=len(deferred),
-        http_429=pacer.throttles, intervals={h: round(s.interval, 3) for h,s in pacer.hosts.items()})), flush=True)
+        http_429=throttles, intervals=intervals)), flush=True)
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--corpus", choices=CORPORA, default="springer_all")
+    parser.add_argument("--doi-prefix", action="append", default=[],
+                        help="Filter candidates by DOI prefix (repeatable or comma-separated, e.g. 10.1038/)")
+    parser.add_argument("--concurrency", type=int, default=1,
+                        help="Number of concurrent papers to stage while keeping strict per-host pacing")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--min-interval", type=float, default=2.5)
     parser.add_argument("--max-interval", type=float, default=30)
@@ -97,11 +227,18 @@ def main():
     parser.add_argument("--gcs-bucket", default=get_env("GCS_CORPUS_BUCKET"))
     parser.add_argument("--no-gcs", action="store_true")
     parser.add_argument("--reset-429", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.concurrency < 1:
+        parser.error("--concurrency must be >= 1")
     if args.no_gcs:
         args.gcs_bucket = None
     if not args.gcs_bucket and not args.local_dir:
         parser.error("provide --gcs-bucket (or GCS_CORPUS_BUCKET) or --local-dir")
+    return args
+
+
+def main():
+    args = parse_args()
     if args.local_dir:
         args.local_dir.mkdir(parents=True, exist_ok=True)
     if get_env("GCP_PROJECT"):

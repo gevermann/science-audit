@@ -2,8 +2,10 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
+import threading
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -11,9 +13,65 @@ from urllib.parse import urlparse
 
 from .fetch import BOOKS, FetchError, PUBLISHER_BOOK_MAX_FILES
 
+_BUCKET_LOCK = threading.Lock()
+_TOKEN_LOCK = threading.Lock()
+
+
+def parse_doi_prefixes(values) -> tuple[str, ...]:
+    """Normalize repeatable or comma-separated DOI prefix filters."""
+    if not values:
+        return ()
+    if isinstance(values, str):
+        values = [values]
+    prefixes = []
+    for raw in values:
+        for part in str(raw).split(","):
+            prefix = part.strip().lower()
+            if not prefix:
+                continue
+            if re.fullmatch(r"10\.\d+", prefix):
+                prefix += "/"
+            if prefix not in prefixes:
+                prefixes.append(prefix)
+    return tuple(prefixes)
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _pmcid_doi_prefix(prefix: str) -> str:
+    return "doi_" + re.sub(r"[^a-z0-9._-]+", "_", prefix.lower())
+
+
+def doi_prefix_sql(values) -> tuple[str, tuple[str, ...]]:
+    """Build parameterized SQL predicate matching doi or DOI_* pmcid prefixes."""
+    prefixes = parse_doi_prefixes(values)
+    if not prefixes:
+        return "", ()
+    clauses = []
+    params = []
+    for prefix in prefixes:
+        clauses.append(
+            "(lower(COALESCE(doi, '')) LIKE %s ESCAPE '\\' OR lower(pmcid) LIKE %s ESCAPE '\\')"
+        )
+        params.append(_escape_like(prefix) + "%")
+        params.append(_escape_like(_pmcid_doi_prefix(prefix)) + "%")
+    return "(" + " OR ".join(clauses) + ")", tuple(params)
+
+
+def matches_doi_prefixes(paper, values) -> bool:
+    """Return True if paper matches any requested DOI prefix (or no filter is set)."""
+    prefixes = parse_doi_prefixes(values)
+    if not prefixes:
+        return True
+    doi = (paper.get("doi") or "").strip().lower()
+    pmcid = (paper.get("pmcid") or "").strip().lower()
+    return any(doi.startswith(p) or pmcid.startswith(_pmcid_doi_prefix(p)) for p in prefixes)
+
 
 @lru_cache
-def bucket(name):
+def _create_bucket(name):
     from google.auth.exceptions import DefaultCredentialsError
     from google.cloud import storage
     from google.oauth2.credentials import Credentials
@@ -35,11 +93,17 @@ def bucket(name):
             raise
 
         def refresh(request, scopes):
-            token = subprocess.check_output(["gcloud", "auth", "print-access-token"], text=True)
-            return token.strip(), datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=45)
+            with _TOKEN_LOCK:
+                token = subprocess.check_output(["gcloud", "auth", "print-access-token"], text=True)
+                return token.strip(), datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=45)
 
         client = storage.Client(project=project, credentials=Credentials(None, refresh_handler=refresh))
     return client.bucket(name)
+
+
+def bucket(name):
+    with _BUCKET_LOCK:
+        return _create_bucket(name)
 
 
 def digest(path):

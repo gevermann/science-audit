@@ -1,8 +1,9 @@
-"""One serial publisher download stream, with separate clocks for each host."""
+"""Thread-safe per-host publisher pacing with shared Retry-After backoff."""
 import math
+import threading
 import time
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
@@ -35,8 +36,10 @@ def retry_after(value):
 @dataclass
 class Host:
     interval: float
-    next_at: float = 0
+    next_at: float = 0.0
     successes: int = 0
+    _queue_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+    _state_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
 
 class HostPacer:
@@ -45,26 +48,53 @@ class HostPacer:
             raise ValueError("expected 0 < min interval <= max interval")
         self.minimum = minimum
         self.maximum = maximum
+        self._lock = threading.Lock()
         self.hosts = defaultdict(lambda: Host(minimum))
         self.throttles = 0
 
+    def _host(self, host):
+        key = (host or "").lower()
+        with self._lock:
+            return self.hosts[key]
+
     def wait(self, host):
-        state = self.hosts[host]
-        delay = state.next_at - time.monotonic()
-        if delay > 0:
-            time.sleep(delay)
-        state.next_at = time.monotonic() + state.interval
+        state = self._host(host)
+        # Serialize waiters per host while keeping _state_lock unheld during sleep
+        # so concurrent record() calls immediately propagate 429 / Retry-After backoff.
+        with state._queue_lock:
+            while True:
+                with state._state_lock:
+                    now = time.monotonic()
+                    delay = state.next_at - now
+                    if delay <= 0:
+                        state.next_at = now + state.interval
+                        return
+                time.sleep(delay)
 
     def record(self, host, status, header=None):
-        state = self.hosts[host]
-        state.successes = state.successes + 1 if status == 200 else 0
-        if status in (429, 503):
-            self.throttles += status == 429
-            state.interval = min(self.maximum, 2 * state.interval)
-            state.next_at = time.monotonic() + max(state.interval, retry_after(header))
-        elif state.successes == 20:
-            state.interval = max(self.minimum, state.interval * 0.9)
-            state.successes = 0
+        state = self._host(host)
+        with state._state_lock:
+            state.successes = state.successes + 1 if status == 200 else 0
+            if status in (429, 503):
+                state.interval = min(self.maximum, 2 * state.interval)
+                cooldown = max(state.interval, retry_after(header))
+                state.next_at = max(state.next_at, time.monotonic() + cooldown)
+            elif state.successes == 20:
+                state.interval = max(self.minimum, state.interval * 0.9)
+                state.successes = 0
+        if status == 429:
+            with self._lock:
+                self.throttles += 1
+
+    def snapshot(self):
+        with self._lock:
+            throttles = self.throttles
+            items = list(self.hosts.items())
+        intervals = {}
+        for host, state in items:
+            with state._state_lock:
+                intervals[host] = round(state.interval, 3)
+        return throttles, intervals
 
 
 class PublisherAdapter(HTTPAdapter):
@@ -75,7 +105,7 @@ class PublisherAdapter(HTTPAdapter):
         self.staging = staging
 
     def send(self, request, **kwargs):
-        host = urlparse(request.url).hostname
+        host = (urlparse(request.url).hostname or "").lower()
         for attempt in range(4):
             self.pacer.wait(host)
             response = super().send(request, **kwargs)
