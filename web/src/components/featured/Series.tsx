@@ -2,6 +2,9 @@ import {
   conversionEnd, currentPairs, curveChecks, diffraction, durability, fiberRatios, filmLines, films, nerveRatios, oxygenSpectra,
   poplarBlocks, recordings, scaled, segments, series, stationary, switching, type Trace,
 } from './SeriesData'
+import { frontpageACurveChecks, frontpageARecordings, frontpageAScaled } from './SeriesDataFrontpageA'
+import { frontpageBCurveChecks } from './SeriesDataFrontpageB'
+import { frontpageCCurveChecks, frontpageCScaled } from './SeriesDataFrontpageC'
 
 export const seriesCatalog: Record<number, string> = {
   3724: 'PMC11297324',
@@ -43,6 +46,18 @@ export const seriesCatalog: Record<number, string> = {
   4697: 'PMC8257765',
   4156: 'PMC11303686',
   4699: 'PMC7289805',
+  9212: 'DOI_10.1038_s41560-021-00971-x',
+  4870: 'PMID34616058',
+  9130: 'PMID36352221',
+  9138: 'DOI_10.1038_s41560-022-00988-w',
+  5059: 'DOI_10.1038_s41560-020-0565-1',
+  4869: 'PMID32541938',
+  9134: 'PMID38867019',
+  9248: 'PMID37198309',
+  4639: 'PMC6610088',
+  9296: 'DOI_10.1038_s41560-022-01176-6',
+  7595: 'DOI_10.1038_s41560-023-01403-8',
+  4807: 'DOI_10.1038_s41929-021-00606-0',
 }
 
 const teal = '#007267'
@@ -698,11 +713,11 @@ export function Series({ id, progress }: { id: number; progress: number }) {
   if (id === 4748) return <Durability progress={progress} />
   if (id === 4641) return <Coherence progress={progress} />
   if (id === 4573) return <Resistance progress={progress} />
-  const check = curveChecks[id]
+  const check = curveChecks[id] ?? frontpageACurveChecks[id] ?? frontpageBCurveChecks[id] ?? frontpageCCurveChecks[id]
   if (check) return <CurveComparison data={check} progress={progress} />
-  const comparison = scaled[id]
+  const comparison = scaled[id] ?? frontpageAScaled[id] ?? frontpageCScaled[id]
   if (comparison) return <Scaled data={comparison} progress={progress} />
-  const paired = recordings[id]
+  const paired = recordings[id] ?? frontpageARecordings[id]
   if (paired) return <Recordings data={paired} progress={progress} />
   const data = series[id]
   if (!data) return null

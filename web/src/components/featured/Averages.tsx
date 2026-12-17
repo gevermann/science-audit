@@ -19,6 +19,11 @@ export const averagesCatalog: Record<number, string> = {
   3763: 'PMC6707268',
   4616: 'PMC11069524',
   4645: 'PMC12075613',
+  9008: 'DOI_10.1038_s41560-020-0666-x',
+  9194: 'PMID29743679',
+  8875: 'PMC7979729',
+  8517: 'PMC11785918',
+  8521: 'PMC11926090',
 }
 
 // Each example is from the finding's original source workbook. The entire
@@ -33,10 +38,56 @@ type Midpoint = {
   note?: string
   groups: [label: string, matches: number, total: number][]
   layout?: 'grid'
+  // Third value is √(a × b): halfway between the inputs on a log scale.
+  formula?: 'geometric'
   result: string
 }
 
 const midpoints: Record<number, Midpoint> = {
+  // DOI_10.1038_s41560-020-0666-x, 41560_2020_666_MOESM4_ESM.xlsx, sheet
+  // Acetone (Supplementary Fig. 19), Cu/C-6 AA6:AC13, example AA11:AC11.
+  // AB-AA = +1.2, +1.4, +1.0, +0.9, -1.8 and +1.2 at rows 6, 8, 9, 10, 12 and 13;
+  // AC11 = (AA11 + AB11) / 2 and AC7 = (AA7 + AB7) / 2 - 1.0.
+  9008: {
+    title: 'Acetone FE · Cu/C-6', source: 'Supp. Fig. 19 · −1.0 V',
+    inputs: ['5.83137', '9.78377'], cells: ['AA11', 'AB11', 'AC11'], value: '7.80757',
+    note: 'Trial 3 = mean of trials 1 and 2',
+    groups: [['Offset n × 0.1', 6, 8], ['Exact midpoint', 1, 8], ['Midpoint − 1.0', 1, 8]],
+    result: 'All 8 Cu/C-6 potentials are linked',
+  },
+  // PMID29743679, 41586_2018_110_MOESM13_ESM.xlsx. ED Figure 5i2 F7:H14
+  // (Tie2-cre;Notch1fl/fl, example Anf F7:H7): H = √(F × G) within 2.3e-15
+  // for 7 of 8 genes, while the arithmetic mean of F7 and G7 is 1.123039.
+  // ED Figure 5i G13 (Hey2, Nrg1tm/tm) is the arithmetic mean of F13 and H13.
+  9194: {
+    title: 'Anf · embryo pools', source: 'ED Fig. 5i2 · rounded',
+    inputs: ['1.225219', '1.020859'], cells: ['F7', 'G7', 'H7'], value: '1.118381',
+    formula: 'geometric',
+    note: 'Log-scale halfway · arithmetic mean 1.123039',
+    groups: [['ED 5i2 · √(a×b)', 7, 8], ['ED 5i · (a+b)/2', 1, 8]],
+    result: 'Pool 3 = √(pool 1 × pool 2) in 7 of 8',
+  },
+  // PMC7979729, 41467_2021_21758_MOESM6_ESM.xlsx, sheet Figure 3,
+  // C31:C33 (CPP14) and the other eight cell lines D:K. |(r1 + r3) / 2 - r2|
+  // is at most 5e-10, and |r1 - r2| and |r2 - r3| round to the SD in row 35.
+  8875: {
+    title: 'CPP14 · FTO mRNA', source: 'Fig. 3b',
+    inputs: ['0.959264119', '0.447512535'], cells: ['C31', 'C33', 'C32'], value: '0.703388327',
+    note: 'Midpoint to 5×10⁻¹⁰ · gap = printed SD 0.2559',
+    groups: [['Midpoint', 9, 9], ['Gap = SD', 9, 9]],
+    result: 'All 9 lines are exact mean ± SD triples',
+  },
+  // PMC11785918, jci-135-174910-s078.xlsx, Fig1F E2:G2 (LGG Tnfα). G = √(E × F)
+  // within 7.2e-7 in all 28 Fig1F blocks and 40 more in Sfig1E (14 of 28),
+  // Sfig3B (14 of 21), Fig5E (6 of 12), Fig4B (4 of 6) and Fig2H (2 of 4).
+  8517: {
+    title: 'Tnfα · LGG', source: 'Fig. 1F · 6 decimals',
+    inputs: ['1.409079', '1.289004'], cells: ['E2', 'F2', 'G2'], value: '1.347705',
+    formula: 'geometric',
+    note: 'Log-scale halfway · arithmetic mean 1.349042',
+    groups: [['Fig. 1F', 28, 28], ['Supp. 1E · 3B', 28, 49], ['Fig. 2H, 4B, 5E', 12, 22]],
+    result: '68 blocks in six sheets: x₃ = √(x₁ × x₂)',
+  },
   // PMC6707268, 41467_2019_11830_MOESM12_ESM.xlsx, Supplementary Fig.20b-j
   // E3:G154 (example E115:G115) and Fig.7 E3:G74. Apply the 0.01 Ct cap
   // before rounding to steps. Rows 48 and 152 on the supplement exceed it.
@@ -151,6 +202,39 @@ function Tally({ total, filled, columns, width, height }: {
   )
 }
 
+function Groups({ groups, layout, scan, count }: {
+  groups: Midpoint['groups']; layout?: 'grid'; scan: number; count: number
+}) {
+  return (
+    <>
+      {groups.map(([label, matches, n], i) => {
+        if (layout === 'grid') return (
+          <g key={label} transform={`translate(${23 + i * 65} 122)`}>
+            <Tally total={n} filled={Math.max(0, count - i * n)} columns={10} width={54} height={54} />
+            <text x="26" y="69" fontSize="11.5" fill={muted}>{label}</text>
+          </g>
+        )
+        const checked = Math.min(1, Math.max(0, scan * groups.length - i))
+        const filled = Math.min(matches, Math.floor(checked * n))
+        // Allow space for three-digit counts and wrap tallies at two units per cell.
+        const width = Math.min(n >= 100 ? 140 : 148, n * 16)
+        const columns = Math.ceil(n / Math.ceil(2 * n / width))
+        return (
+          <g key={label} transform={`translate(18 ${115 + (i + 0.5) * 83 / groups.length})`}>
+            <text textAnchor="start" y="5" fontSize="13" fill={muted}>{label}</text>
+            <g transform="translate(104 -6)">
+              <Tally total={n} filled={filled} columns={columns} width={width} height={15} />
+            </g>
+            <text x="324" y="5" fontFamily={mono} fontSize="13" textAnchor="end" fill={filled ? teal : muted}>
+              {checked > 0 ? filled : '–'} / {n}
+            </text>
+          </g>
+        )
+      })}
+    </>
+  )
+}
+
 function MidpointScene({ item, progress }: { item: Midpoint; progress: number }) {
   const { title, source, cells, inputs, value, groups, result } = item
   const travel = ease(progress, 0.06, 0.23)
@@ -179,39 +263,83 @@ function MidpointScene({ item, progress }: { item: Midpoint; progress: number })
             </g>
           )
         })}
-        <text x="180" y="52" fill={teal} fontWeight="600">Halfway · {cells[2]}</text>
+        <text x="180" y="52" fill={teal} fontWeight="600">{item.formula === 'geometric' ? 'Geometric mean' : 'Halfway'} · {cells[2]}</text>
         <text x="180" y="73" fontSize="15" fontWeight="600" fill={teal} fontFamily={mono}>{reveal ? value : '?'}</text>
         <circle cx="180" cy="88" r={5 * reveal} fill={teal} />
         {item.note && <text x="180" y="108" fontSize="13" fill={muted}>{item.note}</text>}
-        {groups.map(([label, matches, n], i) => {
-          if (item.layout === 'grid') return (
-            <g key={label} transform={`translate(${23 + i * 65} 122)`}>
-              <Tally total={n} filled={Math.max(0, count - i * n)} columns={10} width={54} height={54} />
-              <text x="26" y="69" fontSize="11.5" fill={muted}>{label}</text>
-            </g>
-          )
-          const checked = Math.min(1, Math.max(0, scan * groups.length - i))
-          const filled = Math.min(matches, Math.floor(checked * n))
-          // Allow space for three-digit counts and wrap tallies at two units per cell.
-          const width = Math.min(n >= 100 ? 140 : 148, n * 16)
-          const columns = Math.ceil(n / Math.ceil(2 * n / width))
-          return (
-            <g key={label} transform={`translate(18 ${115 + (i + 0.5) * 83 / groups.length})`}>
-              <text textAnchor="start" y="5" fontSize="13" fill={muted}>{label}</text>
-              <g transform="translate(104 -6)">
-                <Tally total={n} filled={filled} columns={columns} width={width} height={15} />
-              </g>
-              <text x="324" y="5" fontFamily={mono} fontSize="13" textAnchor="end" fill={filled ? teal : muted}>
-                {checked > 0 ? filled : '–'} / {n}
-              </text>
-            </g>
-          )
-        })}
+        <Groups groups={groups} layout={item.layout} scan={scan} count={count} />
       </g>
       <text x="18" y="224" fill={teal} fontSize="14" fontWeight="600">
         {item.layout === 'grid' ? (
           <><tspan fontFamily={mono} fontSize="16">{count} / {total}</tspan><tspan dx="9">{result}</tspan></>
         ) : scan === 1 ? result : 'How often does this repeat?'}
+      </text>
+    </g>
+  )
+}
+
+// A row where some replicate cells equal the mean of the cells that remain.
+type Imputed = {
+  title: string
+  source: string
+  measured: [cell: string, value: number][]
+  copies: [string, string]
+  groups: Midpoint['groups']
+  result: string
+}
+
+const imputed: Record<number, Imputed> = {
+  // PMC11926090, 41467_2025_58090_MOESM6_ESM.xlsx, Fig. 3a row 5 (wheat −N−N).
+  // D5 and F5 equal the mean of C5, E5, G5 and H5, as do 55 cells in 31 of the
+  // 54 rows of Fig. 3a-c (18, 18, 13) and Fig. S6a-c (4, 1, 1).
+  8521: {
+    title: 'Wheat −N−N · nirK', source: 'Fig. 3a · row 5',
+    measured: [['C5', 8181989.340723133], ['E5', 12810593.007195832], ['G5', 8421700.231959246], ['H5', 7046443.511554447]],
+    copies: ['D5', 'F5'],
+    groups: [['Fig. 3a · nirK', 9, 9], ['Fig. 3b · nirS', 9, 9], ['Fig. 3c · nosZ', 7, 9], ['Fig. S6a–c', 6, 27]],
+    result: '55 cells equal their row mean · 31 of 54 rows',
+  },
+}
+
+const grouped = (n: number) => n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+
+function ImputedScene({ item, progress }: { item: Imputed; progress: number }) {
+  const { title, source, measured, copies, groups, result } = item
+  const travel = ease(progress, 0.06, 0.23)
+  const reveal = ease(progress, 0.27, 0.1)
+  const scan = ease(progress, 0.36, 0.54)
+  const values = measured.map(([, value]) => value)
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length
+  const low = Math.min(...values)
+  const at = (value: number) => 40 + 280 * (value - low) / (Math.max(...values) - low)
+  const center = at(mean)
+  return (
+    <g>
+      <text x="18" y="24" fontWeight="650" fontSize="15">{title}</text>
+      <text x="342" y="24" textAnchor="end" fill={muted}>{source}</text>
+      <path d="M18 34H342 M18 115H342 M18 198H342" stroke={rule} />
+      <path d="M40 88H320" stroke="#b8afa4" />
+      <g textAnchor="middle">
+        <text x="180" y="52" fill={teal} fontWeight="600">Mean of {measured.map(([cell]) => cell).join(', ')}</text>
+        <text x="180" y="73" fontSize="15" fontWeight="600" fill={teal} fontFamily={mono}>{reveal ? grouped(mean) : '?'}</text>
+        {measured.map(([cell, value]) => {
+          const x = at(value)
+          const point = x + (center - x) * travel
+          return (
+            <g key={cell}>
+              <circle cx={x} cy="88" r="3.5" />
+              <path d={`M${x} 88H${point}`} stroke={orange} strokeWidth="2" />
+              <circle cx={point} cy="88" r="4" fill={orange} />
+            </g>
+          )
+        })}
+        <circle cx={center} cy="88" r={5 * reveal} fill={teal} />
+        <circle cx={center} cy="88" r={9 * reveal} fill="none" stroke={teal} strokeWidth="1.5" />
+        <text x="180" y="108" fontSize="13" fill={muted}>{copies.join(' and ')} equal the mean of the other {measured.length}</text>
+        <Groups groups={groups} scan={scan} count={0} />
+      </g>
+      <text x="18" y="224" fill={teal} fontSize="14" fontWeight="600">
+        {scan === 1 ? result : 'How often does this repeat?'}
       </text>
     </g>
   )
@@ -414,14 +542,22 @@ export function Averages({ id, progress }: { id: number; progress: number }) {
   if (id === 3454 || id === 3854) return <AverageTraces id={id} progress={progress} />
   const midpoint = midpoints[id]
   const comparison = comparisons[id]
+  const copied = imputed[id]
   const label = midpoint
     ? [
         midpoint.title, midpoint.source,
-        `${midpoint.inputs.join(' and ')} average to ${midpoint.value}, matching ${midpoint.cells[2]}`,
+        `${midpoint.inputs.join(' and ')} ${midpoint.formula === 'geometric' ? 'have geometric mean' : 'average to'} ${midpoint.value}, matching ${midpoint.cells[2]}`,
         midpoint.note,
         ...midpoint.groups.map(([name, matching, n]) => `${name} ${matching} of ${n}`),
         midpoint.result,
       ].filter(Boolean).join('. ') + '.'
+    : copied
+      ? [
+          copied.title, copied.source,
+          `${copied.copies.join(' and ')} equal the mean of ${copied.measured.map(([cell]) => cell).join(', ')}, ${grouped(copied.measured.reduce((sum, [, value]) => sum + value, 0) / copied.measured.length)}`,
+          ...copied.groups.map(([name, matching, n]) => `${name} ${matching} of ${n}`),
+          copied.result,
+        ].join('. ') + '.'
     : comparison
       ? `${comparison.title}. ${comparison.result}.`
       : id === 3297
@@ -431,6 +567,7 @@ export function Averages({ id, progress }: { id: number; progress: number }) {
     <svg viewBox="0 0 360 240" width="100%" display="block" role="img" aria-label={label}
       fill="#21172a" fontFamily="DM Sans, sans-serif" fontSize="14">
       {midpoint && <MidpointScene item={midpoint} progress={progress} />}
+      {copied && <ImputedScene item={copied} progress={progress} />}
       {comparison && <TableScene item={comparison} progress={progress} />}
       {id === 3297 && <ErrorBars progress={progress} />}
       {id === 3808 && <Offsets progress={progress} />}

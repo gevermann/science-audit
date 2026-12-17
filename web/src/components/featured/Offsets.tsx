@@ -12,6 +12,11 @@ export const offsetsCatalog: Record<number, string> = {
   4745: 'PMC12402260',
   4746: 'PMC12218581',
   4750: 'PMC13077005',
+  4980: 'PMC9652403',
+  5017: 'PMID34140678',
+  8813: 'PMID29593330',
+  9290: 'PMID36813966',
+  9349: 'PMID33664496',
 }
 
 type OffsetExample = {
@@ -254,6 +259,91 @@ const examples: Record<number, OffsetExample | ChannelControls> = {
       [-69.5395, -6.5395, -6.5395],
     ],
   },
+  // #4980 PMC9652403, 41467_2022_34462_MOESM4_ESM.xlsx, “Figure 5a” D:F vs
+  // “Figure 5b” C:E across ARNGs, NGs, Free and RNGs (72/108 pairs within
+  // 1e-9 of integers, including 4 equal readings). RNGs E59:E62 vs D60:D63 shown.
+  4980: {
+    title: 'Blood levels · % ID/g', source: 'Figs. 5a–b · RNGs',
+    colA: 'TMZ (Fig. 5a)', colB: 'ICG (Fig. 5b)', shiftUnit: '% ID/g',
+    rows: [
+      ['35.4430004', '46.4430004', '+11', '.4430004'],
+      ['33.50074654', '54.50074654', '+21', '.50074654'],
+      ['34.89296158', '34.89296158', '0', '.89296158'],
+      ['23.7957782', '27.7957782', '+4', '.7957782'],
+    ],
+    matched: 72, total: 108,
+    result: 'pairs share decimal endings',
+    scope: 'RNGs 29/30, NGs 18/30, ARNGs 15/30, Free 10/18.',
+  },
+  // #5017 PMID34140678, 41590_2021_939_MOESM9_ESM.xlsx, “f”.
+  // D3:D83 equals D84:D164 in order (81 RGS1 values); E84:E164 minus E3:E83
+  // are exact integers from −12 to +6 (75 nonzero, 6 equal). Rows 3, 4, 38, 83
+  // vs 84, 85, 119, 164 shown.
+  5017: {
+    title: 'TI-TH1 infiltration', source: 'Fig. 2f · right',
+    colA: 'Rows 3–83', colB: 'Rows 84–164', shiftUnit: 'counts',
+    rows: [
+      ['4.07', '2.07', '−2', '.07'],
+      ['4.83', '3.83', '−1', '.83'],
+      ['8.61', '14.61', '+6', '.61'],
+      ['21.14', '9.14', '−12', '.14'],
+    ],
+    matched: 81, total: 81,
+    result: 'pairs share both decimal digits',
+    scope: 'Paired RGS1 repeats in order · Shifts −12 to +6.',
+  },
+  // #8813 PMID29593330, 41556_2018_65_MOESM6_ESM.xlsx, “Figs3” (Fig. S3l).
+  // SLC+Ctrl means E64:E71 vs SLC+D4476 K64:K71 (and SLC+CQ W64:W71) share all
+  // 4 decimal digits across Days 7–28 (E67:E70 vs K67:K70 shown). Globally, 237
+  // same-row groups across 13 sheets share 4-decimal tails.
+  8813: {
+    title: 'SLC group means', source: 'Suppl. Fig. 3l',
+    colA: 'SLC + Ctrl', colB: 'SLC + D4476',
+    rows: [
+      ['95.1897', '110.1897', '+15', '.1897'],
+      ['126.5489', '146.5489', '+20', '.5489'],
+      ['158.8496', '172.8496', '+14', '.8496'],
+      ['187.4537', '206.4537', '+19', '.4537'],
+    ],
+    matched: 8, total: 8,
+    result: 'days share all 4 decimal places',
+    scope: 'SLC+CQ also matches 8/8 · 237 groups in 13 sheets.',
+  },
+  // #9290 PMID36813966, 41586_2023_5739_MOESM4_ESM.xlsx (“Figure 1b”) and
+  // 41586_2023_5739_MOESM8_ESM.xlsx (“Extended_Figure 1a”).
+  // Human p-PI3K d7 H4:H33 vs human p-JAK2 d2 F4:F33 share 26/30 exact decimal
+  // tails (16 identical, 10 shifted by +100 to +640); rows 4, 5, 9, 13 shown.
+  // Human p-AKT d1 D38:D67 vs mouse p-p44/42 MAPK d1 C140:C169 share 28/30 tails.
+  9290: {
+    title: 'Fluorescence · signal', source: 'Fig. 1b & ED 1a',
+    colA: 'p-PI3K (d7)', colB: 'p-JAK2 (d2)', shiftUnit: 'units',
+    rows: [
+      ['61.8490566', '161.8490566', '+100', '.8490566'],
+      ['55.53571429', '525.53571429', '+470', '.53571429'],
+      ['40.12154696', '240.12154696', '+200', '.12154696'],
+      ['73.29746835', '713.29746835', '+640', '.29746835'],
+    ],
+    matched: 26, total: 30,
+    result: 'values share decimal endings',
+    scope: 'Human p-AKT vs mouse MAPK also shares 28/30 tails.',
+  },
+  // #9349 PMID33664496, 41556_2021_639_MOESM20_ESM.xlsx, “Extend Fig1”.
+  // GBM samples 13–44 (rows 62–93): all 10 other genes × 2 replicates (640/640)
+  // differ from Circ-E-cad rep 1 by exact multiples of 0.1, sharing all 9 trailing
+  // decimal digits; all 352/352 replicate pairs are identical. B62:B65 vs AZ62:AZ65 shown.
+  9349: {
+    title: 'GBM qPCR Ct · cycles', source: 'Ext. Data Fig. 1a',
+    colA: 'Circ-E-cad', colB: 'Actin', shiftUnit: 'cycles',
+    rows: [
+      ['22.5187518054', '16.2187518054', '−6.3', '187518054'],
+      ['22.6386788413', '15.4386788413', '−7.2', '386788413'],
+      ['22.5842088967', '15.8842088967', '−6.7', '842088967'],
+      ['22.2601722776', '15.5601722776', '−6.7', '601722776'],
+    ],
+    matched: 640, total: 640,
+    result: 'cells share 9 decimal digits',
+    scope: '11 genes in GBM 13–44 · 0/238 in samples 1–12.',
+  },
 }
 
 function ease(p: number, start: number, duration: number) {
@@ -263,7 +353,6 @@ function ease(p: number, start: number, duration: number) {
 
 const teal = '#007267'
 const muted = '#716772'
-const digitWidth = 16 * 0.6 // IBM Plex Mono
 
 function Channels({ controls, progress }: ChannelControls & { progress: number }) {
   const index = 1 + Math.round(ease(progress, 0.34, 0.4) * (controls.length - 2))
@@ -312,6 +401,8 @@ export function Offsets({ id, progress }: { id: number; progress: number }) {
   const { title, source, colA, colB, rows, matched, total, result, scope } = example
   const tally = ease(progress, 0.62, 0.22)
   const caption = `${matched} of ${total} ${result}`
+  const monoSize = rows.some(([, , , tail]) => tail.length > 7) ? 13 : 16
+  const cw = monoSize * 0.6 // IBM Plex Mono
   return (
     <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
       aria-label={`${title}, ${source}. ${colA} to ${colB}: ${rows.map(r => r[2]).join(', ')} ${example.shiftUnit ?? 'points'}. ${caption}. ${scope}`}
@@ -324,7 +415,7 @@ export function Offsets({ id, progress }: { id: number; progress: number }) {
         <text x="180" y="56" fill={muted}>Shift</text>
         <text x="284" y="56">{colB}</text>
       </g>
-      <g fontFamily="IBM Plex Mono, monospace" fontSize="16">
+      <g fontFamily="IBM Plex Mono, monospace" fontSize={monoSize}>
         {rows.map(([a, b, delta, tail], i) => {
           const reveal = ease(progress, 0.15 + i * 0.11, 0.14)
           const y = 80 + 25 * i
@@ -336,8 +427,8 @@ export function Offsets({ id, progress }: { id: number; progress: number }) {
                 const suffix = value.slice(-tail.length)
                 return (
                   <g key={j}>
-                    <rect x={x} y={y - 16} width={digitWidth * tail.length * reveal} height="21" rx="3" fill="#d9eee6" />
-                    <text x={x - digitWidth * prefix.length} y={y}>
+                    <rect x={x} y={y - monoSize} width={cw * tail.length * reveal} height={monoSize + 5} rx="3" fill="#d9eee6" />
+                    <text x={x - cw * prefix.length} y={y}>
                       {prefix}<tspan fill={reveal > 0.5 ? teal : undefined}>{suffix}</tspan>
                     </text>
                   </g>

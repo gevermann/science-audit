@@ -26,6 +26,11 @@ export const streamsCatalog: Record<number, string> = {
   4546: 'PMC12215560',
   4485: 'PMC12215560',
   4664: 'PMC13022412',
+  9113: 'PMID39939772',
+  6553: 'PMC11315930',
+  6554: 'PMC9560159',
+  6551: 'PMC13592816',
+  6550: 'PMC13438844',
 }
 
 const orange = '#cb3916'
@@ -53,6 +58,7 @@ type Example = {
 }
 
 const numpyNormal42: Samples = [0.4967141530112327, -0.13826430117118466, 0.6476885381006925, 1.5230298564080254]
+const rGauss123: Samples = [-0.5604756465522126, -0.23017748948328, 1.5587083141491243, 0.070508391424576]
 const uniform5489: Samples = [0.8147236863931789, 0.9057919370756192, 0.12698681629350606, 0.9133758561390194]
 
 function matchedBlocks(sizes: number[]): Example['blocks'] {
@@ -451,6 +457,64 @@ const examples: Partial<Record<number, Example>> = {
     ],
     result: '89,968 fit within 10⁻¹⁰ · 32 need clipping',
     scope: '9 of 16 columns · R seeds 555 and 2025',
+  },
+  // PMID39939772 41586_2024_8465_MOESM5_ESM.xlsx, sheet Fig. 5a D2:D5
+  // (cycles 1–4), NumPy RandomState(42) standard normal draws 1–4. All 12,005
+  // cycles use one stream clipped to 99.7–100.1. D5396 and D10007 differ by 0.01.
+  9113: {
+    generator: 'NumPy · seed 42', source: 'Fig. 5a · Coulombic efficiency', column: 'D', firstRow: 2,
+    offset: 99.94319, scale: 0.0625, decimals: 2,
+    draws: numpyNormal42,
+    published: [99.97, 99.93, 99.98, 100.04],
+    blocks: [[12003, 12005]],
+    result: '12,003 of 12,005 values match',
+    scope: 'The other 2 differ by 0.01 · clipped to 99.7–100.1',
+  },
+  // PMC11315930 41467_2024_50072_MOESM4_ESM.xlsx, Fig. Sup. 9c C5:C8
+  // (lo-GelMA vehicle), R set.seed(123) rnorm draws 1–4. C5:C104, 100 cells.
+  6553: {
+    generator: 'R rnorm · seed 123', source: 'Supp. Fig. 9c · perimeter/area', column: 'C', firstRow: 5,
+    offset: 0.17667, scale: 0.03, decimals: 3,
+    draws: rGauss123,
+    published: [0.160, 0.170, 0.223, 0.179],
+    blocks: matchedBlocks([100]),
+    result: 'All 100 cell ratios match exactly',
+    scope: 'lo-GelMA vehicle · rounded to three decimals',
+  },
+  // PMC9560159 elife-80271-fig4-data1.csv, column A rows 2–1429 (age 0,
+  // mesopic), R set.seed(90) rnorm draws 1–4. 1.25 and 0.1149989577 are the
+  // fitted loc and scale rounded to ten digits, within 5.9 × 10⁻¹⁰ in all 1,428 rows.
+  6554: {
+    generator: 'R rnorm · seed 90', source: 'Fig. 4 · wild-type response', column: 'A', firstRow: 2,
+    offset: 1.25, scale: 0.1149989577, decimals: 9,
+    draws: [0.07718129594904123, -0.1510608580752721, -0.8840763622784424, -0.7205931070241959],
+    published: [1.258875769, 1.232628159, 1.14833214, 1.167132544],
+    blocks: matchedBlocks([1428]),
+    result: 'All 1,428 wild-type values match',
+    scope: 'Mesopic, age 0 · within 6 × 10⁻¹⁰ per value',
+  },
+  // PMC13592816 elife-110703-fig2-figsupp1-data1.xlsx, Fig2-S1B A2:A5
+  // (Ctrl), NumPy RandomState(42) standard normal draws 1–4. A2:A51, n = 50.
+  6551: {
+    generator: 'NumPy · seed 42', source: 'Fig. 2–S1B · oocyte diameter', column: 'A', firstRow: 2,
+    offset: 64, scale: 5, decimals: 2,
+    draws: numpyNormal42,
+    published: [66.48, 63.31, 67.24, 71.62],
+    blocks: matchedBlocks([50]),
+    result: 'All 50 control diameters match',
+    scope: 'Fifty oocytes · rounded to two decimals',
+  },
+  // PMC13438844 41467_2026_74463_MOESM9_ESM.xlsx, sheet Figure 2, C266:C269
+  // (300 s, dimension L̃), NumPy RandomState(20) standard normal draws 1–4.
+  // C266:C285, n = 20. The rows around it keep full double precision.
+  6550: {
+    generator: 'NumPy · seed 20', source: 'Fig. 2 · microcube size, 300 s', column: 'C', firstRow: 266,
+    offset: 0.952, scale: 0.01, decimals: 6,
+    draws: [0.8838931126173458, 0.1958650220376449, 0.3575365158852867, -2.3432619056402113],
+    published: [0.960839, 0.953959, 0.955575, 0.928567],
+    blocks: matchedBlocks([20]),
+    result: 'All 20 microcube values match',
+    scope: 'Six decimals · neighbouring rows keep full precision',
   },
 }
 
