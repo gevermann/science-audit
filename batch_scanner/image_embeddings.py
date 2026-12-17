@@ -177,14 +177,23 @@ def embed_panel_invariant(session, bgr):
     return (pooled / norm).astype("f2")
 
 
-def sift_features(gray, limit=12000):
+def sift_features(gray, limit=12000, mask=None):
     """OpenCV SIFT searches a scale pyramid. Keep compact bins until matching."""
     points, bins = cv.SIFT_create(
         nfeatures=limit, contrastThreshold=0.02
-    ).detectAndCompute(gray, None)
+    ).detectAndCompute(gray, mask)
     xy = np.float32([p.pt for p in points]).reshape(-1, 2)
     return xy, bins.astype("B") if bins is not None else np.empty((0, 128), "B")
 
 
 def root(d):
     return np.sqrt(d.astype("f") / np.maximum(d.sum(1, keepdims=True, dtype="f"), 1))
+
+
+def masked_sift_features(bgr, limit=12000):
+    """Return keypoints, compact SIFT bins for root(), and the uint8 keep mask."""
+    from batch_scanner.detectors.visual_sift_forensics import overlay_mask
+
+    keep = overlay_mask(bgr)
+    xy, bins = sift_features(normalize_luminance_clahe(bgr), limit, mask=keep)
+    return xy, bins, keep
