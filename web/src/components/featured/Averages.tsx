@@ -140,6 +140,8 @@ export const averagesCatalog: Record<number, string> = {
   9366: 'PMC13119863',
   8811: 'PMC13534692',
   8658: 'PMC13155290',
+  9406: 'PMC12143506',
+  4805: 'PMC13740326',
 }
 
 // Each example is from the finding's original source workbook. The entire
@@ -2471,6 +2473,28 @@ const imputed: Record<number, Imputed> = {
     },
     result: '16 of 16 genes equal the mean of 3 mice',
   },
+  // PMC13740326, 41467_2026_78420_MOESM7_ESM.zip, Source Data.xlsx, sheet Fig1l (mechanical unloading,
+  // MU-Intensity K:N, R1 to R4), rows 8-22 after the shared row-7 baseline of 1. N (R4) equals the mean
+  // of K, L and M within 1e-5 in 14 of 15 rows (7 within 1e-12; row 16 differs by 0.0333). Ctrl B:E:
+  // 1 of 15 (row 10, all zeros). Example row 20: K20 0.07792, L20 0.07498, M20 0.16799, N20 0.10696.
+  // Slots follow rows 8 to 22: 1 marks a mean that matches only after rounding to 5 decimals.
+  4805: {
+    title: 'Unloaded droplets · 42.3 s', source: 'Fig. 1l · row 20',
+    measured: [['K20', 0.07792], ['L20', 0.07498], ['M20', 0.16799]],
+    copies: ['N20'],
+    digits: 5,
+    groups: [],
+    partition: {
+      label: 'All 15 timepoints after the shared start',
+      total: 15,
+      segments: [
+        { label: 'Exact mean', count: 7, color: teal },
+        { label: 'Mean at 5 decimals', count: 7, color: tealMid },
+      ],
+      slots: [1, 0, 0, 1, 1, 1, 1, 0, -1, 1, 0, 0, 1, 0, 0],
+    },
+    result: '14 of 15 times match · 1 of 15 in controls',
+  },
 }
 
 // A replicate row derived from another by a stated rule, not by averaging.
@@ -2661,6 +2685,25 @@ const deriveds: Record<number, Derived> = {
     },
     detail: 'Cotinine is negative in all 30 women; 64 negative values in 9 metabolites',
     result: '52 of 55 rows are lines · 64 below zero',
+  },
+  // PMC12143506, pone.0325535.s010.xlsx (sha256 96446b8e…), sheet Fig.6 (0 formulas), Fig. 6A D4:O43:
+  // siCtrl D:G, siFAT1 H:K, siMIB2 L:O, 40 times from 0 to 78 h. All 120 quartets rise in equal steps
+  // to 1.4e-5 (6 significant digits). Fig. 6C (0 of 153) and 6D (0 of 198) on the same sheet do not.
+  // Example D4:G4: 8.630588, 9.777156, 10.92372, 12.07029, steps 1.146568, 1.146564, 1.146570.
+  9406: {
+    title: 'siCtrl · 0 h', source: 'Fig. 6A · HeLa · n = 4',
+    rows: [
+      ['D4 · rep 1', 'measured', '8.630588'],
+      ['E4 · rep 2', '+ 1.14657', '9.777156'],
+      ['F4 · rep 3', '+ 1.14657', '10.92372'],
+    ],
+    detail: 'G4 = 12.07029 continues the same step · Fig. 6C and 6D on the sheet: 0 of 351',
+    partition: {
+      label: 'All 120 replicate quartets',
+      total: 120,
+      segments: [{ label: 'Equal steps, rising', count: 120, color: teal }],
+    },
+    result: '120 of 120 quartets · 480 of 480 cells',
   },
 }
 

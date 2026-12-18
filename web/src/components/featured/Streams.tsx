@@ -57,6 +57,8 @@ export const streamsCatalog: Record<number, string> = {
   7639: 'PMC13816937',
   6605: 'PMC13793609',
   6604: 'PMC13796290',
+  6602: 'PMC13646291',
+  6601: 'PMC13598129',
 }
 
 const orange = '#cb3916'
@@ -1041,6 +1043,39 @@ const examples: Partial<Record<number, Example>> = {
     blocks: [[166, 200]],
     result: '166 of 200 control counts match',
     scope: 'Other 34 differ by one · Inflam column does not',
+  },
+  // PMC13646291 41467_2026_77397_MOESM3_ESM.xlsx (sha256 8b413690…), sheet SFig10, column Q
+  // (high state relative) rows 3–202, 200 cycles. Second differences Q(n) − 2Q(n+1) + Q(n+2) of the
+  // readings correlate at 0.99998391 with those of RandomState(42).rand(200); seeds 0–2999 give
+  // 0.31 at best. The 198 residuals against 0.02154 × the draws' second differences are at most
+  // 0.00025 (141 under 0.0001). Raw readings differ. Column R (low state) does not match (r = 0.06).
+  // The draws shown are the first four second differences: Δ²u = u₁ − 2u₂ + u₃, and so on.
+  6602: {
+    generator: 'NumPy · seed 42', source: 'SFig10 · cycles 1–200', column: 'Q', firstRow: 3,
+    cells: ['Δ²Q3', 'Δ²Q4', 'Δ²Q5', 'Δ²Q6'],
+    label: () => ['0.02154×', ''],
+    apply: draw => 0.02154 * draw, format: value => value.toFixed(5), tolerance: 0.0003,
+    headline: 'Second differences of 200 readings',
+    note: 'Δ² of the readings vs Δ² of the draws × 0.02154',
+    draws: [-0.7948945521610647, 0.08538490698414258, -0.3093043861402316, 0.4426157236483662],
+    published: [-0.01724542532348916, 0.001855520446198744, -0.006658043954005488, 0.009386750492531903],
+    blocks: [[198, 198]],
+    result: '198 of 198 within 0.0003 · r = 0.999984',
+    scope: 'Raw readings differ · next-best seed r = 0.31',
+  },
+  // PMC13598129 41467_2026_77200_MOESM7_ESM.xlsx (sha256 ea416cab…), sheet Figure 1, Fig. 1g, column K
+  // (not4bc) rows 29–68. round(3.53231306 + 2.35501993 × RandomState(2).rand(40), 3) equals 34 of the 40
+  // entries in place; rows 44, 45, 47, 61, 65 and 68 differ by 0.05 to 0.79. Refitting on the 34 matches
+  // gives 3.532313 and 2.355020. No other genotype column (Col-0, not4a/b/c/ab/ac) matches a seed in
+  // 0–299 (|r| ≤ 0.47); not4bc is 0.96 for seed 2. K29:K32 all match.
+  6601: {
+    generator: 'NumPy · seed 2', source: 'Fig. 1g · not4bc', column: 'K', firstRow: 29,
+    offset: 3.53231306, scale: 2.35501993, decimals: 3,
+    draws: [0.43599490214200376, 0.025926231827891333, 0.5496624778787091, 0.4353223926182769],
+    published: [4.559, 3.593, 4.827, 4.558],
+    blocks: [[34, 40]],
+    result: '34 of 40 values match · six differ',
+    scope: 'Other genotype columns show no such match',
   },
 }
 

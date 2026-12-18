@@ -23,6 +23,7 @@ import { critBespoke7CurveChecks, critBespoke7Recordings } from './SeriesDataCri
 import { highW6CurveChecks, highW6Recordings } from './SeriesDataHighW6'
 import { highW7CurveChecks, highW7Recordings, highW7Series } from './SeriesDataHighW7'
 import { highW8CurveChecks, highW8Recordings, highW8Series } from './SeriesDataHighW8'
+import { highW9CurveChecks, highW9Recordings, highW9Scaled, highW9Series } from './SeriesDataHighW9'
 
 export const seriesCatalog: Record<number, string> = {
   3724: 'PMC11297324',
@@ -220,6 +221,14 @@ export const seriesCatalog: Record<number, string> = {
   9297: 'DOI_10.1038_s41560-024-01500-2',
   3475: 'PMC7248087',
   5016: 'PMID32541966',
+  9402: 'PMC12151384',
+  7624: 'PMC12479011',
+  8549: 'PMID39548209',
+  3414: 'PMC11782535',
+  8226: 'PMC11271462',
+  3391: 'PMC7232731',
+  5574: 'PMC8642554',
+  4154: 'PMC10771491',
 }
 
 const teal = '#007267'
@@ -875,13 +884,13 @@ export function Series({ id, progress }: { id: number; progress: number }) {
   if (id === 4748) return <Durability progress={progress} />
   if (id === 4641) return <Coherence progress={progress} />
   if (id === 4573) return <Resistance progress={progress} />
-  const check = curveChecks[id] ?? frontpageACurveChecks[id] ?? frontpageBCurveChecks[id] ?? frontpageCCurveChecks[id] ?? critW2ACurveChecks[id] ?? critW2BCurveChecks[id] ?? critW3ACurveChecks[id] ?? critW3BCurveChecks[id] ?? critW4ACurveChecks[id] ?? critW4BCurveChecks[id] ?? critW5ACurveChecks[id] ?? critW5BCurveChecks[id] ?? critW6CurveChecks[id] ?? highW1CurveChecks[id] ?? highW2CurveChecks[id] ?? highW3CurveChecks[id] ?? highW4CurveChecks[id] ?? highW5CurveChecks[id] ?? critBespoke7CurveChecks[id] ?? highW6CurveChecks[id] ?? highW7CurveChecks[id] ?? highW8CurveChecks[id]
+  const check = curveChecks[id] ?? frontpageACurveChecks[id] ?? frontpageBCurveChecks[id] ?? frontpageCCurveChecks[id] ?? critW2ACurveChecks[id] ?? critW2BCurveChecks[id] ?? critW3ACurveChecks[id] ?? critW3BCurveChecks[id] ?? critW4ACurveChecks[id] ?? critW4BCurveChecks[id] ?? critW5ACurveChecks[id] ?? critW5BCurveChecks[id] ?? critW6CurveChecks[id] ?? highW1CurveChecks[id] ?? highW2CurveChecks[id] ?? highW3CurveChecks[id] ?? highW4CurveChecks[id] ?? highW5CurveChecks[id] ?? critBespoke7CurveChecks[id] ?? highW6CurveChecks[id] ?? highW7CurveChecks[id] ?? highW8CurveChecks[id] ?? highW9CurveChecks[id]
   if (check) return <CurveComparison data={check} progress={progress} />
-  const comparison = scaled[id] ?? frontpageAScaled[id] ?? frontpageCScaled[id] ?? critW2AScaled[id] ?? critW3AScaled[id] ?? critW3BScaled[id] ?? critW4BScaled[id] ?? critW5AScaled[id] ?? critW5BScaled[id] ?? critW6Scaled[id]
+  const comparison = scaled[id] ?? frontpageAScaled[id] ?? frontpageCScaled[id] ?? critW2AScaled[id] ?? critW3AScaled[id] ?? critW3BScaled[id] ?? critW4BScaled[id] ?? critW5AScaled[id] ?? critW5BScaled[id] ?? critW6Scaled[id] ?? highW9Scaled[id]
   if (comparison) return <Scaled data={comparison} progress={progress} />
-  const paired = recordings[id] ?? frontpageARecordings[id] ?? critW2ARecordings[id] ?? critW2BRecordings[id] ?? critW3ARecordings[id] ?? critW3BRecordings[id] ?? critW4ARecordings[id] ?? critW4BRecordings[id] ?? critW5ARecordings[id] ?? critW5BRecordings[id] ?? critW6Recordings[id] ?? highW1Recordings[id] ?? highW2Recordings[id] ?? highW3Recordings[id] ?? highW4Recordings[id] ?? highW5Recordings[id] ?? critBespoke7Recordings[id] ?? highW6Recordings[id] ?? highW7Recordings[id] ?? highW8Recordings[id]
+  const paired = recordings[id] ?? frontpageARecordings[id] ?? critW2ARecordings[id] ?? critW2BRecordings[id] ?? critW3ARecordings[id] ?? critW3BRecordings[id] ?? critW4ARecordings[id] ?? critW4BRecordings[id] ?? critW5ARecordings[id] ?? critW5BRecordings[id] ?? critW6Recordings[id] ?? highW1Recordings[id] ?? highW2Recordings[id] ?? highW3Recordings[id] ?? highW4Recordings[id] ?? highW5Recordings[id] ?? critBespoke7Recordings[id] ?? highW6Recordings[id] ?? highW7Recordings[id] ?? highW8Recordings[id] ?? highW9Recordings[id]
   if (paired) return <Recordings data={paired} progress={progress} />
-  const data = series[id] ?? critW2BSeries[id] ?? critW6Series[id] ?? highW1Series[id] ?? highW2Series[id] ?? highW4Series[id] ?? highW5Series[id] ?? highW7Series[id] ?? highW8Series[id]
+  const data = series[id] ?? critW2BSeries[id] ?? critW6Series[id] ?? highW1Series[id] ?? highW2Series[id] ?? highW4Series[id] ?? highW5Series[id] ?? highW7Series[id] ?? highW8Series[id] ?? highW9Series[id]
   if (!data) return null
   const { title, result } = data
   const question = data.shift ? `${data.b} + ${data.shiftLabel} · compare each reading` : 'Align the two recordings'

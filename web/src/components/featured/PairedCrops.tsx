@@ -393,6 +393,7 @@ export const pairedCropsCatalog: Record<number, string> = {
   4930: 'PMC13099659',
   9305: 'PMC12736790',
   9289: 'PMC13229278',
+  9120: 'PMC5472494',
 }
 
 // The two sources are the same unannotated crops shown on the detail page.
@@ -790,6 +791,9 @@ const pairs: Record<number, [string, string, boolean]> = {
   4930: ['3E · WT 16 kHz', '3E · +/ΔE4 8 kHz', false],
   9305: ['2G · envelope', '2H · membrane', false],
   9289: ['3C · 2H (left)', '3F · 2H (right)', false],
+  // PMC5472494, Oncogene 2017, Fig. 3c Ctr and Fig. 8c Ctr (GRM3 IHC). Both are
+  // native crops of the PDF-embedded rasters. The Fig. 3c panel lines up with the right strip of Fig. 8c.
+  9120: ['3c · Ctr', '8c · Ctr', true],
 }
 
 function ease(p: number, a: number, b: number) {
