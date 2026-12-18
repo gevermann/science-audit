@@ -384,6 +384,15 @@ export const pairedCropsCatalog: Record<number, string> = {
   4858: 'PMC6347606',
   8890: 'PMC8558327',
   5259: 'PMC4941345',
+  9245: 'PMC12749109',
+  9282: 'PMC12597101',
+  9255: 'PMC10341994',
+  9235: 'PMC12805002',
+  9178: 'PMC12945389',
+  9177: 'PMC10942606',
+  4930: 'PMC13099659',
+  9305: 'PMC12736790',
+  9289: 'PMC13229278',
 }
 
 // The two sources are the same unannotated crops shown on the detail page.
@@ -772,6 +781,15 @@ const pairs: Record<number, [string, string, boolean]> = {
   4858: ['2b · agomiR+CME', '3b · antag.+CME', false],
   8890: ['3k · WT 3 mo', '4g · NP-159 4 mo', true],
   5259: ['4C · A549 mim-NC', '4C · H1299 Anti-NC', false],
+  9245: ['6e · cGAL53', '7e · Control', false],
+  9282: ['2E · NEAT1', '4E · SatIII', false],
+  9255: ['3e · rLLB', '7a · rLLB+GDC', false],
+  9235: ['1D · C1 D50', '3C · C1 D50', false],
+  9178: ['1-S4 · WT crush', '4-S2 · WT crush', true],
+  9177: ['4A · WT gel', 'S2 · ED* gel', true],
+  4930: ['3E · WT 16 kHz', '3E · +/ΔE4 8 kHz', false],
+  9305: ['2G · envelope', '2H · membrane', false],
+  9289: ['3C · 2H (left)', '3F · 2H (right)', false],
 }
 
 function ease(p: number, a: number, b: number) {
