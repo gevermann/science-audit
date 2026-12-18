@@ -180,16 +180,134 @@ def homography_metrics(
     if rotation > 180.0:
         rotation = 360.0 - rotation
 
+    scale = math.sqrt(sx * sy)
+    center_b = np.float32([[[0.5 * bw, 0.5 * bh]]])
+    proj_center_b = cv2.perspectiveTransform(center_b, H)[0, 0]
+    center_dx = abs(float(proj_center_b[0]) - 0.5 * aw)
+    center_dy = abs(float(proj_center_b[1]) - 0.5 * ah)
+    shift_frac = max(
+        center_dx / max(1.0, min(aw, bw)),
+        center_dy / max(1.0, min(ah, bh)),
+    )
+    cov_a = overlap_area / max(1.0, aw * ah)
+    cov_b = (overlap_area / max(abs(det), 1e-9)) / max(1.0, bw * bh)
+    min_cov = min(cov_a, cov_b)
+
     return {
         "det": det,
         "scale_x": sx,
         "scale_y": sy,
+        "scale": scale,
         "aniso": aniso,
         "overlap_area": overlap_area,
         "overlap_frac": overlap_frac,
+        "min_cov": min_cov,
         "shift": shift,
+        "shift_frac": shift_frac,
         "rotation": rotation,
     }
+
+
+def is_rotated_or_mirrored(mirror: bool, det: float, rotation: float) -> bool:
+    """Return True if the pair is mirrored/flipped or rotated by >= 8 degrees."""
+    return bool(mirror) or (float(det) < 0.0) or (abs(float(rotation)) >= 8.0)
+
+
+def high_yield_rank_tier(
+    *,
+    same_figure: bool,
+    rotated_or_mirrored: bool,
+    is_non_dark: bool | None = None,
+) -> int:
+    """Priority tier for high_yield mode (higher is better):
+      5: cross-figure + rotated/mirrored (|angle| >= 8 deg or flipped)
+      4: cross-figure any
+      3: same-figure rotated/mirrored
+      2: brightfield / non-dark same-figure
+      1: remaining fluorescence (with substantial internal FOV shift)
+    """
+    if not same_figure:
+        return 5 if rotated_or_mirrored else 4
+    if rotated_or_mirrored:
+        return 3
+    if is_non_dark:
+        return 2
+    return 1
+
+
+def _is_same_row_or_col(
+    box_a: tuple[int, int, int, int],
+    box_b: tuple[int, int, int, int],
+    *,
+    fig_width: int | None = None,
+    fig_height: int | None = None,
+) -> tuple[bool, bool]:
+    """Return (same_row, same_col) using center alignment or projection-interval overlap."""
+    ax, ay, aw, ah = box_a
+    bx, by, bw, bh = box_b
+    min_w = float(max(1, min(aw, bw)))
+    min_h = float(max(1, min(ah, bh)))
+
+    y_overlap = max(0, min(ay + ah, by + bh) - max(ay, by))
+    acy = ay + 0.5 * ah
+    bcy = by + 0.5 * bh
+    same_row = (
+        (y_overlap / min_h) >= 0.50
+        or abs(acy - bcy) <= 0.35 * min_h
+        or (fig_height is not None and fig_height > 0 and abs(ay - by) <= 0.05 * float(fig_height))
+    )
+
+    x_overlap = max(0, min(ax + aw, bx + bw) - max(ax, bx))
+    acx = ax + 0.5 * aw
+    bcx = bx + 0.5 * bw
+    same_col = (
+        (x_overlap / min_w) >= 0.50
+        or abs(acx - bcx) <= 0.35 * min_w
+        or (fig_width is not None and fig_width > 0 and abs(ax - bx) <= 0.05 * float(fig_width))
+    )
+    return same_row, same_col
+
+
+def detect_zoom_inset(
+    *,
+    same_figure: bool,
+    rotation: float,
+    det: float,
+    mirror: bool = False,
+    scale: float,
+    overlap_frac: float,
+    min_cov: float | None = None,
+    box_a: tuple[int, int, int, int] | None = None,
+    box_b: tuple[int, int, int, int] | None = None,
+    fig_width: int | None = None,
+    fig_height: int | None = None,
+    allow_zoom_insets: bool = False,
+    mode: str = "high_yield",
+) -> tuple[bool, str]:
+    """Reject disclosed same-figure ~2x-4x zoom insets in high_yield mode.
+
+    Requires unrotated (|angle| < 5 deg), non-flipped, clear magnification
+    (scale >= 1.80 or scale <= 0.55), low-to-moderate overlap (<= 0.35),
+    and adjacent row/column placement when boxes are available.
+    """
+    if mode != "high_yield" or allow_zoom_insets:
+        return False, "ok"
+    if not same_figure:
+        return False, "ok"
+    if mirror or det <= 0.0 or abs(rotation) >= 5.0:
+        return False, "ok"
+    if not (scale >= 1.80 or scale <= 0.55):
+        return False, "ok"
+    eff_overlap = min(overlap_frac, min_cov) if min_cov is not None else overlap_frac
+    if eff_overlap > 0.35:
+        return False, "ok"
+    if box_a is not None and box_b is not None:
+        same_row, same_col = _is_same_row_or_col(
+            box_a, box_b, fig_width=fig_width, fig_height=fig_height
+        )
+        if not (same_row or same_col):
+            return False, "ok"
+    return True, "zoom_inset"
 
 
 def prefilter_pair(
@@ -201,6 +319,7 @@ def prefilter_pair(
     min_box_side: int = 48,
     min_box_area: int = 4800,
     mode: str = "high_yield",
+    allow_zoom_insets: bool = False,
 ) -> tuple[bool, str, dict[str, Any]]:
     """Deterministic metadata & geometry pre-filter before downloading any image.
 
@@ -294,7 +413,25 @@ def prefilter_pair(
     ):
         return False, "channel_merge_grid", {}
 
+    # Reject disclosed same-figure ~2x-4x zoom insets in high_yield mode
+    is_zoom_fp, zoom_reason = detect_zoom_inset(
+        same_figure=same_figure,
+        rotation=geom["rotation"],
+        det=geom["det"],
+        mirror=mirror,
+        scale=geom["scale"],
+        overlap_frac=geom["overlap_frac"],
+        min_cov=geom["min_cov"],
+        box_a=box_a,
+        box_b=box_b,
+        allow_zoom_insets=allow_zoom_insets,
+        mode=mode,
+    )
+    if is_zoom_fp:
+        return False, zoom_reason, {}
+
     # Compute priority score favoring cross-figure, mirror/rotation/partial-overlap, high inliers, large area
+    rotated_or_mirrored = is_rotated_or_mirrored(mirror, geom["det"], geom["rotation"])
     is_transformed = (
         mirror
         or (geom["det"] < 0.0)
@@ -309,8 +446,10 @@ def prefilter_pair(
             priority *= 2.50
         if mirror or geom["det"] < 0.0:
             priority *= 2.00
-        if geom["rotation"] > 5.0:
+        if geom["rotation"] >= 8.0:
             priority *= 1.80
+        elif geom["rotation"] > 5.0:
+            priority *= 1.35
         if geom["overlap_frac"] < 0.85:
             priority *= 1.45
         if min_area >= 25000.0:
@@ -337,6 +476,7 @@ def prefilter_pair(
         "stored_zncc": stored_zncc,
         "stored_null": stored_null,
         "mirror": mirror,
+        "rotated_or_mirrored": rotated_or_mirrored,
         "is_transformed": is_transformed,
         "channels": list(channels) if isinstance(channels, (list, tuple)) else ["lightness", "lightness"],
         "matrix": pair.get("matrix"),
@@ -352,6 +492,7 @@ def select_best_pair(
     min_score: float = 0.70,
     hit_score: float = 0.95,
     mode: str = "high_yield",
+    allow_zoom_insets: bool = False,
 ) -> tuple[dict[str, Any] | None, str]:
     """Evaluate top-level hit + any `other_examples`, returning the highest-priority passing pair."""
     if not isinstance(evidence_json, dict):
@@ -371,6 +512,7 @@ def select_best_pair(
             min_score=min_score,
             hit_score=hit_score,
             mode=mode,
+            allow_zoom_insets=allow_zoom_insets,
         )
         if not ok:
             if idx == 0:
@@ -417,9 +559,34 @@ def query_candidates(
         raise ValueError(f"Unsupported --journal value: {journal!r}")
 
     if mode == "high_yield":
-        outer_order = """
-            (evidence_json#>>'{a,0}' <> evidence_json#>>'{b,0}') DESC,
-            COALESCE((evidence_json->>'mirror')::boolean, false) DESC,
+        rot_or_mirror_sql = """(
+            COALESCE((evidence_json->>'mirror')::boolean, false)
+            OR (
+                jsonb_typeof(evidence_json->'matrix') = 'array'
+                AND jsonb_array_length(evidence_json->'matrix') = 3
+                AND jsonb_typeof(evidence_json->'matrix'->0) = 'array'
+                AND jsonb_typeof(evidence_json->'matrix'->1) = 'array'
+                AND (
+                    (
+                        (evidence_json#>>'{matrix,0,0}')::double precision
+                        * (evidence_json#>>'{matrix,1,1}')::double precision
+                        - (evidence_json#>>'{matrix,0,1}')::double precision
+                        * (evidence_json#>>'{matrix,1,0}')::double precision
+                    ) < 0.0
+                    OR ABS(ATAN2(
+                        (evidence_json#>>'{matrix,1,0}')::double precision,
+                        (evidence_json#>>'{matrix,0,0}')::double precision
+                    )) >= 0.13962634
+                )
+            )
+        )"""
+        outer_order = f"""
+            (
+                (evidence_json#>>'{{a,0}}' <> evidence_json#>>'{{b,0}}')
+                AND {rot_or_mirror_sql}
+            ) DESC,
+            (evidence_json#>>'{{a,0}}' <> evidence_json#>>'{{b,0}}') DESC,
+            {rot_or_mirror_sql} DESC,
             citations DESC NULLS LAST,
             COALESCE((evidence_json->>'inliers')::int, 0) DESC,
             hit_id ASC
@@ -816,6 +983,118 @@ def _active_color_channels(crop: np.ndarray) -> tuple[set[str], bool]:
     return active, is_gray
 
 
+def _is_dark_fluorescence(crop: np.ndarray) -> bool:
+    """Return True if crop has the dark background typical of fluorescence microscopy."""
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    med = float(np.median(gray))
+    if med < 40.0:
+        return True
+    dark_frac = float((gray < 50).mean())
+    return med < 50.0 and dark_frac >= 0.55
+
+
+def _best_channel_zncc(crop_a: np.ndarray, crop_b: np.ndarray) -> float:
+    """Compute max exact-framing (0-shift) ZNCC across grayscale and B/G/R channels."""
+    if crop_a.shape[:2] != crop_b.shape[:2]:
+        crop_b = cv2.resize(
+            crop_b, (crop_a.shape[1], crop_a.shape[0]), interpolation=cv2.INTER_LINEAR
+        )
+    ga = cv2.cvtColor(crop_a, cv2.COLOR_BGR2GRAY)
+    gb = cv2.cvtColor(crop_b, cv2.COLOR_BGR2GRAY)
+    best = _zncc_1d(ga.ravel(), gb.ravel())
+    for c in range(3):
+        z = _zncc_1d(crop_a[:, :, c].ravel(), crop_b[:, :, c].ravel())
+        if z > best:
+            best = z
+    return best
+
+
+def _is_channel_subset_pair(crop_a: np.ndarray, crop_b: np.ndarray) -> bool:
+    """Return True if one crop is monochrome/subset-channel of the other multi-channel crop."""
+    active_a, is_gray_a = _active_color_channels(crop_a)
+    active_b, is_gray_b = _active_color_channels(crop_b)
+
+    mono_a = is_gray_a or len(active_a) == 1
+    mono_b = is_gray_b or len(active_b) == 1
+    multi_color_a = (not is_gray_a) and len(active_a) >= 2
+    multi_color_b = (not is_gray_b) and len(active_b) >= 2
+
+    if (mono_a and multi_color_b) or (mono_b and multi_color_a):
+        return True
+    if (1 <= len(active_a) <= 2 and active_a < active_b) or (
+        1 <= len(active_b) <= 2 and active_b < active_a
+    ):
+        return True
+    return False
+
+
+def _detect_split_panel_merge(crop_a: np.ndarray, crop_b: np.ndarray) -> bool:
+    """Detect when one dark-background fluorescence crop spans ~2 stacked or side-by-side
+    subpanels while the other is a single subpanel matching one half at ~0 shift.
+    """
+    ah, aw = crop_a.shape[:2]
+    bh, bw = crop_b.shape[:2]
+    if min(ah, aw, bh, bw) < 24:
+        return False
+
+    w_ratio = max(aw / float(bw), bw / float(aw))
+    h_ratio = max(ah / float(bh), bh / float(ah))
+
+    halves: list[np.ndarray] = []
+    single: np.ndarray | None = None
+
+    if w_ratio >= 1.65 and 0.80 <= (ah / float(bh)) <= 1.25:
+        double, single = (crop_a, crop_b) if aw > bw else (crop_b, crop_a)
+        dw = double.shape[1]
+        sw = min(single.shape[1], dw)
+        if sw >= 24:
+            halves = [double[:, :sw], double[:, max(0, dw - sw) :]]
+    elif h_ratio >= 1.65 and 0.80 <= (aw / float(bw)) <= 1.25:
+        double, single = (crop_a, crop_b) if ah > bh else (crop_b, crop_a)
+        dh = double.shape[0]
+        sh = min(single.shape[0], dh)
+        if sh >= 24:
+            halves = [double[:sh, :], double[max(0, dh - sh) :, :]]
+
+    if not halves or single is None:
+        return False
+
+    for half in halves:
+        zncc_half = _best_channel_zncc(half, single)
+        if zncc_half >= 0.65:
+            return True
+        if zncc_half >= 0.45 and _is_channel_subset_pair(half, single):
+            return True
+    return False
+
+
+def _compute_shift_frac(
+    matrix: Any | None,
+    crop_a: np.ndarray,
+    crop_b: np.ndarray,
+    shift_frac: float | None = None,
+) -> float | None:
+    """Compute normalized center-to-center internal FOV shift fraction from homography."""
+    if shift_frac is not None:
+        return float(shift_frac)
+    if matrix is None:
+        return None
+    try:
+        H = np.asarray(matrix, dtype=np.float64)
+        if H.shape != (3, 3) or not np.all(np.isfinite(H)) or abs(H[2, 2]) < 1e-9:
+            return None
+        H = H / H[2, 2]
+        ah, aw = float(crop_a.shape[0]), float(crop_a.shape[1])
+        bh, bw = float(crop_b.shape[0]), float(crop_b.shape[1])
+        center_b = np.float32([[[0.5 * bw, 0.5 * bh]]])
+        proj = cv2.perspectiveTransform(center_b, H)[0, 0]
+        dx = abs(float(proj[0]) - 0.5 * aw)
+        dy = abs(float(proj[1]) - 0.5 * ah)
+        return max(dx / max(1.0, min(aw, bw)), dy / max(1.0, min(ah, bh)))
+    except Exception:
+        return None
+
+
 def detect_channel_subset_merge(
     crop_a: np.ndarray,
     crop_b: np.ndarray,
@@ -825,63 +1104,81 @@ def detect_channel_subset_merge(
     det: float,
     box_a: tuple[int, int, int, int] | None = None,
     box_b: tuple[int, int, int, int] | None = None,
+    fig_width: int | None = None,
     fig_height: int | None = None,
+    scale_x: float | None = None,
+    scale_y: float | None = None,
+    shift_frac: float | None = None,
+    matrix: Any | None = None,
+    mode: str = "high_yield",
     allow_same_row_fluorescence: bool = False,
 ) -> tuple[bool, str]:
-    """Reject same-figure dark-background fluorescence channel-vs-merge and tint-shift FPs.
+    """Reject same-figure dark-background fluorescence split-channel/merge and grid FPs.
 
-    Returns (rejected, reason).
+    Returns (rejected, reason) with reason in:
+      - 'split_panel_merge': 2-subpanel double box vs single subpanel merge
+      - 'channel_subset_merge': monochrome/subset-channel vs multi-channel merge
+      - 'same_row_fluorescence': same-row/column tint shift
+      - 'same_grid_fluorescence': same-row/column exact-framing (~0 shift) empty-channel merge
+      - 'ok': not rejected
     """
     if not same_figure:
         return False, "ok"
-    if det <= 0.0 or abs(rotation) >= 5.0:
+    if det <= 0.0 or abs(rotation) >= 6.0:
         return False, "ok"
 
-    med_a = float(np.median(cv2.cvtColor(crop_a, cv2.COLOR_BGR2GRAY)))
-    med_b = float(np.median(cv2.cvtColor(crop_b, cv2.COLOR_BGR2GRAY)))
-    if med_a >= 40.0 or med_b >= 40.0:
+    if not (_is_dark_fluorescence(crop_a) and _is_dark_fluorescence(crop_b)):
         return False, "ok"
 
-    active_a, is_gray_a = _active_color_channels(crop_a)
-    active_b, is_gray_b = _active_color_channels(crop_b)
+    # 1. 2-subpanel-box merge filter (side-by-side or stacked double box vs single subpanel)
+    if mode == "high_yield" and not allow_same_row_fluorescence:
+        if _detect_split_panel_merge(crop_a, crop_b):
+            return True, "split_panel_merge"
 
-    mono_a = is_gray_a or len(active_a) == 1
-    mono_b = is_gray_b or len(active_b) == 1
-    multi_color_a = (not is_gray_a) and len(active_a) >= 2
-    multi_color_b = (not is_gray_b) and len(active_b) >= 2
+    eff_shift_frac = _compute_shift_frac(matrix, crop_a, crop_b, shift_frac=shift_frac)
 
-    # 1. Monochrome / single-channel vs multi-channel color merge
-    if (mono_a and multi_color_b) or (mono_b and multi_color_a):
+    # Protect shifted-FOV fluorescence composites (e.g. shifted nuclei/vasculature across conditions)
+    if eff_shift_frac is not None and eff_shift_frac >= 0.12:
+        return False, "ok"
+
+    # 2. Monochrome / single-channel vs multi-channel color merge, or strict 1-2 channel subset
+    if abs(rotation) < 5.0 and _is_channel_subset_pair(crop_a, crop_b):
         return True, "channel_subset_merge"
 
-    # 2. Strict 1-2 channel subset of the other crop's channels
-    if (1 <= len(active_a) <= 2 and active_a < active_b) or (
-        1 <= len(active_b) <= 2 and active_b < active_a
-    ):
-        return True, "channel_subset_merge"
+    # 3. Same-row or same-column dark-background fluorescence filters
+    if not allow_same_row_fluorescence and box_a is not None and box_b is not None:
+        same_row, same_col = _is_same_row_or_col(
+            box_a, box_b, fig_width=fig_width, fig_height=fig_height
+        )
+        if same_row or same_col:
+            # 3a. RGB channel ratio / tint shift
+            def _rgb_ratio_vec(crop: np.ndarray) -> np.ndarray:
+                fg = np.max(crop, axis=2) > 25
+                if int(fg.sum()) >= 20:
+                    means = crop[fg].mean(axis=0).astype(np.float64)
+                else:
+                    means = crop.reshape(-1, 3).mean(axis=0).astype(np.float64)
+                total = float(means.sum())
+                return means / total if total > 1e-6 else np.zeros(3, dtype=np.float64)
 
-    # 3. Same-row dark-background fluorescence with RGB channel ratio / tint shift
-    if (
-        not allow_same_row_fluorescence
-        and box_a is not None
-        and box_b is not None
-        and fig_height is not None
-        and fig_height > 0
-        and abs(box_a[1] - box_b[1]) <= 0.05 * float(fig_height)
-    ):
-        def _rgb_ratio_vec(crop: np.ndarray) -> np.ndarray:
-            fg = np.max(crop, axis=2) > 25
-            if int(fg.sum()) >= 20:
-                means = crop[fg].mean(axis=0).astype(np.float64)
-            else:
-                means = crop.reshape(-1, 3).mean(axis=0).astype(np.float64)
-            total = float(means.sum())
-            return means / total if total > 1e-6 else np.zeros(3, dtype=np.float64)
+            vec_a = _rgb_ratio_vec(crop_a)
+            vec_b = _rgb_ratio_vec(crop_b)
+            if float(np.max(np.abs(vec_a - vec_b))) >= 0.08:
+                return True, "same_row_fluorescence"
 
-        vec_a = _rgb_ratio_vec(crop_a)
-        vec_b = _rgb_ratio_vec(crop_b)
-        if float(np.max(np.abs(vec_a - vec_b))) >= 0.08:
-            return True, "same_row_fluorescence"
+            # 3b. Same-row/same-column exact-framing fluorescence grid (catches empty-channel merges)
+            if mode == "high_yield" and eff_shift_frac is not None and eff_shift_frac < 0.08:
+                sx = float(scale_x) if scale_x is not None else 1.0
+                sy = float(scale_y) if scale_y is not None else 1.0
+                scale = math.sqrt(sx * sy)
+                aw, ah = float(box_a[2]), float(box_a[3])
+                bw, bh = float(box_b[2]), float(box_b[3])
+                dims_similar = (
+                    0.80 <= (aw / max(1.0, bw)) <= 1.25
+                    and 0.80 <= (ah / max(1.0, bh)) <= 1.25
+                )
+                if 0.85 <= scale <= 1.18 and dims_similar:
+                    return True, "same_grid_fluorescence"
 
     return False, "ok"
 
@@ -1147,6 +1444,7 @@ def process_candidate(
     min_zncc: float,
     mode: str = "high_yield",
     allow_same_row_fluorescence: bool = False,
+    allow_zoom_insets: bool = False,
 ) -> tuple[dict[str, Any] | None, str]:
     """Download figure(s), crop matched regions, run pixel & ZNCC checks, save crops."""
     pair = item["pair"]
@@ -1195,7 +1493,13 @@ def process_candidate(
         det=pair["det"],
         box_a=pair["box_a"],
         box_b=pair["box_b"],
+        fig_width=img_a.shape[1] if pair["same_figure"] else None,
         fig_height=img_a.shape[0] if pair["same_figure"] else None,
+        scale_x=pair.get("scale_x"),
+        scale_y=pair.get("scale_y"),
+        shift_frac=pair.get("shift_frac"),
+        matrix=pair.get("matrix"),
+        mode=mode,
         allow_same_row_fluorescence=allow_same_row_fluorescence,
     )
     if is_chan_fp:
@@ -1205,22 +1509,54 @@ def process_candidate(
     if aligned_zncc < min_zncc:
         return None, "low_aligned_zncc"
 
+    # Secondary post-alignment zoom-inset check (catches cases where post-alignment overlap <= 0.35)
+    is_zoom_fp, zoom_reason = detect_zoom_inset(
+        same_figure=pair["same_figure"],
+        rotation=pair["rotation"],
+        det=pair["det"],
+        mirror=pair["mirror"],
+        scale=float(pair.get("scale", math.sqrt(pair.get("scale_x", 1.0) * pair.get("scale_y", 1.0)))),
+        overlap_frac=overlap_frac,
+        min_cov=pair.get("min_cov"),
+        box_a=pair["box_a"],
+        box_b=pair["box_b"],
+        fig_width=img_a.shape[1] if pair["same_figure"] else None,
+        fig_height=img_a.shape[0] if pair["same_figure"] else None,
+        allow_zoom_insets=allow_zoom_insets,
+        mode=mode,
+    )
+    if is_zoom_fp:
+        return None, zoom_reason
+
     med_a = float(np.median(cv2.cvtColor(crop_a, cv2.COLOR_BGR2GRAY)))
     med_b = float(np.median(cv2.cvtColor(crop_b, cv2.COLOR_BGR2GRAY)))
     median_brightness = round(0.5 * (med_a + med_b), 1)
     is_brightfield = (med_a > 100.0) and (med_b > 100.0)
+    is_non_dark = not (_is_dark_fluorescence(crop_a) and _is_dark_fluorescence(crop_b))
+    rotated_or_mirrored = is_rotated_or_mirrored(
+        bool(pair["mirror"]), float(pair["det"]), float(pair["rotation"])
+    )
     is_transformed = (
         bool(pair["mirror"])
         or (float(pair["det"]) < 0.0)
         or (abs(float(pair["rotation"])) > 5.0)
         or (overlap_frac < 0.85)
     )
-    is_high_yield = (not pair["same_figure"]) or is_transformed or is_brightfield
+    is_high_yield = (
+        (not pair["same_figure"]) or rotated_or_mirrored or is_transformed or is_non_dark
+    )
+    rank_tier = high_yield_rank_tier(
+        same_figure=pair["same_figure"],
+        rotated_or_mirrored=rotated_or_mirrored,
+        is_non_dark=is_non_dark,
+    )
 
     priority_score = float(pair["priority"])
     if mode == "high_yield":
         if is_brightfield:
             priority_score *= 2.0
+        elif is_non_dark:
+            priority_score *= 1.5
         elif not is_high_yield and median_brightness < 60.0:
             priority_score *= 0.25
     priority_score = round(priority_score, 4)
@@ -1249,6 +1585,9 @@ def process_candidate(
         "det": round(float(pair["det"]), 4),
         "median_brightness": median_brightness,
         "is_brightfield": is_brightfield,
+        "is_non_dark": is_non_dark,
+        "rotated_or_mirrored": rotated_or_mirrored,
+        "rank_tier": rank_tier,
         "is_transformed": is_transformed,
         "is_high_yield": is_high_yield,
         "channels": pair["channels"],
@@ -1303,7 +1642,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--allow-same-row-fluorescence",
         action="store_true",
-        help="Disable same-row dark-background fluorescence tint-shift filter",
+        help="Disable same-row/column & split-panel dark-background fluorescence merge filters",
+    )
+    parser.add_argument(
+        "--allow-zoom-insets",
+        action="store_true",
+        help="Disable disclosed same-figure ~2x-4x zoom-inset filter in high_yield mode",
     )
     parser.add_argument("--min-inliers", type=int, default=25, help="Minimum SIFT inliers (default: 25)")
     parser.add_argument("--min-score", type=float, default=0.70, help="Minimum scanner_hits.score (default: 0.70)")
@@ -1324,6 +1668,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     mode = getattr(args, "mode", "high_yield")
     include_methods = bool(getattr(args, "include_methods", False))
     allow_same_row_fluorescence = bool(getattr(args, "allow_same_row_fluorescence", False))
+    allow_zoom_insets = bool(getattr(args, "allow_zoom_insets", False))
     max_fetch = args.max_fetch or (
         max(args.limit * 12, 400) if mode == "high_yield" else max(args.limit * 6, 120)
     )
@@ -1352,6 +1697,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
             min_score=args.min_score,
             hit_score=float(row.get("score") or 0.0),
             mode=mode,
+            allow_zoom_insets=allow_zoom_insets,
         )
         if best_pair is None:
             prefilter_rejected[reason] += 1
@@ -1361,7 +1707,10 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     if mode == "high_yield":
         prefiltered.sort(
             key=lambda r: (
-                not r["pair"]["same_figure"],
+                high_yield_rank_tier(
+                    same_figure=r["pair"]["same_figure"],
+                    rotated_or_mirrored=bool(r["pair"].get("rotated_or_mirrored")),
+                ),
                 r["pair"]["is_transformed"],
                 r["pair"]["priority"] * math.log1p(max(0, int(r.get("citations") or 0)) + 10),
             ),
@@ -1415,6 +1764,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
                     min_zncc=args.min_zncc,
                     mode=mode,
                     allow_same_row_fluorescence=allow_same_row_fluorescence,
+                    allow_zoom_insets=allow_zoom_insets,
                 )
                 for item in batch
             ]
@@ -1438,18 +1788,21 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
                         break
 
     if mode == "high_yield":
-        high_yield_surviving.sort(
+        all_surviving = high_yield_surviving + other_surviving
+        all_surviving.sort(
             key=lambda e: (
-                not e["same_figure"],
-                e["is_transformed"],
-                e["is_brightfield"],
+                high_yield_rank_tier(
+                    same_figure=e["same_figure"],
+                    rotated_or_mirrored=bool(e.get("rotated_or_mirrored")),
+                    is_non_dark=bool(e.get("is_non_dark", e.get("is_brightfield"))),
+                ),
+                bool(e.get("is_brightfield", False)),
                 e["priority_score"],
                 e["citations"],
             ),
             reverse=True,
         )
-        other_surviving.sort(key=lambda e: (e["priority_score"], e["citations"]), reverse=True)
-        surviving = (high_yield_surviving + other_surviving)[: args.limit]
+        surviving = all_surviving[: args.limit]
     else:
         surviving = (high_yield_surviving + other_surviving)[: args.limit]
 
@@ -1501,6 +1854,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         "mode": mode,
         "include_methods": include_methods,
         "allow_same_row_fluorescence": allow_same_row_fluorescence,
+        "allow_zoom_insets": allow_zoom_insets,
         "min_inliers": args.min_inliers,
         "min_score": args.min_score,
         "min_zncc": args.min_zncc,

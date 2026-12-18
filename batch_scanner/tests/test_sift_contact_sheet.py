@@ -579,3 +579,290 @@ def test_high_yield_mode_prioritizes_transformed_and_cli_defaults():
     assert ok_base and ok_rot
     assert info_rot["is_transformed"] is True
     assert info_rot["priority"] > info_base["priority"]
+
+
+# ---------------------------------------------------------------------------
+# V3 upgrades: split_panel_merge, same_grid_fluorescence, zoom_inset, 5-tier rank
+# ---------------------------------------------------------------------------
+
+
+def test_v3_split_panel_merge_rejects_horizontal_and_vertical_double_boxes():
+    dapi = _make_fluorescence_panel(("B",), seed=101, w=160, h=140)
+    gfp = _make_fluorescence_panel(("G",), seed=101, w=160, h=140)
+    merge = _make_fluorescence_panel(("B", "G"), seed=101, w=160, h=140)
+
+    # Horizontal 2-subpanel double box [DAPI | GFP] (320x140) vs single [Merge] (160x140)
+    double_h = np.concatenate([dapi, gfp], axis=1)
+    rej_h, reason_h = scs.detect_channel_subset_merge(
+        double_h,
+        merge,
+        same_figure=True,
+        rotation=0.8,
+        det=1.0,
+        box_a=(20, 40, 320, 140),
+        box_b=(360, 40, 160, 140),
+        fig_width=800,
+        fig_height=600,
+        mode="high_yield",
+        allow_same_row_fluorescence=False,
+    )
+    assert rej_h is True
+    assert reason_h == "split_panel_merge"
+
+    # Vertical stacked 2-subpanel double box [GFP / DAPI] (160x280) vs single [GFP] (160x140)
+    double_v = np.concatenate([gfp, dapi], axis=0)
+    rej_v, reason_v = scs.detect_channel_subset_merge(
+        double_v,
+        gfp,
+        same_figure=True,
+        rotation=1.2,
+        det=1.0,
+        box_a=(20, 40, 160, 280),
+        box_b=(200, 40, 160, 140),
+        fig_width=800,
+        fig_height=600,
+        mode="high_yield",
+        allow_same_row_fluorescence=False,
+    )
+    assert rej_v is True
+    assert reason_v == "split_panel_merge"
+
+    # Opt-out via --allow-same-row-fluorescence allows it (when not a channel subset of whole box)
+    rej_opt, reason_opt = scs.detect_channel_subset_merge(
+        double_h,
+        merge,
+        same_figure=True,
+        rotation=0.8,
+        det=1.0,
+        box_a=(20, 40, 320, 140),
+        box_b=(360, 40, 160, 140),
+        fig_width=800,
+        fig_height=600,
+        mode="high_yield",
+        allow_same_row_fluorescence=True,
+    )
+    assert rej_opt is False and reason_opt == "ok"
+
+
+def test_v3_same_grid_fluorescence_rejects_same_row_and_same_col_empty_channel_merge():
+    # Single-channel GFP panel vs Merge panel where other channel is dark/empty (both look green-only)
+    gfp = _make_fluorescence_panel(("G",), seed=202, w=160, h=140)
+    empty_merge = gfp.copy()
+
+    # Same row, exact framing (shift ~ 1.5 px -> shift_frac ~ 0.01 < 0.08)
+    rej_row, reason_row = scs.detect_channel_subset_merge(
+        gfp,
+        empty_merge,
+        same_figure=True,
+        rotation=0.4,
+        det=1.0,
+        box_a=(40, 40, 160, 140),
+        box_b=(220, 42, 160, 140),
+        fig_width=800,
+        fig_height=600,
+        scale_x=1.0,
+        scale_y=1.0,
+        matrix=_identity_h(1.5, -1.0),
+        mode="high_yield",
+        allow_same_row_fluorescence=False,
+    )
+    assert rej_row is True
+    assert reason_row == "same_grid_fluorescence"
+
+    # Same column (stacked vertically), exact framing
+    rej_col, reason_col = scs.detect_channel_subset_merge(
+        gfp,
+        empty_merge,
+        same_figure=True,
+        rotation=0.2,
+        det=1.0,
+        box_a=(40, 40, 160, 140),
+        box_b=(42, 200, 160, 140),
+        fig_width=800,
+        fig_height=600,
+        scale_x=1.01,
+        scale_y=0.99,
+        matrix=_identity_h(-2.0, 1.0),
+        mode="high_yield",
+        allow_same_row_fluorescence=False,
+    )
+    assert rej_col is True
+    assert reason_col == "same_grid_fluorescence"
+
+    # Opt-out via allow_same_row_fluorescence=True
+    rej_allow, reason_allow = scs.detect_channel_subset_merge(
+        gfp,
+        empty_merge,
+        same_figure=True,
+        rotation=0.2,
+        det=1.0,
+        box_a=(40, 40, 160, 140),
+        box_b=(42, 200, 160, 140),
+        fig_width=800,
+        fig_height=600,
+        scale_x=1.0,
+        scale_y=1.0,
+        matrix=_identity_h(-2.0, 1.0),
+        mode="high_yield",
+        allow_same_row_fluorescence=True,
+    )
+    assert rej_allow is False and reason_allow == "ok"
+
+
+def test_v3_positive_control_shifted_fluorescence_9443_and_9441_must_survive():
+    # #9443-like: WNV vs YFV fluorescence composite shifted (-48, +104 px) on 300x300 panels
+    fluo_a = _make_fluorescence_panel(("G", "B"), seed=303, w=300, h=300)
+    fluo_b = _make_fluorescence_panel(("G", "B"), seed=303, w=300, h=300)
+    rej_9443, reason_9443 = scs.detect_channel_subset_merge(
+        fluo_a,
+        fluo_b,
+        same_figure=True,
+        rotation=0.5,
+        det=1.0,
+        box_a=(40, 40, 300, 300),
+        box_b=(380, 40, 300, 300),
+        fig_width=1000,
+        fig_height=800,
+        scale_x=1.0,
+        scale_y=1.0,
+        matrix=_identity_h(-48.0, 104.0),
+        mode="high_yield",
+        allow_same_row_fluorescence=False,
+    )
+    assert rej_9443 is False and reason_9443 == "ok"
+
+    # #9441-like: Control/Control vs Prazosin/NICD confocal vasculature shifted (-332, -11 px) in same row
+    vasc_a = _make_fluorescence_panel(("G", "R"), seed=404, w=500, h=400, tint_scale=(0.0, 1.0, 0.4))
+    vasc_b = _make_fluorescence_panel(("G", "R"), seed=404, w=500, h=400, tint_scale=(0.0, 0.8, 0.6))
+    rej_9441, reason_9441 = scs.detect_channel_subset_merge(
+        vasc_a,
+        vasc_b,
+        same_figure=True,
+        rotation=0.3,
+        det=1.0,
+        box_a=(20, 50, 500, 400),
+        box_b=(540, 50, 500, 400),
+        fig_width=1200,
+        fig_height=900,
+        scale_x=1.0,
+        scale_y=1.0,
+        matrix=_identity_h(-332.0, -11.0),
+        mode="high_yield",
+        allow_same_row_fluorescence=False,
+    )
+    assert rej_9441 is False and reason_9441 == "ok"
+
+
+def test_v3_positive_control_zoomed_ihc_9451_and_rotated_brightfield_9432_must_survive():
+    # #9451-like: 1.35x zoom IHC with ~83.7% overlap (MUST NOT be rejected as zoom_inset)
+    ihc_pair = _base_pair(
+        a=["1-fig3.jpg", [40, 40, 220, 220]],
+        b=["1-fig3.jpg", [290, 40, 220, 220]],
+        matrix=[
+            [1.35, 0.0, -25.0],
+            [0.0, 1.35, -25.0],
+            [0.0, 0.0, 1.0],
+        ],
+    )
+    ok_9451, reason_9451, _ = scs.prefilter_pair(ihc_pair, mode="high_yield")
+    assert ok_9451 is True and reason_9451 == "ok"
+
+    rej_zoom_9451, z_reason_9451 = scs.detect_zoom_inset(
+        same_figure=True,
+        rotation=0.2,
+        det=1.35 * 1.35,
+        mirror=False,
+        scale=1.35,
+        overlap_frac=0.837,
+        box_a=(40, 40, 220, 220),
+        box_b=(290, 40, 220, 220),
+        mode="high_yield",
+    )
+    assert rej_zoom_9451 is False and z_reason_9451 == "ok"
+
+    # #9432-like: rotated/mirrored brightfield MUST survive both prefilter and fluorescence checks
+    theta = np.deg2rad(18.0)
+    rot_h = [
+        [float(np.cos(theta)), float(-np.sin(theta)), 12.0],
+        [float(np.sin(theta)), float(np.cos(theta)), 8.0],
+        [0.0, 0.0, 1.0],
+    ]
+    bf_pair = _base_pair(matrix=rot_h)
+    ok_9432, reason_9432, info_9432 = scs.prefilter_pair(bf_pair, mode="high_yield")
+    assert ok_9432 is True and reason_9432 == "ok"
+    assert info_9432["rotated_or_mirrored"] is True
+
+    bf_a = _make_brightfield_ihc_panel(seed=505)
+    bf_b = _make_brightfield_ihc_panel(seed=505)
+    rej_bf, bf_reason = scs.detect_channel_subset_merge(
+        bf_a,
+        bf_b,
+        same_figure=True,
+        rotation=18.0,
+        det=1.0,
+        box_a=(40, 40, 160, 140),
+        box_b=(240, 40, 160, 140),
+        matrix=rot_h,
+        mode="high_yield",
+    )
+    assert rej_bf is False and bf_reason == "ok"
+
+
+def test_v3_zoom_inset_rejects_disclosed_2_5x_inset_and_respects_flag():
+    # Direct helper check: 2.5x zoom, overlap_frac=0.22, unrotated, same figure, adjacent row
+    rej, reason = scs.detect_zoom_inset(
+        same_figure=True,
+        rotation=0.5,
+        det=6.25,
+        mirror=False,
+        scale=2.5,
+        overlap_frac=0.22,
+        box_a=(40, 40, 200, 200),
+        box_b=(260, 40, 200, 200),
+        mode="high_yield",
+        allow_zoom_insets=False,
+    )
+    assert rej is True and reason == "zoom_inset"
+
+    # End-to-end prefilter_pair check (both scale=0.4 and scale=2.5 directions)
+    zoom_pair_shrink = _base_pair(
+        a=["1-fig2.jpg", [40, 40, 240, 240]],
+        b=["1-fig2.jpg", [300, 40, 240, 240]],
+        matrix=[
+            [0.40, 0.0, 70.0],
+            [0.0, 0.40, 70.0],
+            [0.0, 0.0, 1.0],
+        ],
+    )
+    ok_s, reason_s, _ = scs.prefilter_pair(zoom_pair_shrink, mode="high_yield", allow_zoom_insets=False)
+    assert ok_s is False and reason_s == "zoom_inset"
+
+    zoom_pair_expand = _base_pair(
+        a=["1-fig2.jpg", [40, 40, 240, 240]],
+        b=["1-fig2.jpg", [40, 300, 240, 240]],
+        matrix=[
+            [2.50, 0.0, -175.0],
+            [0.0, 2.50, -175.0],
+            [0.0, 0.0, 1.0],
+        ],
+    )
+    ok_e, reason_e, _ = scs.prefilter_pair(zoom_pair_expand, mode="high_yield", allow_zoom_insets=False)
+    assert ok_e is False and reason_e == "zoom_inset"
+
+    # Opt-out via allow_zoom_insets=True
+    ok_allow, reason_allow, _ = scs.prefilter_pair(zoom_pair_shrink, mode="high_yield", allow_zoom_insets=True)
+    assert ok_allow is True and reason_allow == "ok"
+
+    # CLI flag default & opt-out
+    assert scs.parse_args([]).allow_zoom_insets is False
+    assert scs.parse_args(["--allow-zoom-insets"]).allow_zoom_insets is True
+
+
+def test_v3_high_yield_5_tier_priority_order():
+    t1 = scs.high_yield_rank_tier(same_figure=False, rotated_or_mirrored=True, is_non_dark=False)
+    t2 = scs.high_yield_rank_tier(same_figure=False, rotated_or_mirrored=False, is_non_dark=False)
+    t3 = scs.high_yield_rank_tier(same_figure=True, rotated_or_mirrored=True, is_non_dark=False)
+    t4 = scs.high_yield_rank_tier(same_figure=True, rotated_or_mirrored=False, is_non_dark=True)
+    t5 = scs.high_yield_rank_tier(same_figure=True, rotated_or_mirrored=False, is_non_dark=False)
+    assert (t1, t2, t3, t4, t5) == (5, 4, 3, 2, 1)
+    assert t1 > t2 > t3 > t4 > t5
