@@ -2,15 +2,18 @@
 # requires-python = ">=3.12"
 # dependencies = ["psycopg[binary]>=3.2"]
 # ///
-"""Ensure GCE Spot scanner VMs stay active until the free PMC OA / NIHMS queue drains.
+"""Keep GCE Spot scanners (and budget-capped Cloud Run burst) running until all PMC OA drains.
 
-Designed to be invoked periodically by a systemd user timer (every 10-15 min):
-  1. Checks pending counts for pmc_oa and nih_author_manuscript in Cloud SQL.
-  2. Requeues stale claims older than 75 minutes if no Spot VM owns them.
-  3. Lists active GCE Spot VMs matching `science-audit-spot-oa-*`.
-  4. Launches replacement Spot VMs (via infra/launch_spot_scanner.sh) across
-     us-central1 zones up to --target-vms while pending > 0.
-  5. When pending == 0, exits cleanly without launching anything.
+Designed to be invoked every 5 minutes by science-audit-spot-keeper.timer:
+  1. Requeues stale OA claims older than 75 minutes.
+  2. Auto-refills grade_s_candidates with the next full-corpus PMC OA tier from
+     pmc.duckdb whenever pmc_oa_pending drops below --refill-threshold.
+  3. Reads live CPUS_ALL_REGIONS quota and active `science-audit-spot-oa-*` VMs.
+  4. Launches Spot VMs across us-central1 and us-east1 (up to --target-vms or
+     live CPUS_ALL_REGIONS quota).
+  5. While CPUS_ALL_REGIONS <= 32 AND Cloud Run spend < --cloud-run-max-usd,
+     keeps 1 budget-capped Cloud Run Jobs execution (--cloud-run-tasks) running
+     back-to-back until Spot quota increases or budget cap is reached.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import os
 import subprocess
 import sys
 import time
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -30,8 +34,90 @@ if str(ROOT) not in sys.path:
 
 from scripts.audit_db import connect
 
-ZONES = ("us-central1-a", "us-central1-b", "us-central1-c", "us-central1-f")
+ZONES = (
+    "us-central1-a",
+    "us-central1-b",
+    "us-central1-c",
+    "us-central1-f",
+    "us-east1-b",
+    "us-east1-c",
+    "us-east1-d",
+)
 VM_PREFIX = "science-audit-spot-oa-"
+MAX_VMS_PER_REGION = 6  # 6 * 32 = 192 vCPUs <= 200 N2_CPUS and <= 8 IN_USE_ADDRESSES
+STATE_DIR = Path.home() / ".cache/science-audit-scanner"
+STATE_FILE = STATE_DIR / "fleet_keeper_state.json"
+REFILL_ORDER = (
+    "hindawi_dove_spandidos",
+    "mdpi_all",
+    "frontiers_all",
+    "bmc_all",
+    "wiley_elsevier_oup_oa",
+    "remaining_pmc_oa",
+)
+# Cloud Run Gen2 1 vCPU + 2 GiB ≈ $0.1044/task-hr
+USD_PER_CR_TASK_HOUR = 0.1044
+
+
+def load_state() -> dict:
+    if STATE_FILE.is_file():
+        try:
+            return json.loads(STATE_FILE.read_text())
+        except (OSError, ValueError):
+            pass
+    return {"cloud_run_spent_usd": 0.0, "cloud_run_executions": [], "ingested_presets": []}
+
+
+def save_state(state: dict) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2))
+    tmp.replace(STATE_FILE)
+
+
+def vcpus_for_machine(machine_type: str) -> int:
+    try:
+        return int(machine_type.rsplit("-", 1)[-1])
+    except ValueError:
+        return 32
+
+
+def global_cpu_quota(project: str) -> tuple[int, int]:
+    out = subprocess.check_output(
+        [
+            "gcloud",
+            "compute",
+            "project-info",
+            "describe",
+            "--project",
+            project,
+            "--format=json(quotas)",
+        ],
+        text=True,
+    )
+    data = json.loads(out or "{}")
+    for q in data.get("quotas", []):
+        if q.get("metric") == "CPUS_ALL_REGIONS":
+            return int(float(q.get("limit", 32))), int(float(q.get("usage", 0)))
+    return 32, 0
+
+
+def resolve_scanner_image(project: str) -> str:
+    return subprocess.check_output(
+        [
+            "gcloud",
+            "run",
+            "jobs",
+            "describe",
+            "science-audit-batch-scanner",
+            "--project",
+            project,
+            "--region",
+            "us-central1",
+            "--format=value(spec.template.spec.template.spec.containers[0].image)",
+        ],
+        text=True,
+    ).strip()
 
 
 def queue_status() -> dict[str, int]:
@@ -84,9 +170,103 @@ def list_active_spot_vms(project: str) -> list[dict]:
     return json.loads(out or "[]")
 
 
+def list_running_cloud_run_executions(project: str) -> list[str]:
+    out = subprocess.check_output(
+        [
+            "gcloud",
+            "run",
+            "jobs",
+            "executions",
+            "list",
+            "--job=science-audit-batch-scanner",
+            "--project",
+            project,
+            "--region=us-central1",
+            "--limit=10",
+            "--format=json(metadata.name,status.runningCount,status.completionTime)",
+        ],
+        text=True,
+    )
+    items = json.loads(out or "[]")
+    running = []
+    for item in items:
+        st = item.get("status") or {}
+        if not st.get("completionTime"):
+            running.append((item.get("metadata") or {}).get("name", ""))
+    return [n for n in running if n]
+
+
+def launch_cloud_run_burst(project: str, tasks: int, corpus_filter: str) -> str | None:
+    proc = subprocess.run(
+        [
+            "gcloud",
+            "run",
+            "jobs",
+            "execute",
+            "science-audit-batch-scanner",
+            "--project",
+            project,
+            "--region=us-central1",
+            "--tasks",
+            str(tasks),
+            "--update-env-vars",
+            (
+                f"BATCH_CORPUS_FILTER={corpus_filter},"
+                "BATCH_MAX_PAPERS=2000,"
+                "BATCH_CLAIM_SIZE=25,"
+                "BATCH_RUST_THREADS=1,"
+                "BATCH_SKIP_HIGH_FP=0,"
+                "BATCH_SOFT_DEADLINE_SEC=3400,"
+                "PUBLISHER_MIN_INTERVAL_SEC=0"
+            ),
+            "--async",
+            "--quiet",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode == 0:
+        msg = (proc.stdout + "\n" + proc.stderr).strip()
+        print(f"LAUNCHED Cloud Run burst ({tasks} tasks, filter={corpus_filter}): {msg[:240]}", flush=True)
+        return datetime.now(timezone.utc).isoformat()
+    print(f"FAILED Cloud Run burst: {proc.stderr.strip()[:300]}", flush=True)
+    return None
+
+
+def maybe_refill_queue(state: dict, pmc_oa_pending: int, threshold: int) -> bool:
+    if pmc_oa_pending >= threshold:
+        return False
+    done = set(state.get("ingested_presets", []))
+    for preset in REFILL_ORDER:
+        if preset in done:
+            continue
+        print(f"pmc_oa_pending={pmc_oa_pending:,} < {threshold:,}; ingesting next preset '{preset}'...", flush=True)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts/ingest_full_oa_journals.py"),
+                "--preset",
+                preset,
+                "--apply",
+            ],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+        )
+        print(proc.stdout[-800:] if proc.stdout else "", flush=True)
+        if proc.returncode == 0:
+            state.setdefault("ingested_presets", []).append(preset)
+            save_state(state)
+            return True
+        print(f"Refill preset '{preset}' failed: {proc.stderr[-400:]}", flush=True)
+        return False
+    return False
+
+
 def launch_vm(
     *,
     project: str,
+    image: str,
     vm_name: str,
     zone: str,
     machine_type: str,
@@ -99,6 +279,7 @@ def launch_vm(
     env.update(
         {
             "GCP_PROJECT": project,
+            "BATCH_SCANNER_IMAGE": image,
             "SPOT_ZONE": zone,
             "SPOT_VM_NAME": vm_name,
             "SPOT_MACHINE_TYPE": machine_type,
@@ -128,26 +309,54 @@ def launch_vm(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", default="mbuffett-personal")
-    parser.add_argument("--target-vms", type=int, default=3)
-    parser.add_argument("--machine-type", default="n2-highcpu-64")
-    parser.add_argument("--workers", type=int, default=52)
+    parser.add_argument("--target-vms", type=int, default=12)
+    parser.add_argument("--auto-scale-to-quota", action="store_true")
+    parser.add_argument("--machine-type", default="n2-highcpu-32")
+    parser.add_argument("--workers", type=int, default=28)
     parser.add_argument("--max-hours", type=int, default=8)
-    parser.add_argument("--max-papers", type=int, default=200000)
+    parser.add_argument("--max-papers", type=int, default=150000)
+    parser.add_argument("--cloud-run-tasks", type=int, default=0,
+                        help="If >0 and CPUS_ALL_REGIONS<=32, keep 1 Cloud Run burst execution running up to budget cap")
+    parser.add_argument("--cloud-run-max-usd", type=float, default=110.0)
+    parser.add_argument("--auto-refill", action="store_true",
+                        help="Automatically ingest next PMC OA S3 tier when pending drops below --refill-threshold")
+    parser.add_argument("--refill-threshold", type=int, default=150000)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
+    state = load_state()
     requeued = requeue_stale_oa_claims(75)
     status = queue_status()
+
+    if args.auto_refill and not args.dry_run:
+        if maybe_refill_queue(state, status["pmc_oa_pending"], args.refill_threshold):
+            status = queue_status()
+
     active = list_active_spot_vms(args.project)
-    active_zones = {vm["zone"].rsplit("/", 1)[-1] for vm in active}
+    vcpus_per_vm = vcpus_for_machine(args.machine_type)
+    cpu_limit, cpu_usage = global_cpu_quota(args.project)
+
+    region_counts: Counter[str] = Counter()
+    zone_counts: Counter[str] = Counter()
+    for vm in active:
+        z = vm["zone"].rsplit("/", 1)[-1]
+        zone_counts[z] += 1
+        region_counts[z.rsplit("-", 1)[0]] += 1
+
     pending_total = status["pmc_oa_pending"] + status["nihms_pending"]
+    quota_max_vms = max(1, cpu_limit // vcpus_per_vm)
+    cap_vms = min(args.target_vms, quota_max_vms) if args.auto_scale_to_quota else args.target_vms
 
     print(
         json.dumps(
             {
                 "ts": datetime.now(timezone.utc).isoformat(),
                 "requeued_stale": requeued,
+                "cpu_quota_limit": cpu_limit,
+                "cpu_quota_usage": cpu_usage,
+                "cap_vms": cap_vms,
                 "active_vms": [vm["name"] for vm in active],
+                "cloud_run_spent_usd": round(state.get("cloud_run_spent_usd", 0.0), 2),
                 **status,
             }
         ),
@@ -155,49 +364,76 @@ def main() -> None:
     )
 
     if pending_total <= 0:
-        print("OA queue empty; no Spot VMs needed.", flush=True)
-        return
-
-    # Scale desired VMs down cleanly when only a small tail remains.
-    desired = min(args.target_vms, max(1, (pending_total + 4999) // 5000))
-    need = desired - len(active)
-    if need <= 0:
-        print(f"Already at target Spot fleet ({len(active)}/{desired}).", flush=True)
+        print("OA queue empty; no Spot VMs or Cloud Run needed.", flush=True)
         return
 
     corpus_filter = "pmc_oa" if status["pmc_oa_pending"] > 0 else "nih_author_manuscript"
-    ordered_zones = [z for z in ZONES if z not in active_zones] + [z for z in ZONES if z in active_zones]
-    stamp = datetime.now(timezone.utc).strftime("%m%d%H%M")
 
-    launched = 0
-    for idx in range(need):
-        vm_name = f"{VM_PREFIX}{stamp}-{idx + 1}"
-        if args.dry_run:
-            print(f"[dry-run] would launch {vm_name} ({args.machine_type}, {args.workers}w, filter={corpus_filter})", flush=True)
-            launched += 1
-            continue
-        ok = False
-        for zone in ordered_zones:
-            if launch_vm(
-                project=args.project,
-                vm_name=vm_name,
-                zone=zone,
-                machine_type=args.machine_type,
-                workers=args.workers,
-                corpus_filter=corpus_filter,
-                max_hours=args.max_hours,
-                max_papers=args.max_papers,
-            ):
-                ordered_zones = [z for z in ordered_zones if z != zone] + [zone]
-                launched += 1
-                ok = True
-                time.sleep(2)
+    # 1. Keep GCE Spot VMs at target capacity (auto-scales the instant CPUS_ALL_REGIONS increases)
+    desired = min(cap_vms, max(1, (pending_total + 4999) // 5000))
+    need = desired - len(active)
+    if need > 0:
+        image = resolve_scanner_image(args.project)
+        stamp = datetime.now(timezone.utc).strftime("%m%d%H%M")
+        launched = 0
+        for idx in range(need):
+            eligible_zones = [
+                z for z in ZONES if region_counts[z.rsplit("-", 1)[0]] < MAX_VMS_PER_REGION
+            ]
+            if not eligible_zones:
                 break
-        if not ok:
-            print(f"Could not provision {vm_name} in any zone; will retry next cycle.", flush=True)
-            break
+            eligible_zones.sort(key=lambda z: (region_counts[z.rsplit("-", 1)[0]], zone_counts[z]))
+            vm_name = f"{VM_PREFIX}{stamp}-{idx + 1}"
+            if args.dry_run:
+                print(f"[dry-run] would launch {vm_name} in {eligible_zones[0]}", flush=True)
+                launched += 1
+                continue
+            ok = False
+            for zone in eligible_zones:
+                if launch_vm(
+                    project=args.project,
+                    image=image,
+                    vm_name=vm_name,
+                    zone=zone,
+                    machine_type=args.machine_type,
+                    workers=args.workers,
+                    corpus_filter=corpus_filter,
+                    max_hours=args.max_hours,
+                    max_papers=args.max_papers,
+                ):
+                    zone_counts[zone] += 1
+                    region_counts[zone.rsplit("-", 1)[0]] += 1
+                    launched += 1
+                    ok = True
+                    time.sleep(2)
+                    break
+            if not ok:
+                break
+        print(f"Spot cycle: launched {launched}/{need} VMs.", flush=True)
 
-    print(f"Cycle complete: launched {launched}/{need} Spot VMs.", flush=True)
+    # 2. Budget-capped Cloud Run burst ONLY while GCE quota is still capped at <= 32 vCPUs
+    if args.cloud_run_tasks > 0 and cpu_limit <= 32:
+        exec_cost = round(args.cloud_run_tasks * USD_PER_CR_TASK_HOUR, 2)
+        spent = float(state.get("cloud_run_spent_usd", 0.0))
+        running_cr = list_running_cloud_run_executions(args.project)
+        if running_cr:
+            print(f"Cloud Run burst active: {running_cr} (est spent=${spent:.2f}/${args.cloud_run_max_usd:.0f})", flush=True)
+        elif spent + exec_cost <= args.cloud_run_max_usd:
+            if args.dry_run:
+                print(f"[dry-run] would launch Cloud Run burst ({args.cloud_run_tasks} tasks, ~${exec_cost})", flush=True)
+            else:
+                ts = launch_cloud_run_burst(args.project, args.cloud_run_tasks, corpus_filter)
+                if ts:
+                    state["cloud_run_spent_usd"] = round(spent + exec_cost, 2)
+                    state.setdefault("cloud_run_executions", []).append(
+                        {"ts": ts, "tasks": args.cloud_run_tasks, "est_usd": exec_cost, "filter": corpus_filter}
+                    )
+                    save_state(state)
+        else:
+            print(
+                f"Cloud Run budget cap reached (${spent:.2f}/${args.cloud_run_max_usd:.0f}); Spot VM continues alone.",
+                flush=True,
+            )
 
 
 if __name__ == "__main__":

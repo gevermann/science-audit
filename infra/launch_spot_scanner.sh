@@ -64,7 +64,8 @@ for _ in \$(seq 1 30); do
 done
 
 # Configure Artifact Registry auth & pull scanner image
-gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+IMAGE_HOST="${IMAGE%%/*}"
+gcloud auth configure-docker "\${IMAGE_HOST}" --quiet
 docker pull "${IMAGE}"
 
 # Fetch DATABASE_URL directly from Secret Manager into a root-only env file (never in VM metadata)

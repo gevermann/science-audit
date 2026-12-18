@@ -154,6 +154,52 @@ TIERS = {
         12.0,
         "B",
     ),
+    "hindawi_dove_spandidos": (
+        "("
+        "lower(i.doi) LIKE '10.1155/%' "
+        "OR lower(i.doi) LIKE '10.2147/%' "
+        "OR lower(i.doi) LIKE '10.3892/%'"
+        ")",
+        58.0,
+        5.5,
+        "B",
+    ),
+    "mdpi_all": (
+        "lower(i.doi) LIKE '10.3390/%'",
+        52.0,
+        5.5,
+        "B",
+    ),
+    "frontiers_all": (
+        "lower(i.doi) LIKE '10.3389/%'",
+        46.0,
+        5.5,
+        "B",
+    ),
+    "bmc_all": (
+        "lower(i.doi) LIKE '10.1186/%'",
+        40.0,
+        5.5,
+        "B",
+    ),
+    "wiley_elsevier_oup_oa": (
+        "("
+        "lower(i.doi) LIKE '10.1016/%' "
+        "OR lower(i.doi) LIKE '10.1002/%' "
+        "OR lower(i.doi) LIKE '10.1111/%' "
+        "OR lower(i.doi) LIKE '10.1093/%' "
+        "OR lower(i.doi) LIKE '10.1038/%'"
+        ")",
+        34.0,
+        5.5,
+        "B",
+    ),
+    "remaining_pmc_oa": (
+        "i.yr >= 2000",
+        24.0,
+        9.0,
+        "B",
+    ),
 }
 
 PRESETS = {
@@ -163,7 +209,24 @@ PRESETS = {
     "sci_rep": ["sci_rep"],
     "tier1_to_3": ["plos_one", "plos_sisters", "flagship_oa", "sci_rep"],
     "megajournals_oa": ["megajournals_oa"],
-    "all": ["plos_one", "plos_sisters", "flagship_oa", "sci_rep", "megajournals_oa"],
+    "hindawi_dove_spandidos": ["hindawi_dove_spandidos"],
+    "mdpi_all": ["mdpi_all"],
+    "frontiers_all": ["frontiers_all"],
+    "bmc_all": ["bmc_all"],
+    "wiley_elsevier_oup_oa": ["wiley_elsevier_oup_oa"],
+    "remaining_pmc_oa": ["remaining_pmc_oa"],
+    "all": [
+        "plos_one",
+        "plos_sisters",
+        "flagship_oa",
+        "sci_rep",
+        "hindawi_dove_spandidos",
+        "mdpi_all",
+        "frontiers_all",
+        "bmc_all",
+        "wiley_elsevier_oup_oa",
+        "remaining_pmc_oa",
+    ],
 }
 
 
