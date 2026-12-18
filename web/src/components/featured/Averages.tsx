@@ -72,6 +72,26 @@ export const averagesCatalog: Record<number, string> = {
   8733: 'PMC12537927',
   8605: 'PMC12227724',
   8883: 'PMC10502109',
+  9362: 'PMC12915943',
+  9360: 'PMC12818665',
+  9364: 'PMC13108814',
+  9363: 'PMC13016327',
+  9361: 'PMC12822970',
+  8790: 'PMC11563670',
+  8554: 'PMC12180509',
+  8524: 'PMC13076227',
+  8784: 'PMC11850603',
+  4828: 'PMC12583774',
+  8796: 'PMC12638898',
+  8548: 'PMC12053578',
+  4837: 'PMC12271380',
+  8802: 'PMC12675509',
+  8789: 'PMC11515964',
+  8803: 'PMC13550616',
+  8555: 'PMC12582565',
+  8634: 'PMC11374996',
+  4847: 'PMC12982132',
+  8801: 'PMC11602027',
 }
 
 // Each example is from the finding's original source workbook. The entire
@@ -927,6 +947,360 @@ const midpoints: Record<number, Midpoint> = {
     groups: [['E. coli', 237, 297], ['B. subtilis', 30, 30], ['Yeast', 66, 74]],
     result: '333 of 401: RELATCH = mean(FBA, pFBA)',
   },
+  // PMC12915943, pone.0340801.s001.xlsx, sheet Fig.3 (no formulas). Four blocks of five models
+  // (Accuracy B3:F7, Precision B13:F17, Recall B23:F27, F1-score B34:F38), 20 rows of five runs.
+  // All 20 rows ascend and Run 1 + Run 5 = Run 2 + Run 4 = 2 × Run 3 (= 2 × Mean) to the three printed
+  // places; 11 of 20 are exact equal-step progressions. Example Accuracy CNN, row 4.
+  9362: {
+    title: 'CNN · accuracy', source: 'Fig. 3 · row 4',
+    inputs: ['0.919', '0.935'], cells: ['B4', 'F4', 'D4'], value: '0.927',
+    note: 'Runs 2 and 4 also average to run 3',
+    groups: [],
+    partition: {
+      label: 'All 20 rows (5 models × 4 metrics)',
+      total: 20,
+      segments: [
+        { label: 'Even steps', count: 11, color: teal },
+        { label: 'Uneven steps', count: 9, color: tealMid },
+      ],
+      slots: [1, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 0],
+    },
+    result: '20 of 20 rows: run 3 = mean of runs 1, 5',
+  },
+  // PMC12818665, pone.0339178.s001.csv (150 rows). TNF_alpha_Unstable_Branch (D) = (Forward B +
+  // Backward C) / 2 exactly (error 0.0) in 150 of 150 rows. Forward 0.014375–0.014407 nM, backward
+  // 0.014375–0.014405 nM; largest gap 1.53e-5, median 8.8e-7. Example CSV line 48 (gamma_T10 = 0.0601).
+  9360: {
+    title: 'TNF-α · γT10 = 0.06', source: 'Fig. 2 · line 48',
+    inputs: ['0.014387404', '0.014388410'], cells: ['B48', 'C48', 'D48'], value: '0.014387907',
+    note: 'Largest sweep gap 0.000015 nM',
+    groups: [],
+    partition: {
+      label: 'All 150 points on the unstable branch',
+      total: 150,
+      segments: [{ label: 'Exact mean of forward and backward', count: 150, color: teal }],
+    },
+    result: '150 of 150 points: mean of the two sweeps',
+  },
+  // PMC13108814, pone.0347771.s001.xlsx, sheets Table 1 (C2:E46), Table 2 (C2:E21), Table 3 (C2:E9),
+  // no formulas. Value 1 + Value 3 = 2 × Value 2 to 1e-9 in 73 of 73 rows; 64 have three different
+  // values and 9 are three equal values. Example Table 1 row 2 (GBF, water activity).
+  9364: {
+    title: 'GBF · water activity', source: 'Table 1 · row 2',
+    inputs: ['0.535', '0.537'], cells: ['C2', 'E2', 'D2'], value: '0.536',
+    note: 'Value 2 = mean of values 1 and 3',
+    groups: [],
+    partition: {
+      label: 'All 73 rows in Tables 1–3',
+      total: 73,
+      segments: [
+        { label: 'Three distinct', count: 64, color: teal },
+        { label: 'Three equal', count: 9, color: tealLight },
+      ],
+      slots: [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0,
+      ],
+    },
+    result: '73 of 73 rows: middle = mean of outer two',
+  },
+  // PMC13016327, pone.0345537.s001.xlsx. Third replicate vs (rep 1 + rep 2) / 2: Tiller Bud Length and
+  // Weight rows 29–36 (24 triples D:F, G:I, J:L, all + 0.2; L29:L36 are live =(J+K)/2+0.2), ATPase
+  // rows 2–33 (E:G, 32 of 32, exact to 5.2e-14), Hormone C:E and F:H in 12 rows per block: IAA 24 (+0.025),
+  // ABA 24 (−0.015), ACC 22 (−0.015; two others differ), Z+ZR 24 (five round offsets). Example ATPase row 2.
+  9363: {
+    title: 'ATPase · V1 · CK · 0 d', source: '2022 · row 2',
+    inputs: ['8.485217', '8.411888'], cells: ['E2', 'F2', 'G2'], value: '8.448552',
+    note: 'Tiller L29:L36: live =(J+K)/2+0.2',
+    groups: [],
+    partition: {
+      label: 'All 152 third replicates in four sheets',
+      total: 152,
+      segments: [
+        { label: 'Mean', count: 32, color: teal },
+        { label: 'One offset', count: 94, color: tealMid },
+        { label: 'Varied', count: 24, color: tealLight },
+      ],
+      slots: [
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        -1, -1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+      ],
+    },
+    result: '150 of 152 third values: mean ± offset',
+  },
+  // PMC12822970, pone.0339459.s001.zip → S1 File/minimal data set/Fig.8.xlsx, Sheet1, Fig. 8b rows
+  // 43–49 (pH 10), 56–62 (pH 7), 69–75 (pH 4); D:H = five parallel results, B = Tenacity, no formulas.
+  // All 21 rows ascend with x1 + x5 = x2 + x4 = 2 × x3 to 1e-9; B = x3 in 20 rows (pH 10, 40 min: B 39.248,
+  // x3 39.246). Example pH 10, 10 min (row 44).
+  9361: {
+    title: 'pH 10 · 10 min', source: 'Fig. 8b · row 44',
+    inputs: ['33.468', '36.068'], cells: ['D44', 'H44', 'F44'], value: '34.768',
+    note: 'Runs 2 and 4 also average to run 3',
+    groups: [],
+    partition: {
+      label: 'All 21 rows (7 times × 3 pH)',
+      total: 21,
+      segments: [
+        { label: 'Run 3 = stored mean', count: 20, color: teal },
+        { label: 'Mean 0.002 off', count: 1, color: tealLight },
+      ],
+      slots: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    },
+    result: '21 of 21 rows: run 3 = mean of runs 1, 5',
+  },
+  // PMC11563670, jci-134-181314-s017.xlsx, sheet Figure 1, Fig. 1C rows 2–7 (0–120 h), no formulas.
+  // Vector E = (F + G) / 2 in 6 of 6 rows; nPD-L1 H = (I + J) / 2 in 4 of 6 (24, 48, 96, 120 h).
+  // Example Vector 120 h (row 7): sample SD of E:G 15.0, of F:G alone 21.2.
+  8790: {
+    title: 'Vector · 120 h', source: 'Fig. 1C · row 7',
+    inputs: ['108', '138'], cells: ['F7', 'G7', 'E7'], value: '123',
+    note: 'SD 15.0 with it · 21.2 without',
+    groups: [],
+    partition: {
+      label: 'All 12 time points, 0 to 120 h',
+      total: 12,
+      segments: [
+        { label: 'Vector', count: 6, color: teal },
+        { label: 'nPD-L1', count: 4, color: tealMid },
+      ],
+      slots: [0, 0, 0, 0, 0, 0, -1, 1, 1, -1, 1, 1],
+    },
+    result: '10 of 12 points: rep 1 = mean of 2, 3',
+  },
+  // PMC12180509, sciadv.adr7960_dataset_s1.zip → adr7960_dataset_s1.xlsx, sheet Figure 7 (no formulas).
+  // Type II Fig. 7C F7:H113 (107 time points, 0 to 93.5 s): H (Mouse 2, Slice 1) = (F + G) / 2 within
+  // 5.0e-9, and AS:AU (Fig. 7G) repeats the block. The Type I and No-response triples match in 0 rows.
+  8554: {
+    title: 'Ca²⁺ trace · Type II', source: 'Fig. 7C · 0 s',
+    inputs: ['0.0079444', '−0.0198166'], cells: ['F7', 'G7', 'H7'], value: '−0.0059361',
+    note: 'Fig. 7G repeats it in AS:AU',
+    groups: [],
+    partition: {
+      label: 'All 107 time points, 0 to 93.5 s',
+      total: 107,
+      segments: [{ label: 'Mouse 2 = mean of the Mouse 1 slices', count: 107, color: teal }],
+    },
+    result: '107 of 107: Mouse 2 = mean of Mouse 1',
+  },
+  // PMC13076227, 41592_2026_3023_MOESM22_ESM.xlsx, sheets 5d and Ext 8d, no formulas. Repeat 3 (D, T)
+  // = (repeat 1 + repeat 2) / 2 within 5.6e-16 at 8 angles in Control (B:D) and SeeDB-Live (R:T) of
+  // each sheet: 32 of 32. No other adjacent triple matches. Example Control 0°, 5d row 3.
+  8524: {
+    title: 'Control · 0°', source: 'Fig. 5d · row 3',
+    inputs: ['0.0247140', '0.0734556'], cells: ['B3', 'C3', 'D3'], value: '0.0490848',
+    note: '16 repeats per angle · only repeat 3',
+    groups: [],
+    partition: {
+      label: 'All 32 angles, Control and SeeDB-Live',
+      total: 32,
+      segments: [
+        { label: 'Fig. 5d', count: 16, color: teal },
+        { label: 'Ext. Fig. 8d', count: 16, color: tealMid },
+      ],
+    },
+    result: '32 of 32: repeat 3 = mean of 1 and 2',
+  },
+  // PMC11850603, 41467_2025_57026_MOESM3_ESM.xlsx, sheet Fig.S9, Fig. S9f X:AI rows 5–2014 (2,010
+  // points, no formulas). AH (10.9 GPa×2) = (AG 9.0 GPa×2 + AI 11.9 GPa×5) / 2 within 5.0e-6 at 2,010
+  // of 2,010; no other column triple of the 11 spectra matches. Example row 5.
+  8784: {
+    title: '10.9 GPa×2 · PL', source: 'Fig. S9f · row 5',
+    inputs: ['3.70289', '2.79327'], cells: ['AG5', 'AI5', 'AH5'], value: '3.24808',
+    note: 'Columns labelled ×2 and ×5 · hardcoded',
+    groups: [],
+    partition: {
+      label: 'All 11 pressure spectra in Fig. S9f',
+      total: 11,
+      segments: [{ label: 'Mean of the 9.0 and 11.9 GPa spectra', count: 1, color: teal }],
+      slots: [-1, -1, -1, -1, -1, -1, -1, -1, -1, 0, -1],
+    },
+    result: '2,010 of 2,010 points = mean of two',
+  },
+  // PMC12583774, 41467_2025_64674_MOESM4_ESM.xlsx, sheet supplementary figure 3, C3 rows 7–14 (eight
+  // doses). Third entry = mean of the first two in J:L and P:R (within 1.4e-14) and V:X and AB:AD
+  // (within 5.0e-8): 32 of 32; D:F is not (0 of 8). Averages, SD and SEM in M:O etc. are live formulas
+  // over all three. Example P7:R7 (20 μM, 37.5 μM SAM): SD 6.40 with three, 9.05 with the first two.
+  4828: {
+    title: 'C3 · 37.5 μM SAM', source: 'Supp. Fig. 3 · row 7',
+    inputs: ['81.701', '94.5065'], cells: ['P7', 'Q7', 'R7'], value: '88.10375',
+    note: 'SD 6.40 with it · 9.05 without',
+    groups: [],
+    partition: {
+      label: 'All 5 C3 curves · 8 doses each',
+      total: 40,
+      segments: [
+        { label: 'Within 1.4×10⁻¹⁴', count: 16, color: teal },
+        { label: 'Within 5×10⁻⁸', count: 16, color: tealMid },
+      ],
+      slots: [
+        -1, -1, -1, -1, -1, -1, -1, -1,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+      ],
+    },
+    result: '32 of 40 sets: third entry = mean of two',
+  },
+  // PMC12638898, 41467_2025_65217_MOESM7_ESM.xlsx, no formulas. Supplementary Figure8 C4:E8 (five
+  // LAM concentrations) and Supplementary Figure28 C4:E9 (six silane concentrations): the second
+  // replicate (D) is the exact midpoint of the first and third (C, E) in 11 of 11 rows, and F (avg)
+  // and G (std) are stored numbers, with G = D − C. Supp. Fig. 28 rows 8 and 9 reach 101.4% and
+  // 101.2% in E8 and E9, above a 100% transport rate. Example Supp. Fig. 28 row 8.
+  8796: {
+    title: 'Transport · 0.5% silane', source: 'Supp. Fig. 28 · row 8',
+    inputs: ['95.6', '101.4'], cells: ['C8', 'E8', 'D8'], value: '98.5',
+    note: 'Rep 3 reads 101.4% · above 100',
+    groups: [],
+    partition: {
+      label: 'All 11 rows in Supp. Figs. 8 and 28',
+      total: 11,
+      segments: [
+        { label: 'Supp. Fig. 8', count: 5, color: teal },
+        { label: 'Supp. Fig. 28', count: 6, color: tealMid },
+      ],
+    },
+    result: '11 of 11 rows: rep 2 = mean of 1, 3',
+  },
+  // PMC12271380, 41467_2025_61474_MOESM5_ESM.xlsx, sheet Figure 4, Fig. 4i T5:AB34, 270 integer
+  // constants, no formulas. 2T = U + V, 2X = W + Y and 2Z = AA + AB exactly in all 30 rows of H2O
+  // (T:V), BHB-1 (W:Y) and BHB-2 (Z:AB): 90 of 90 triples. Example H2O row 5.
+  4837: {
+    title: 'H2O · row 5', source: 'Fig. 4i · T5:V5',
+    inputs: ['3,090', '3,758'], cells: ['U5', 'V5', 'T5'], value: '3,424',
+    note: 'Rep 1 = mean of reps 2 and 3',
+    groups: [],
+    partition: {
+      label: 'All 90 triples in Fig. 4i',
+      total: 90,
+      segments: [
+        { label: 'H2O', count: 30, color: teal },
+        { label: 'BHB-1', count: 30, color: tealMid },
+        { label: 'BHB-2', count: 30, color: tealLight },
+      ],
+    },
+    result: '90 of 90 triples: one value is a mean',
+  },
+  // PMC12675509, 41467_2025_66282_MOESM4_ESM.xlsx, sheet Fig. 1i, TC-1 O3:W8 (six treatments, three
+  // siRNAs, no formulas). Replicate 3 = (replicate 1 + 2) / 2 in 18 of 18 triples: sicon O:Q,
+  // siHMGCR#1 R:T, siHMGCR#2 U:W (exact to 1e-14; T5 4.205 and W7 37.025 sit on the half step). The
+  // B16 triples D:L match in 0 of 18. P3 RSL3 two-sided unpaired t-test against sicon: siHMGCR#1
+  // P = 0.00412 with three, 0.0763 with two; siHMGCR#2 0.00338 and 0.0693. Example R7:T7.
+  8802: {
+    title: 'TC-1 RSL3 · siHMGCR#1', source: 'Fig. 1i · row 7',
+    inputs: ['26.54', '34.46'], cells: ['R7', 'S7', 'T7'], value: '30.5',
+    note: 'P = 0.004 · 0.076 without it',
+    groups: [],
+    partition: {
+      label: 'All 18 TC-1 triples in Fig. 1i',
+      total: 18,
+      segments: [
+        { label: 'sicon', count: 6, color: teal },
+        { label: 'siHMGCR#1', count: 6, color: tealMid },
+        { label: 'siHMGCR#2', count: 6, color: tealLight },
+      ],
+    },
+    result: '18 of 18 triples: rep 3 = mean of 1, 2',
+  },
+  // PMC11515964, pbio.3002838.s015.xlsx, sheet Fig 1D N2:Y8 (no formulas): CMKLR1-βarr1-C9 N:P,
+  // CMKLR1-βarr2-C9 Q:S, GPR1-βarr1-C9 T:V and GPR1-βarr2-C9 W:Y, seven doses (log −4 to −10) each.
+  // Replicate 3 = (replicate 1 + 2) / 2 within 0.33 (on values to 4.1e6) in 28 of 28 rows (exact in
+  // 10). The chemerin curves B:M have three distinct values. A midpoint third value leaves the mean
+  // and cuts the SD by 29.3% and the SEM by 42.3% against two readings. Example N2:P2.
+  8789: {
+    title: 'CMKLR1-βarr1 · C9', source: 'Fig. 1D · log −4',
+    inputs: ['3,812,207', '3,863,693'], cells: ['N2', 'O2', 'P2'], value: '3,837,950',
+    note: 'Rep 3 = mean · SEM bars 42% smaller',
+    groups: [],
+    partition: {
+      label: 'All 28 C9 rows in Fig. 1D',
+      total: 28,
+      segments: [
+        { label: 'CMKLR1 curves', count: 14, color: teal },
+        { label: 'GPR1 curves', count: 14, color: tealMid },
+      ],
+    },
+    result: '28 of 28 rows: rep 3 = mean of 1, 2',
+  },
+  // PMC13550616, 41467_2026_76544_MOESM8_ESM.xlsx, sheet Figure 7, Fig. 7A rows 3–10 (eight proteins),
+  // no formulas. NC knockdown B:D and NC overexpression L:N: rep 3 = 1.00 and rep 1 + rep 2 = 2.00 in
+  // 16 of 16 rows, so the third value is also the mean. Example cGAS B3:D3.
+  8803: {
+    title: 'cGAS · NC', source: 'Fig. 7A · row 3',
+    inputs: ['0.97', '1.03'], cells: ['B3', 'C3', 'D3'], value: '1.00',
+    note: 'Rep 3 = 1.00 · reps 1 + 2 = 2.00',
+    groups: [],
+    partition: {
+      label: 'All 16 control triples in Fig. 7A',
+      total: 16,
+      segments: [
+        { label: 'Knockdown NC', count: 8, color: teal },
+        { label: 'Overexpression NC', count: 8, color: tealMid },
+      ],
+    },
+    result: '16 of 16 controls: rep 3 = 1.00',
+  },
+  // PMC11374996, 41467_2024_52193_MOESM6_ESM.xlsx, no formulas on these sheets. Figure 4g B15:D21
+  // (seven groups): one replicate = the mean of the other two in 7 of 7 (Mock rep 2, the rest rep 3,
+  // within 5e-6). Supplementary Figure 8a B2:D6 and 8b G2:I8: 3 of 3 and 7 of 7 non-zero groups within
+  // 1e-6; Nontarget and NPC1−/− in 8a are all 0. Unpaired t-test NPC1−/− (51.60498, 49.855, 50.72999)
+  // vs Nontarget: P = 8.05e-8 with three, 3.47e-4 with two. Example Figure 4g row 17.
+  8634: {
+    title: 'NPC1−/− vs Nontarget', source: 'Fig. 4g · row 17',
+    inputs: ['51.60498', '49.855'], cells: ['B17', 'C17', 'D17'], value: '50.72999',
+    note: 'P = 8.0×10⁻⁸ · 3.5×10⁻⁴ without it',
+    groups: [],
+    partition: {
+      label: 'All 19 groups in Fig. 4g and Supp. 8',
+      total: 19,
+      segments: [
+        { label: 'Fig. 4g', count: 7, color: teal },
+        { label: 'Supp. 8a', count: 3, color: tealMid },
+        { label: 'Supp. 8b', count: 7, color: tealLight },
+      ],
+      slots: [0, 0, 0, 0, 0, 0, 0, -1, -1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2],
+    },
+    result: '17 of 19 groups hold a mean replicate',
+  },
+  // PMC12982132, 41592_2026_3006_MOESM15_ESM.xlsx, sheet ExtDataFig3f BB:BG (nLightR2-SmBiT, six
+  // replicates, rows 5–64, 0 to 1,018.2 s, no formulas). BE (Rep 4) = (BF + BG) / 2 within 5.0e-7 at
+  // 60 of 60 points (exact at 31). ExtDataFig3g P5:P10 equal the BB:BG means of rows 25–64; Welch P of
+  // P5:P10 against N5:N8 is 6.02615e-13, 8.22713e-13 without P8. Example row 5.
+  4847: {
+    title: 'nLightR2 · β-arrestin2', source: 'Ext. Data 3f · 0 s',
+    inputs: ['0.991684', '1.001584'], cells: ['BF5', 'BG5', 'BE5'], value: '0.996634',
+    note: 'P 6.0×10⁻¹³ with it · 8.2×10⁻¹³ without',
+    groups: [],
+    partition: {
+      label: 'All 60 time points, 0 to 1,018 s',
+      total: 60,
+      segments: [
+        { label: 'Exact', count: 31, color: teal },
+        { label: 'Off by 5×10⁻⁷', count: 29, color: tealMid },
+      ],
+      slots: [0, 1, 1, 1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1],
+    },
+    result: '60 of 60 points: Rep 4 = mean of 5, 6',
+  },
+  // PMC11602027, pbio.3002491.s014.xlsx, sheet Figure S4G A4:G9 (six strains, no formulas). − MBC
+  // replicate 3 (D) = (B + C) / 2 to 1e-14 in 6 of 6 strains; the + MBC triples E:G match in 0 of 6.
+  // Example rgf1ΔPH, row 7.
+  8801: {
+    title: 'rgf1ΔPH · − MBC', source: 'Fig. S4G · row 7',
+    inputs: ['2.654867257', '3'], cells: ['B7', 'C7', 'D7'], value: '2.8274336285',
+    note: 'Rep 3 = mean of reps 1 and 2',
+    groups: [],
+    partition: {
+      label: 'All 12 strain–condition triples',
+      total: 12,
+      segments: [{ label: '− MBC', count: 6, color: teal }],
+      slots: [0, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1],
+    },
+    result: '6 of 12 triples · every − MBC strain',
+  },
 }
 
 function ease(p: number, start: number, duration: number) {
@@ -1252,6 +1626,49 @@ const imputed: Record<number, Imputed> = {
       slots: [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, -1, 1],
     },
     result: '15 of 16 groups: 5th = mean of first 4',
+  },
+  // PMC12053578, 41467_2025_59490_MOESM4_ESM.xlsx, sheet Figure2, Fig. 2k H64:T73 (no formulas).
+  // siGzmB replicates 1–6 in O:T, nine gemcitabine doses in rows 65–73: Rep 6 (T) = mean of O:S to
+  // 5 decimals (within 4e-6) in 8 of 9 doses; at 125 ng/mL (row 71) T71 47.72414 is the mean minus
+  // 10.00000 (57.72414). The paired siCT Rep 6 differs from its mean by −1.21 to +13.30. Example row 65.
+  8548: {
+    title: 'siGzmB · 1.95 ng/mL', source: 'Fig. 2k · row 65',
+    measured: [['O65', 83.79083], ['P65', 88.94452], ['Q65', 115.6365], ['R65', 96.91797], ['S65', 97.46876]],
+    copies: ['T65'],
+    digits: 5,
+    detail: 'Rep 6 (T65) = mean of Reps 1–5',
+    groups: [],
+    partition: {
+      label: 'All 9 gemcitabine doses in siGzmB',
+      total: 9,
+      segments: [
+        { label: 'Rep 6 = mean', count: 8, color: teal },
+        { label: 'Mean − 10', count: 1, color: tealMid },
+      ],
+      slots: [0, 0, 0, 0, 0, 0, 1, 0, 0],
+    },
+    result: '9 of 9 doses: Rep 6 comes from Reps 1–5',
+  },
+  // PMC12582565, elife-89596-fig2-data1.xlsx. Sheet Figure 2 Supplement Fig 1 Y5:Y13 (Kif5b KO #6,
+  // hardcoded) = mean of U:X (four cells) in 9 of 9 angle bins to 1.8e-15, and AF =AVERAGE(S:AD)
+  // counts it. Sheet Fig 2 Supplement Fig 4 AI4:AI12 (Cell #7, no formulas) = mean of AF:AH (Cells
+  // 4–6) in 9 of 9 bins within 4e-6. Example Y5 (0–10°).
+  8555: {
+    title: 'Kif5b KO #6 · 0–10°', source: 'Supp. Fig. 1 · row 5',
+    measured: [['U5', 8.929503916449086], ['V5', 12.349772067965189], ['W5', 11.370539104024298], ['X5', 10.281385281385282]],
+    copies: ['Y5'],
+    digits: 6,
+    detail: 'Y5 (“Kif5b KO #6”) = mean of U5–X5',
+    groups: [],
+    partition: {
+      label: 'All 18 angle bins in two supplements',
+      total: 18,
+      segments: [
+        { label: 'Supp. Fig. 1', count: 9, color: teal },
+        { label: 'Supp. Fig. 4', count: 9, color: tealMid },
+      ],
+    },
+    result: '18 of 18 bins: one cell is a mean',
   },
 }
 
