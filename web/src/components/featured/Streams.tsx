@@ -39,6 +39,24 @@ export const streamsCatalog: Record<number, string> = {
   4263: 'PMC12462500',
   5160: 'PMC11002016',
   6931: 'PMC13526535',
+  4760: 'PMC6825196',
+  8661: 'PMC12923774',
+  8528: 'PMC11491460',
+  8744: 'PMC10689436',
+  8745: 'PMC12405493',
+  8746: 'PMC12037803',
+  6552: 'PMC13537684',
+  6548: 'PMC13346932',
+  4681: 'PMC13652110',
+  8492: 'PMC6430136',
+  8534: 'PMC11890761',
+  8690: 'PMC11195305',
+  8602: 'PMC10691799',
+  8834: 'PMC9021227',
+  6600: 'PMC13473493',
+  7639: 'PMC13816937',
+  6605: 'PMC13793609',
+  6604: 'PMC13796290',
 }
 
 const orange = '#cb3916'
@@ -81,6 +99,7 @@ type Example = {
 
 const numpyNormal42: Samples = [0.4967141530112327, -0.13826430117118466, 0.6476885381006925, 1.5230298564080254]
 const rGauss123: Samples = [-0.5604756465522126, -0.23017748948328, 1.5587083141491243, 0.070508391424576]
+const uniformNumpy42: Samples = [0.3745401188473625, 0.9507143064099162, 0.7319939418114051, 0.5986584841970366]
 const uniform5489: Samples = [0.8147236863931789, 0.9057919370756192, 0.12698681629350606, 0.9133758561390194]
 
 function matchedBlocks(sizes: number[]): Example['blocks'] {
@@ -133,6 +152,29 @@ const lognormal = { mu: -0.72755797149, sigma: 1.10539865697, floor: 0.20443 }
 const receptorDensity = truncatedNormal(335.190001, 155.480021, 60.618790, 993.464429)
 // Fig. 5e B3:B6 minus draws 3481–3484 are whole numbers of half-seconds.
 const halfSeconds = [1, 2, 1, 1]
+
+// Second inputs for rules that combine two cells, in the order shown.
+// PMC6825196 Figure 6: Q4, Q9, Q18 = AVERAGE(P, R) and E24 = AVERAGE(D24, F24).
+const ctOthers = [22.7856202316284, 23.008723258972168, 22.703168869018555, 21.249707460403442]
+// PMC11491460 Fig. S57 B5:B8 (Replicate1) and C5:C8 (Replicate2).
+const replicate2 = [1.0853, 1.1751, 1.1536, 1.2558]
+// PMC12405493 Supp Fig 2, data AT10:AT13 (5 µM) and AU10:AU13 (10 µM).
+const dsf10uM = [0.8940860559128775, 0.8942887160944185, 0.8942887160944185, 0.894112721726238]
+// PMC12037803 Figure 3EF D4:D7 and E4:E7.
+const ocrWellE = [441.83, 436.24, 428.58, 386.72]
+// PMC6430136 Fig S3K-O P15:P18 and Q15:Q18 hold =P−0.05; PMC11890761 Analyzed
+// data B6:D9 (the two replicates beside each midpoint); PMC11195305 Fig. 1j
+// M2:M5; PMC10691799 Figure 3I-3J S300:S303 = O − offset; PMC9021227
+// Fig2d-f_e3 K61:K64 = K23:K26 plus a whole number of hundreds.
+const aurkaOthers = [27.8251734741825, 25.2001900998706, 25.131005352883, 24.4245112903228]
+const fg7142Others = [0.442031, 0.15563, 0.078256, 0.138292]
+const liraglutideOffsets = [0.03, 0.09, 0.09, 0.09]
+const kaedeShifts = [1000, 400, 400, 500]
+// PMC13816937 Fig.S8j: 15, 9 and 5 times three capped seed-42 blocks of 100
+// draws, summed. Their mean and population SD rescale to 0.955 and 0.018.
+const interfaceSum = { mean: -1.2001551466798974, sd: 15.947216824065563 }
+// Two roundings: six decimals, then five.
+const roundTwice = (value: number) => Number(value.toFixed(6)).toFixed(5)
 
 // Four consecutive readings per example, independently checked against the
 // source files. Each recipe applies to this block only. Totals cover the
@@ -708,6 +750,298 @@ const examples: Partial<Record<number, Example>> = {
     result: 'All 91 correlations and p-values match',
     scope: 'p-values are 0.05 × draws 92–182 · within 10⁻¹⁵',
   },
+  // PMC6825196 41467_2019_12847_MOESM3_ESM.xlsx, sheet Figure 6. Q4, Q9 and
+  // Q18 hold =AVERAGE(P,R) of their row, E24 holds =AVERAGE(D24,F24) and D27
+  // holds =AVERAGE(E27:F27). Each is the middle of three raw Ct readings. Over
+  // the four target blocks (Q4:Q19 with P,R; AK4:AK19; D23:F38; W23:Y38) 36 of
+  // 64 triplets have a middle value within 1e-11 of the midpoint: 10, 4, 9, 13.
+  4760: {
+    generator: 'Excel · =AVERAGE', source: 'Fig. 6 · raw Ct readings', column: 'Q',
+    cells: ['Q4', 'Q9', 'Q18', 'E24'], firstRow: 4,
+    label: i => ['(', '+' + ctOthers[i].toFixed(4) + ')/2'],
+    apply: (draw, i) => (draw + ctOthers[i]) / 2, format: value => value.toFixed(8),
+    headline: 'Four of five live formulas',
+    note: 'Each cell averages the two readings beside it',
+    draws: [22.7432081103324, 22.96533203125, 22.6726319885253, 21.259098052978516],
+    published: [22.7644141709804, 22.987027645111084, 22.687900428771925, 21.25440275669098],
+    blocks: [[10, 16], [4, 16], [9, 16], [13, 16]],
+    result: '36 of 64 triplets are exact midpoints',
+    scope: 'Five live formulas · 31 stored numbers',
+  },
+  // PMC12923774 41467_2026_68626_MOESM6_ESM.xlsx, sheet Figure 2, C120:M149
+  // (Ki67+ cells per crypt, 30 crypts per mouse). Vehicle #2 (D) is Vehicle #1
+  // (C) + 6 in every row. Offsets from C: D +6, E −17, F −15, G −6, I −43,
+  // J −68, K −51, L −46, M −48. All nine columns match C + offset exactly,
+  // so each column has the same sample SD, 3.1193. No formulas in the workbook.
+  8661: {
+    generator: 'Fixed offset · +6', source: 'Fig. 2l · Ki67+ per crypt', column: 'D', firstRow: 120,
+    label: () => ['', ' + 6'],
+    apply: draw => draw + 6, format: value => value.toFixed(0),
+    note: 'Mouse #2 is mouse #1 plus a whole number',
+    draws: [119, 118, 122, 119],
+    published: [125, 124, 128, 125],
+    blocks: matchedBlocks([30, 30, 30, 30, 30, 30, 30, 30, 30]),
+    result: '270 of 270 values are shifted copies',
+    scope: 'Nine columns · shifts −68 to +6 · same SD',
+  },
+  // PMC11491460 41467_2024_53191_MOESM9_ESM.xlsx, sheet Fig. S57, D5:D8 (WT
+  // AcEst1/(R)-S1 Replicate3). Replicate3 = (Replicate1 + Replicate2) / 2 with
+  // zero difference at full precision, including float artefacts such as
+  // 1.0874000000000001. Fig. S57 B,V,AA (999, 2,499, 2,499 rows) and Fig. S58
+  // Q,V,AA (357 rows each); all-zero first rows excluded; no formulas.
+  8528: {
+    generator: 'Replicate midpoint', source: 'Fig. S57 · WT RMSD', column: 'D', firstRow: 5,
+    label: i => ['(', ' + ' + replicate2[i].toFixed(4) + ') / 2'],
+    apply: (draw, i) => (draw + replicate2[i]) / 2, format: value => value.toFixed(5),
+    note: 'Replicate 3 is the mean of replicates 1 and 2',
+    draws: [1.1205, 1.0771, 1.0212, 1.2947],
+    published: [1.1029, 1.1261, 1.0874000000000001, 1.27525],
+    blocks: matchedBlocks([999, 2499, 2499, 357, 357, 357]),
+    result: '7,068 of 7,068 timepoints match',
+    scope: 'Six panels · identical at full precision',
+  },
+  // PMC10689436 41467_2023_43265_MOESM4_ESM.xlsx, Sheet1, E3:E6 = 2.34 × B3:B6
+  // (AOM_10 rep 1 from AD0.5_10 rep 1). Rows 3–40 (38 gene families):
+  // F = 0.96E + 10.23, G = (E+F)/2, N = 1.2322K + 10.32 match in 38 of 38,
+  // O = 1.323L − 12.233 and P = 1.212M − 12.32 in 33 of 38. The other five
+  // rows (8, 19, 21, 29, 40) keep the fractional tail but differ by +10 to +40.
+  8744: {
+    generator: 'Linear formula', source: 'Dataset S1 · AOM_10 rep 1', column: 'E', firstRow: 3,
+    label: () => ['2.34×', ''],
+    apply: draw => 2.34 * draw, format: value => value.toFixed(6),
+    note: 'AOM_10 rep 1 is 2.34 times AD0.5_10 rep 1',
+    draws: [238.469, 324.114, 237.252, 678.299],
+    published: [558.0174599999999, 758.42676, 555.16968, 1587.2196599999997],
+    blocks: [[38, 38], [38, 38], [38, 38], [38, 38], [33, 38], [33, 38]],
+    result: '218 of 228 values follow a formula',
+    scope: 'Six columns · 5 rows differ in each of two',
+  },
+  // PMC12405493 41467_2025_63442_MOESM7_ESM.xlsx, sheet 'Supp Fig 2, data',
+  // AV10:AV13 hold =(AT+AU)/2 (20 µM from 5 and 10 µM). AW5:AW145 hold
+  // =(AU+AV)/2. 141 temperature rows (25–95 °C) in each; AT and AU are numbers.
+  8745: {
+    generator: 'Excel · live formula', source: 'Supp. Fig. 2f · 20 µM', column: 'AV', firstRow: 10,
+    label: i => ['(', ' + ' + dsf10uM[i].toFixed(4) + ') / 2'],
+    apply: (draw, i) => (draw + dsf10uM[i]) / 2, format: value => value.toFixed(9),
+    note: '20 µM is the mean of the 5 and 10 µM curves',
+    draws: [0.8875581413682729, 0.887482459044826, 0.887460385033821, 0.8876432839821515],
+    published: [0.8908220986405753, 0.8908855875696222, 0.8908745505641198, 0.8908780028541947],
+    blocks: matchedBlocks([141, 141]),
+    result: '282 of 282 cells are live averages',
+    scope: '40 µM = mean of 10 and 20 µM · same rows',
+  },
+  // PMC12037803 41467_2025_59297_MOESM6_ESM.xlsx, sheet Figure 3EF, F4:F7
+  // (I-PpoI(−) Etomoxir(+)) = (D+E)/2; rows 4–19, 16 timepoints. Also G =
+  // (E+F)/2, L = (I+J+K)/3, P = (N+O)/2, Q = P and V = (S+T+U)/3 − 40 (rows
+  // 4–16, then without −40). L and V are stored to ten decimals, so they match
+  // within 3.4e-7. No formulas in the workbook.
+  8746: {
+    generator: 'Replicate midpoint', source: 'Fig. 3E · oxygen use', column: 'F', firstRow: 4,
+    label: i => ['(', ' + ' + ocrWellE[i].toFixed(2) + ') / 2'],
+    apply: (draw, i) => (draw + ocrWellE[i]) / 2, format: value => value.toFixed(3),
+    note: 'Well F is the mean of wells D and E',
+    draws: [315.38, 314.82, 304.67, 260.02],
+    published: [378.605, 375.53, 366.625, 323.37],
+    blocks: matchedBlocks([16, 16, 16, 16, 16, 16]),
+    result: '96 of 96 replicate cells follow a rule',
+    scope: 'Four groups · 16 timepoints · six columns',
+  },
+  // PMC13537684 pbio.3003649.s013.xlsx, sheet S5B, B55:B84 (No transgene,
+  // Repeats 1–30). round(70 + 8×z), z from NumPy RandomState(42).randn(30).
+  // No other seed from 0 to 999 matches more than 6 of the 30 entries.
+  6552: {
+    generator: 'NumPy · seed 42', source: 'Fig. S5B · No transgene', column: 'B', firstRow: 55,
+    offset: 70, scale: 8, decimals: 0,
+    draws: numpyNormal42,
+    published: [74, 69, 75, 82],
+    blocks: matchedBlocks([30]),
+    result: 'All 30 control entries match',
+    scope: 'Whole numbers · neighbouring groups do not match',
+  },
+  // PMC13346932 41467_2026_72601_MOESM4_ESM.xlsx, sheet Fig 3c, C2631:C2680
+  // (Original, UMAP-1) = 9 + 3U with U from NumPy RandomState(42).rand,
+  // draws 1–50. D2631:D2680 (UMAP-2) = −7 + 1.5U, draws 51–100. Within 9e-14;
+  // shown to eight decimals so the cells fit.
+  // The panel lists 2,678 points in rows 3–2680.
+  6548: {
+    generator: 'NumPy · seed 42', source: 'Fig. 3c · UMAP-1', column: 'C', firstRow: 2631,
+    offset: 9, scale: 3, decimals: 8,
+    draws: uniformNumpy42,
+    published: [10.123620356542, 11.8521429192297, 11.1959818254342, 10.7959754525911],
+    blocks: matchedBlocks([50, 50]),
+    result: '100 of 100 coordinates match',
+    scope: 'Rows 2631–2680 only · y = −7 + 1.5×draws 51–100',
+  },
+  // PMC13652110 NIHMS2212242-supplement-2.xlsx, sheet Fig. 2H_right, C12:C15
+  // (Mut1, NEG), Python random.Random(42).random() draws 1–4 with a fitted
+  // line 0.151 + 3.327×draw. Mut1 NEG rows 12–130 (119), Mut1 POS from 155
+  // (seed 99), Mut2 NEG from 33 (77), Mut2 POS from 185 (55), Mut3 NEG from
+  // 45 (23), Mut3 POS from 196 (31): 120 each, 719 of 956 readings. r 0.9836
+  // to 0.9998; the next best of 2,000 seeds reaches 0.38. Mut4 (63) is unmatched.
+  4681: {
+    generator: 'Python · seed 42', source: 'Fig. 2H · fiber thickness', column: 'C', firstRow: 12,
+    label: () => ['0.151 + 3.327×', ''],
+    apply: draw => 0.151 + 3.327 * draw, format: value => value.toFixed(3), tolerance: 0.13,
+    headline: 'First four readings of a 119-row block',
+    note: 'Fitted line · published to two decimals',
+    draws: [0.6394267984578837, 0.025010755222666936, 0.27502931836911926, 0.22321073814882275],
+    published: [2.28, 0.3, 1.06, 0.88],
+    blocks: [[119, 130], [120, 144], [120, 152], [120, 152], [120, 164], [120, 151], [0, 63]],
+    result: '719 of 956 readings follow seeded draws',
+    scope: 'Six seeds · r 0.984 to 0.9998 · not exact',
+  },
+  // PMC6430136 41551_2018_344_MOESM10_ESM.xlsx, sheet Fig S3K-O. Q15:Q24 hold
+  // =P15-0.05 … =P24-0.05 (R/R KO, 20 kPa from 10 kPa). Q5:Q100 has 96 numbers,
+  // 86 typed. The 15-sheet workbook has no other live formula but a trivial =52.
+  // The four lowest plotted points, 0.207, 0.489, 0.514 and 0.597, are Q21, Q24, Q19, Q17.
+  8492: {
+    generator: 'Excel · live formula', source: 'Fig. S3O · 20 kPa', column: 'Q', firstRow: 15,
+    label: () => ['', ' − 0.05'],
+    apply: draw => draw - 0.05, format: value => value.toFixed(6),
+    headline: 'Live formulas in Q15:Q24',
+    note: 'Each 20 kPa cell is its 10 kPa neighbour minus 0.05',
+    draws: [0.1520222138212759, 0.15080378535435307, 0.12879595727248166, 0.19549624668654353],
+    published: [0.1020222138212759, 0.10080378535435307, 0.07879595727248166, 0.14549624668654354],
+    // Q5:Q14, Q15:Q24, Q25:Q100.
+    blocks: [[0, 10], [10, 10], [0, 76]],
+    result: '10 of 96 cells are live formulas',
+    scope: 'The four lowest plotted points are formulas',
+  },
+  // PMC11890761 41467_2025_57671_MOESM5_ESM.xlsx, sheet Analyzed data, rows 6–2234.
+  // B6:D9 (AURKA IP): C6, D7, C8 and D9 are the mean of the other two. Every
+  // protein has one such replicate in AURKA IP (B:D) and IgG (E:G), 1,325 in
+  // AURKA IP RNase (H:J). All 1,822 AURKA proteins with three positive raw iBAQ
+  // values (MS AURKA IP raw data) replace the outlying replicate; none keeps all three.
+  8534: {
+    generator: 'Replicate midpoint', source: 'Supp. Data 3 · AURKA IP', column: 'C',
+    cells: ['C6', 'D7', 'C8', 'D9'], firstRow: 6,
+    label: i => ['(', ' + ' + aurkaOthers[i].toFixed(4) + ') / 2'],
+    apply: (draw, i) => (draw + aurkaOthers[i]) / 2, format: value => value.toFixed(6),
+    headline: 'One replicate is the mean of the other two',
+    note: 'Log2 iBAQ intensities · one cell per protein',
+    draws: [27.9291432550419, 25.1070133289662, 25.2231721273547, 24.3502307910033],
+    published: [27.8771583646122, 25.1536017144184, 25.1770887401189, 24.387371040663],
+    blocks: [[2229, 2229], [2229, 2229], [1325, 2229]],
+    result: '5,783 of 6,687 triplets hold a midpoint',
+    scope: 'AURKA IP and IgG 100% · RNase group 59.4%',
+  },
+  // PMC11195305 41593_2023_1504_MOESM9_ESM.xlsx (Source Data Fig. 1), sheet 1j,
+  // N2:N602 (FG7142 replicate #5, 5.0–65.0 min). Each equals (L + M) / 2 within
+  // 5 × 10⁻⁶ (282 exactly), all hardcoded. Control F, G and H (rows 2–201) are
+  // repeated verbatim in rows 202–401 and 402–601 (200 of 200, twice each).
+  8690: {
+    generator: 'Replicate midpoint', source: 'Fig. 1j · trace 5', column: 'N', firstRow: 2,
+    label: i => ['(', ' + ' + fg7142Others[i].toFixed(6) + ') / 2'],
+    apply: (draw, i) => (draw + fg7142Others[i]) / 2, format: value => value.toFixed(6), tolerance: 0.000005,
+    headline: 'Trace N is the mean of traces L and M',
+    note: 'Fiber photometry · published to six decimals',
+    draws: [-0.23119, -0.25055, -0.08238, -0.23252],
+    published: [0.105421, -0.04746, -0.00206, -0.04711],
+    blocks: matchedBlocks([601]),
+    result: 'All 601 timepoints match within 5 × 10⁻⁶',
+    scope: 'Controls F–H also repeat a 200-point block twice',
+  },
+  // PMC10691799 elife-80944-fig3-data1.zip, eLife PKA Manuscript Rev 2 Figure 3
+  // Raw Data.xlsx, sheet Figure 3I-3J. S300:S580 (281) hold =O300-0.03 … =O580-1.7
+  // and AX2837:AX2884 (48) hold =AN+0.3, +0.43 or +0.5. O580 to O581 steps by
+  // +1.7 g (15.45779 to 17.15779), AN2884 to AN2885 by −1.15 g. Rows 300–303 shown.
+  8602: {
+    generator: 'Excel · live formula', source: 'Fig. 3I · intake (g)', column: 'S', firstRow: 300,
+    label: i => ['', ' − ' + liraglutideOffsets[i]],
+    apply: (draw, i) => draw - liraglutideOffsets[i], format: value => value.toFixed(5),
+    headline: 'Unlabelled column S = column O minus an offset',
+    note: 'Cumulative food intake · WT liraglutide mouse 3',
+    draws: [14.418320000000001, 14.42289, 14.42314, 14.49285],
+    published: [14.388320000000002, 14.33289, 14.33314, 14.40285],
+    blocks: matchedBlocks([281, 48]),
+    result: '329 of 329 scratch cells are formulas',
+    scope: 'Columns S and AX · exact +1.7 g step at O581',
+  },
+  // PMC9021227 41467_2022_29855_MOESM16_ESM.xlsx, sheet Fig2d-f_e3. Rows 40–72
+  // ("Final raw dta") against rows 2–34 in G, I, K, L, M and N (198 numeric pairs).
+  // 45 differ by a multiple of 100 from −3000 to +3000, decimals unchanged. K61:K64
+  // are K23:K26 plus 1000, 400, 400 and 500. L40:L49 and N40:N49 are H and J rows 2–11
+  // shifted by multiples of 100. No formulas in rows 40–72. Rows 81–101 divide L, N by constants.
+  8834: {
+    generator: 'Shift · whole hundreds', source: 'Fig. 2d–f · V 3A-G', column: 'K', firstRow: 61,
+    label: i => ['', ' + ' + kaedeShifts[i]],
+    apply: (draw, i) => draw + kaedeShifts[i], format: value => value.toFixed(6),
+    headline: 'Final raw data = raw data plus a round shift',
+    note: 'Rows 40–72 copy rows 2–34 · decimals kept',
+    draws: [3958.995421, 3839.865429, 3545.353091, 3427.357161],
+    published: [4958.995421, 4239.865429, 3945.353091, 3927.357161],
+    // Columns G, I, K, L, M and N, 33 row pairs each.
+    blocks: [[2, 33], [2, 33], [10, 33], [12, 33], [11, 33], [8, 33]],
+    result: '45 of 198 cells shift by whole hundreds',
+    scope: 'Shifts −3,000 to +3,000 · 20 more cells in L, N',
+  },
+  // PMC13473493 41467_2026_75358_MOESM8_ESM.xlsx (sha256 4c508c52…), sheet Figure 2,
+  // V46:V85 (NTC replicate, header NTC in row 45). Fitted x = 3054.92243685 −
+  // 35.61024024 × z, z from NumPy RandomState(202).randn(40). r = 0.99725, rms 2.2,
+  // largest residual 4.89. Seeds 0–1999: next best r = 0.533. Columns T and U vary far less.
+  6600: {
+    generator: 'NumPy · seed 202', source: 'Fig. 2C · NTC trace V', column: 'V', firstRow: 46,
+    label: () => ['3054.92 − 35.61×', ''],
+    apply: draw => 3054.92243685 - 35.61024024 * draw, format: value => value.toFixed(2), tolerance: 4.9,
+    headline: 'Fitted line through a seeded normal stream',
+    note: 'Fitted after the fact · residuals up to 4.9',
+    draws: [-0.7358737419555907, -0.8601531614984931, -0.9232824090312614, 0.23845312519838363],
+    published: [3085.2, 3083.67, 3085.98, 3045.25],
+    blocks: matchedBlocks([40]),
+    result: '40 of 40 within 4.9 · r = 0.99725',
+    scope: 'Next best of 2,000 seeds: r = 0.53',
+  },
+  // PMC13816937 41467_2026_79605_MOESM5_ESM.xlsx, sheet Fig.S8j, A2:A101. Three
+  // NumPy default_rng(42) blocks of 100 normal draws, capped at 19/9, 8/3 and 8/3 and
+  // weighted 15, 9 and 5, summed (mean −1.20016, SD 15.9472), rescaled to mean 0.955
+  // and population SD 0.018. Rounding to six places and then five matches 100 of 100,
+  // rounding once to five places matches 93. MOESM1 p. 34 caption: 100 AFM topographies.
+  7639: {
+    generator: 'NumPy · seed 42', source: 'Fig. S8j · score', column: 'A', firstRow: 2,
+    label: () => ['.955+.018×(', '+1.2)/15.95'],
+    apply: draw => 0.955 + 0.018 * (draw - interfaceSum.mean) / interfaceSum.sd,
+    format: roundTwice,
+    headline: 'Weighted sum of three seeded normal blocks',
+    note: 'Capped, weighted 15, 9, 5 · mean .955, SD .018',
+    draws: [2.8551659539566305, 3.13070239303574, 8.503316732052753, 23.965804828456278],
+    published: [0.95958, 0.95989, 0.96595, 0.9834],
+    blocks: matchedBlocks([100]),
+    result: 'All 100 second-interface scores match',
+    scope: 'Rounded twice · rounding once matches 93',
+  },
+  // PMC13793609 41467_2026_79082_MOESM4_ESM.zip, Source Data/Figure 7/Figure 7.xlsx,
+  // sheet 7A Melt Curve, derivative (F), E9 rows 6885–6947: NumPy RandomState(30),
+  // round(55000 + 1400 × randn, 2) matches 61 of the first 63 (80 of 129). The 120
+  // wells (129 readings each) use their own seeds and match 77 to 81 each, 9,500 of
+  // 15,480. Blocks are plate rows A–J, 12 wells of 129 each.
+  6605: {
+    generator: 'NumPy · seed 30', source: 'Fig. 7A · E9 melt curve', column: 'F', firstRow: 6885,
+    offset: 55000, scale: 1400, decimals: 2,
+    draws: [-1.2640526647764023, 1.5279053516384395, -0.9707109380088592, 0.4705596158864256],
+    published: [53230.33, 57139.07, 53641, 55658.78],
+    blocks: [
+      [949, 1548], [951, 1548], [945, 1548], [948, 1548], [952, 1548],
+      [952, 1548], [951, 1548], [950, 1548], [956, 1548], [946, 1548],
+    ],
+    result: '9,500 of 15,480 readings match',
+    scope: '120 wells, one seed each · E9 uses seed 30',
+  },
+  // PMC13796290 41467_2026_76388_MOESM3_ESM.zip, Supplementary Data 4.xlsx, Sheet1,
+  // Tumor (E) rows 1688–1887, the 200 NT_sgRNA controls. floor(5000 + 800 × z) from
+  // NumPy RandomState(42).randn(200) matches 166 exactly, the other 34 by ±1 (20 by
+  // +1, 14 by −1). E1688 is 5396 against 5397. The paired Inflam column (D) matches 1 of 200.
+  6604: {
+    generator: 'NumPy · seed 42', source: 'Supp. Data 4 · tumor', column: 'E', firstRow: 1688,
+    label: () => ['floor(5000+800×', ')'],
+    apply: draw => Math.floor(5000 + 800 * draw), format: value => value.toFixed(0), tolerance: 1,
+    headline: 'Control counts from a seeded normal stream',
+    note: 'Rounded down · 200 non-targeting control guides',
+    draws: [0.4967141530112327, -0.13826430117118466, 0.6476885381006925, 1.5230298564080254],
+    published: [5396, 4889, 5518, 6218],
+    blocks: [[166, 200]],
+    result: '166 of 200 control counts match',
+    scope: 'Other 34 differ by one · Inflam column does not',
+  },
 }
 
 function Coverage({ blocks, progress }: { blocks: Example['blocks']; progress: number }) {
@@ -749,7 +1083,7 @@ function Replay({ example, progress }: { example: Example; progress: number }) {
   const affine = 'apply' in example ? undefined : example
   const format = rule ? rule.format : (value: number) => value.toFixed(affine!.decimals)
   const calculate = (i: number) => format(rule ? rule.apply(draws[i], i) : affine!.offset + affine!.scale * draws[i])
-  const drawText = draw === undefined ? 'draw' : String(draw).slice(0, 7) + '…'
+  const drawText = draw === undefined ? 'draw' : String(draw).length > 7 ? String(draw).slice(0, 7) + '…' : String(draw)
   const [before, after] = rule ? rule.label(Math.max(0, Math.min(current, 3)))
     : [(affine!.offset ? affine!.offset + ' + ' : '') + affine!.scale + '×', '']
   // Keep the recipe clear of the result, which is right-aligned at x = 318.

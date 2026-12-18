@@ -7,6 +7,14 @@ import { frontpageBCurveChecks } from './SeriesDataFrontpageB'
 import { frontpageCCurveChecks, frontpageCScaled } from './SeriesDataFrontpageC'
 import { critW2ACurveChecks, critW2ARecordings, critW2AScaled } from './SeriesDataCritW2A'
 import { critW2BCurveChecks, critW2BRecordings, critW2BSeries } from './SeriesDataCritW2B'
+import { critW3ACurveChecks, critW3ARecordings, critW3AScaled } from './SeriesDataCritW3A'
+import { critW3BCurveChecks, critW3BRecordings, critW3BScaled } from './SeriesDataCritW3B'
+import { critW4ACurveChecks, critW4ARecordings } from './SeriesDataCritW4A'
+import { critW4BCurveChecks, critW4BRecordings, critW4BScaled } from './SeriesDataCritW4B'
+import { critW5ACurveChecks, critW5ARecordings, critW5AScaled } from './SeriesDataCritW5A'
+import { critW5BCurveChecks, critW5BRecordings, critW5BScaled } from './SeriesDataCritW5B'
+import { critW6CurveChecks, critW6Recordings, critW6Scaled, critW6Series } from './SeriesDataCritW6Final'
+import { highW1CurveChecks, highW1Recordings, highW1Series } from './SeriesDataHighW1'
 
 export const seriesCatalog: Record<number, string> = {
   3724: 'PMC11297324',
@@ -76,6 +84,71 @@ export const seriesCatalog: Record<number, string> = {
   4647: 'PMC7550609',
   4619: 'PMC12431851',
   8589: 'PMC11319355',
+  4963: 'PMC9293904',
+  7534: 'PMC11528051',
+  4832: 'PMC5798932',
+  6345: 'PMC11986044',
+  6245: 'PMC12999485',
+  4958: 'PMC9705309',
+  5387: 'PMC11772831',
+  5722: 'PMC12381273',
+  5821: 'PMC11742023',
+  9325: 'PMC12254486',
+  8509: 'PMC12957315',
+  4844: 'PMC12417547',
+  4892: 'PMC13751312',
+  4683: 'PMC13547411',
+  4716: 'PMC13458083',
+  4695: 'PMC13809208',
+  4327: 'PMC12356938',
+  9114: 'PMID37845320',
+  7680: 'PMC11759686',
+  7678: 'PMC12003179',
+  7587: 'PMC8498883',
+  4756: 'PMC9605972',
+  5002: 'PMC7511948',
+  4731: 'PMC10896730',
+  5493: 'PMC9509359',
+  4771: 'PMC12310937',
+  4703: 'PMC9485117',
+  5468: 'PMC11316083',
+  8508: 'PMC12313900',
+  4707: 'PMC7442819',
+  4712: 'PMC8933005',
+  4488: 'PMC11696636',
+  9043: 'PMC12559224',
+  4709: 'PMC9401628',
+  7679: 'PMC11266571',
+  4281: 'PMC11790879',
+  8926: 'PMID38177680',
+  5011: 'PMC11549467',
+  8898: 'PMC10713589',
+  8512: 'PMC12674167',
+  4200: 'PMC11747176',
+  4687: 'PMC13194961',
+  8510: 'PMC12214956',
+  6398: 'PMC12916914',
+  4260: 'PMC12552683',
+  4841: 'PMC12329784',
+  4473: 'PMC12122787',
+  6463: 'PMC11178898',
+  7522: 'PMC11224242',
+  6290: 'PMC11950370',
+  4355: 'PMC12008198',
+  4487: 'PMC12873140',
+  9310: 'PMC11361704',
+  4471: 'PMC12130220',
+  4674: 'PMC13272650',
+  4673: 'PMC13272786',
+  7420: 'PMC13657314',
+  8613: 'PMC12130461',
+  7879: 'PMC7745050',
+  8560: 'PMC7216429',
+  4670: 'PMC12816756',
+  9331: 'PMC10857789',
+  9277: 'PMC13130636',
+  9358: 'PMC11638888',
+  3410: 'PMC12107836',
 }
 
 const teal = '#007267'
@@ -731,13 +804,13 @@ export function Series({ id, progress }: { id: number; progress: number }) {
   if (id === 4748) return <Durability progress={progress} />
   if (id === 4641) return <Coherence progress={progress} />
   if (id === 4573) return <Resistance progress={progress} />
-  const check = curveChecks[id] ?? frontpageACurveChecks[id] ?? frontpageBCurveChecks[id] ?? frontpageCCurveChecks[id] ?? critW2ACurveChecks[id] ?? critW2BCurveChecks[id]
+  const check = curveChecks[id] ?? frontpageACurveChecks[id] ?? frontpageBCurveChecks[id] ?? frontpageCCurveChecks[id] ?? critW2ACurveChecks[id] ?? critW2BCurveChecks[id] ?? critW3ACurveChecks[id] ?? critW3BCurveChecks[id] ?? critW4ACurveChecks[id] ?? critW4BCurveChecks[id] ?? critW5ACurveChecks[id] ?? critW5BCurveChecks[id] ?? critW6CurveChecks[id] ?? highW1CurveChecks[id]
   if (check) return <CurveComparison data={check} progress={progress} />
-  const comparison = scaled[id] ?? frontpageAScaled[id] ?? frontpageCScaled[id] ?? critW2AScaled[id]
+  const comparison = scaled[id] ?? frontpageAScaled[id] ?? frontpageCScaled[id] ?? critW2AScaled[id] ?? critW3AScaled[id] ?? critW3BScaled[id] ?? critW4BScaled[id] ?? critW5AScaled[id] ?? critW5BScaled[id] ?? critW6Scaled[id]
   if (comparison) return <Scaled data={comparison} progress={progress} />
-  const paired = recordings[id] ?? frontpageARecordings[id] ?? critW2ARecordings[id] ?? critW2BRecordings[id]
+  const paired = recordings[id] ?? frontpageARecordings[id] ?? critW2ARecordings[id] ?? critW2BRecordings[id] ?? critW3ARecordings[id] ?? critW3BRecordings[id] ?? critW4ARecordings[id] ?? critW4BRecordings[id] ?? critW5ARecordings[id] ?? critW5BRecordings[id] ?? critW6Recordings[id] ?? highW1Recordings[id]
   if (paired) return <Recordings data={paired} progress={progress} />
-  const data = series[id] ?? critW2BSeries[id]
+  const data = series[id] ?? critW2BSeries[id] ?? critW6Series[id] ?? highW1Series[id]
   if (!data) return null
   const { title, result } = data
   const question = data.shift ? `${data.b} + ${data.shiftLabel} · compare each reading` : 'Align the two recordings'

@@ -32,6 +32,46 @@ export const averagesCatalog: Record<number, string> = {
   8511: 'PMC11696549',
   5220: 'PMC9998874',
   8516: 'PMC11882788',
+  5263: 'PMC12141490',
+  4990: 'PMC8568969',
+  8552: 'PMC12003775',
+  8800: 'PMC12352889',
+  8637: 'PMC11758388',
+  8547: 'PMC12287315',
+  8633: 'PMC12815649',
+  8604: 'PMC11496682',
+  8527: 'PMC11219040',
+  8640: 'PMC12019401',
+  8783: 'PMC13284908',
+  8798: 'PMC13066577',
+  8791: 'PMC11686370',
+  8628: 'PMC10712305',
+  8797: 'PMC13009398',
+  8810: 'PMC13645721',
+  9116: 'PMID33664496',
+  8530: 'PMC11502734',
+  5172: 'PMC11144254',
+  4787: 'PMC6981123',
+  8533: 'PMC10977981',
+  5217: 'PMC11035554',
+  5171: 'PMC10861538',
+  4822: 'PMC9741591',
+  5265: 'PMC12246257',
+  5286: 'PMC11695607',
+  5288: 'PMC11615375',
+  5261: 'PMC10556141',
+  8638: 'PMC11953402',
+  8491: 'PMC11871322',
+  8814: 'PMC11437213',
+  8734: 'PMC12022045',
+  8522: 'PMC11873251',
+  8775: 'PMC11685451',
+  8523: 'PMC12696101',
+  8531: 'PMC12092653',
+  8525: 'PMC10770330',
+  8733: 'PMC12537927',
+  8605: 'PMC12227724',
+  8883: 'PMC10502109',
 }
 
 // Each example is from the finding's original source workbook. The entire
@@ -278,6 +318,615 @@ const midpoints: Record<number, Midpoint> = {
     groups: [['Lymph node', 18, 18], ['Spleen', 17, 18]],
     result: '35 of 36 sets within 1 part per million',
   },
+  // PMC12141490, 41467_2025_60476_MOESM4_ESM.xlsx, Fig.6k F4:H15 (AAV-Ucp2 oxygen
+  // consumption, example F4:H4) and Fig.6l F4:H5. H = (F + G) / 2 in 12 of 12 time points
+  // and 2 of 2 summaries, to 1e-12. Two-sided pooled t-tests, C:E vs F:H, give P = 0.0290
+  // (Maximal Res) and 0.0368 (Spare Res); against F:G only, 0.0815 and 0.0969.
+  5263: {
+    title: 'OCR · AAV-Ucp2', source: 'Fig. 6k · row 4',
+    inputs: ['25.424099', '21.563186'], cells: ['F4', 'G4', 'H4'], value: '23.4936425',
+    note: 'Third sample = mean of the first two',
+    groups: [['Fig. 6k', 12, 12], ['Fig. 6l', 2, 2]],
+    result: '14 of 14 · omit it: P = 0.082 and 0.097',
+  },
+  // PMC8568969, 41467_2021_26588_MOESM6_ESM.xlsx, sheet Fig.3, Fig.3d E9:G24 (HEK-293T
+  // SPINDOC KO-2) and K9:M24 (HeLa KO). Example CREBBP E11:G11: G11 = √(E11 × F11) to 2e-10,
+  // while the arithmetic mean is 1.242797. The middle value of each triple is √(low × high)
+  // within the rounding of all three entries in 16 of 16 genes per line (exact to 2e-9 in 6
+  // HEK rows), and it is the same experiment in both lines. Fig.6 Q136:AI141 and Fig.S6
+  // K39:AC44 (rescue, 18 triples each) have Experiment 1 as the geometric middle in 18 of 18.
+  4990: {
+    title: 'CREBBP · HEK-293T KO-2', source: 'Fig. 3d · row 11',
+    inputs: ['1.281515083', '1.204078088'], cells: ['E11', 'F11', 'G11'], value: '1.242193315',
+    formula: 'geometric',
+    note: 'Log-scale halfway · arithmetic mean 1.242797',
+    groups: [['HEK-293T KO-2', 16, 16], ['HeLa KO', 16, 16], ['Rescue · Fig. 6', 18, 18], ['Rescue · Fig. S6', 18, 18]],
+    result: '68 of 68 groups: middle = √(low × high)',
+  },
+  // PMC12003775, 41467_2025_58869_MOESM15_ESM.xlsx, sheet Fig.7i rows 3–32 (2 to 60 s),
+  // WT-22C F:O, pgsl1-2-22C P:Y, WT-35C Z:AI, pgsl1-2-35C AJ:AS. Example row 3 of WT-22C:
+  // G3 = (F3 + H3) / 2 = 0.91, and G = mean of the I/K, M/O and J/L pairs to 1e-16. Every
+  // group has matrix rank 2 (singular values 3 to 10 at most 1.1e-15; P4 holds the text
+  // '0.641+E34:N56445', so pgsl1-2-22C uses the other 29 rows).
+  8552: {
+    title: 'WT-22 °C · actin', source: 'Fig. 7i · t = 2 s',
+    inputs: ['0.9352', '0.8848'], cells: ['F3', 'H3', 'G3'], value: '0.91',
+    note: 'I/K, M/O and J/L also average to G3',
+    groups: [['WT-22 °C', 10, 10], ['pgsl1-2-22 °C', 10, 10], ['WT-35 °C', 10, 10], ['pgsl1-2-35 °C', 10, 10]],
+    result: 'Each group: 10 columns from 2 base curves',
+  },
+  // PMC12352889, jci-135-187907-s049.xlsx. Fig 8 AA5:AC10 (WT-Alt, example row 10), V5:X10
+  // (TNFR2-/- Nuc), Q5:S10 (WT-Nuc) and Fig 7 AE6:AG11 (cGAS-/- A+N): third = mean of the first
+  // two to 1e-6 in 6, 6, 5 and 5 of 6 doses. The sixth dose of WT-Nuc is the midpoint
+  // - 0.35 and of cGAS-/- A+N the midpoint - 0.5. There are no formulas in the workbook.
+  8800: {
+    title: 'WT-Alt · 100 mg/mL', source: 'Fig. 8A · row 10',
+    inputs: ['4.71735', '6.645602'], cells: ['AA10', 'AB10', 'AC10'], value: '5.681476',
+    note: 'Mouse 5 = mean of mice 3 and 4',
+    groups: [],
+    partition: {
+      label: 'All 24 doses in four cohorts',
+      total: 24,
+      segments: [
+        { label: 'Exact midpoint', count: 22, color: teal },
+        { label: 'Top dose edited', count: 2, color: tealLight },
+      ],
+      slots: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1],
+    },
+    result: '22 of 24 doses: one mouse = mean of two',
+  },
+  // PMC11758388, 41467_2025_55945_MOESM4_ESM.xlsx, Fig. 5d B6:D27 and Fig. 5e B6:D27
+  // (fentanyl vehicle, 1 to 90 min). D = (B + C) / 2 within 1e-5 in 22 of 22 and 18 of 22
+  // rows; in the other four Fig. 5e rows (1 to 4 min) D = C. Of the 40 midpoints, 31 are
+  // the mean rounded to 5 places and 9 differ in the last place. Example Fig. 5d row 6.
+  8637: {
+    title: 'Fentanyl · vehicle', source: 'Fig. 5d · 1 min',
+    inputs: ['59.2212', '91.53927'], cells: ['B6', 'C6', 'D6'], value: '75.38024',
+    note: 'Mean 75.380235 rounded to 5 places',
+    groups: [],
+    partition: {
+      label: 'All 44 timepoints in Figs. 5d and 5e',
+      total: 44,
+      segments: [
+        { label: 'Rounded', count: 31, color: teal },
+        { label: 'Off by 1e-5', count: 9, color: tealMid },
+        { label: 'Copy of C', count: 4, color: tealLight },
+      ],
+      slots: [
+        0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+        2, 2, 2, 2, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+      ],
+    },
+    result: '40 of 44 are means · 4 copy the second',
+  },
+  // PMC12287315, 41467_2025_62133_MOESM4_ESM.xlsx, sheet Figure 5 K16:M22 (GPR139, example
+  // row 16) with B:D, E:G and H:J, and sheet Supplemental Fig 2 B:J rows 16–30. Third = mean
+  // of the first two + k for a whole number k in 28 of 28 and 23 of 23 triples (to 5e-7 and
+  // 1.4e-14). k = 0 in 7 GPR139 and 4 MOR+GPR139 triples, none in the supplement.
+  8547: {
+    title: 'GPR139 · 10 µM JNJ', source: 'Fig. 5c · row 16',
+    inputs: ['108.201572', '118.113731'], cells: ['K16', 'L16', 'M16'], value: '113.157652',
+    note: 'Mean 113.1576515 · stored 113.157652',
+    groups: [],
+    partition: {
+      label: 'All 51 triplets, Fig. 5c and Supp. 2b',
+      total: 51,
+      segments: [
+        { label: 'Exact midpoint', count: 11, color: teal },
+        { label: 'Mean + integer', count: 40, color: tealMid },
+      ],
+      slots: [
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+      ],
+    },
+    result: '51 of 51 third values: mean + whole number',
+  },
+  // PMC11219040, five eLife workbooks. Example fig2-figsupp1 B531:D531 (Trpm2+/+ LLOMe).
+  // Third = mean of the first two to display rounding, all non-zero triples: Figure 2-S1B
+  // B5:J7 7 of 7; 2-S1E B526:G532 13 of 14 (G529 is the midpoint + 200.000); Fig. 6e B5:G8
+  // 8 of 8; Fig. 7E 1 of 5 and 7H 6 of 7 (B5:J14); Fig. 1-S1b B4:G7 4 of 4; Fig. 6-S1 S63:U68
+  // 6 of 6. No formulas in any file.
+  8527: {
+    title: 'LLOMe · Trpm2+/+', source: 'Fig. 2-S1E · row 531',
+    inputs: ['2698.278', '2253.831'], cells: ['B531', 'C531', 'D531'], value: '2476.054',
+    note: 'Mean 2476.0545 · stored 2476.054',
+    groups: [['Fig. 2-S1', 20, 21], ['Fig. 6e', 8, 8], ['Fig. 7', 7, 12], ['Fig. 1-S1, 6-S1', 10, 10]],
+    result: '45 of 51 sets: Rep 3 = mean of 1 and 2',
+  },
+  // PMC12019401, 41467_2025_59145_MOESM17_ESM.xlsx, sheet Fig.4a, 1,780 metabolites in
+  // columns B:CC (80 samples, 20 Ancestral WT in V:AO). Example row 2: Y2 = (X2 + Z2) / 2.
+  // WT_72 (Y) = (WT_60 + WT_70) / 2, WT_62 (AA) = (WT_70 + WT_59) / 2 and WT_29 (AO) =
+  // (WT_116 + WT_838) / 2 in 1,780 of 1,780 rows, relative error at most 5.1e-15. No other
+  // column is a mean of two, and the matrix has rank 77.
+  8640: {
+    title: 'Ancestral WT_72', source: 'Fig. 4a · row 2',
+    inputs: ['10384.96912', '6698.43266'], cells: ['X2', 'Z2', 'Y2'], value: '8541.70089',
+    note: 'Same in all 1,780 metabolite rows',
+    groups: [],
+    partition: {
+      label: 'All 20 Ancestral (WT) columns',
+      total: 20,
+      segments: [{ label: 'Exact mean of two others', count: 3, color: teal }],
+      slots: [-1, -1, -1, 0, -1, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0],
+    },
+    result: '3 of 20 columns are means · 1,780 of 1,780',
+  },
+  // PMC13284908, 43587_2026_1120_MOESM7_ESM.xlsx (Springer CDN), sheet Fig 4f A1:M10, Seahorse
+  // OCR at 9 times (1.4 to 69.6 min). Young GFP D = (B + C) / 2, Old GFP G = (E + F) / 2, Old GLS
+  // H = (I + J) / 2 and Old GLS AGI M = (K + L) / 2 within 5e-7 (the mean rounded to 6 places)
+  // in 9 of 9 rows each, 36 of 36 cells; 18 are the mean exactly. No formulas. Example H2.
+  8783: {
+    title: 'Old GLS · OCR', source: 'Fig. 4f · 1.4 min',
+    inputs: ['4.26823', '5.074899'], cells: ['I2', 'J2', 'H2'], value: '4.671565',
+    note: 'Mean 4.6715645 · stored 4.671565',
+    groups: [['Young GFP', 9, 9], ['Old GFP', 9, 9], ['Old GLS', 9, 9], ['Old GLS AGI', 9, 9]],
+    result: '36 of 36 · one of three = mean of two',
+  },
+  // PMC13066577, 41467_2026_69730_MOESM7_ESM.xlsx, sheet Supplementary Data 4 B3:J26035 (26,033
+  // genes, ZH11, trs3 and trs8 in three replicates each; no formulas). ZH11-3 = (ZH11-1 + ZH11-2) / 2
+  // in 26,033 of 26,033 genes, trs3-3 in 25,327 of 25,327 and trs8-3 in 25,104 of 25,104 nonzero
+  // rows (706 and 929 all-zero rows excluded), 76,464 in all, max error 1.8e-12. Example row 3.
+  8798: {
+    title: 'ZH11 · LOC_Os01g40750', source: 'Supp. Data 4 · row 3',
+    inputs: ['14.16981', '15.502261'], cells: ['B3', 'C3', 'D3'], value: '14.8360355',
+    note: 'Third replicate = mean of the first two',
+    groups: [],
+    partition: {
+      label: 'All 9 expression columns',
+      total: 9,
+      segments: [{ label: 'Mean of replicates 1 and 2', count: 3, color: teal }],
+      slots: [-1, -1, 0, -1, -1, 0, -1, -1, 0],
+    },
+    result: '76,464 of 76,464 nonzero genes are means',
+  },
+  // PMC11686370, 12-41467_2024_55261_MOESM8_ESM.xlsx (MOESM8), sheet Figure 3, rows 10–15
+  // (six MOIs). Fig. 3c Nontarget B:D and ALCAM-/- E:G, Fig. 3d Nontarget J:L and ALCAM-/- M:O:
+  // the third value is the mean of the first two, rounded to the digits printed, in 24 of 24
+  // sets. No formulas. Example B13:D13 (MOI 0.01). Pooled t-tests with the third value give
+  // P = 0.0028 (3c, 0.005), 0.030 (3c, 0.05) and 0.0036 (3d, 0.5); with two values, 0.064, 0.20, 0.071.
+  8791: {
+    title: 'Nontarget · MOI 0.01', source: 'Fig. 3c · HAdV-B3',
+    inputs: ['50.6923217', '50.069121'], cells: ['B13', 'C13', 'D13'], value: '50.38072',
+    note: 'Mean 50.38072135 · stored 50.38072',
+    groups: [['3c · Nontarget', 6, 6], ['3c · ALCAM−/−', 6, 6], ['3d · Nontarget', 6, 6], ['3d · ALCAM−/−', 6, 6]],
+    result: '24 of 24 third replicates are means',
+  },
+  // PMC10712305, peerj-11-16601-s001.zip, raw data/20210926-oxy.xlsx, sheet data. Rows 24–33
+  // (icotinib, 10 times) hold =AVERAGE(C:D) in B, =AVERAGE(D:E) in F and =AVERAGE(C,E) in G;
+  // rows 13–22 (apatinib) hold =AVERAGE(F,G) in B and =AVERAGE(D:E) in F. Control B:G is raw.
+  // 5 of 18 rat columns are formulas (50 formula cells). Table 3 AUC(0–t) of icotinib,
+  // 647.00 ± 167.50 (n = 6, P = 0.030 against control), is 647.00 ± 236.88 from the three raw rats
+  // (P = 0.103). Example B24.
+  8628: {
+    title: 'Icotinib · 0.083 h', source: 'Table 3 data · row 24',
+    inputs: ['38.045', '68.928'], cells: ['C24', 'D24', 'B24'], value: '53.4865',
+    note: 'Live formula =AVERAGE(C24:D24)',
+    groups: [],
+    partition: {
+      label: 'All 18 rats in the workbook',
+      total: 18,
+      segments: [{ label: 'AVERAGE formula', count: 5, color: teal }],
+      slots: [
+        -1, -1, -1, -1, -1, -1,
+        0, -1, -1, -1, 0, -1,
+        0, -1, -1, -1, 0, 0,
+      ],
+    },
+    result: '5 of 18 rats are AVERAGE formulas',
+  },
+  // PMC13009398, 41467_2026_69214_MOESM4_ESM.zip, SourceData_Fig1.xlsx, sheet Fig1c B2:R9 (DMSO
+  // body weight, 17 mice, weeks 4–11). G = (E + F) / 2 in 8 of 8 weeks (exact to the tenth of
+  // a gram); the other 16 columns are not means of two others. Every mouse gains +4.0 g from
+  // week 4 to week 6. Example row 6 (week 8). Fig1b TBT weight: weeks 4, 7, 8, 11–14, 16, 17 share
+  // one offset pattern and weeks 5, 6, 9, 10, 15, 18 another.
+  8797: {
+    title: 'DMSO weight · mouse 6', source: 'Fig. 1c · week 8',
+    inputs: ['18', '19.8'], cells: ['E6', 'F6', 'G6'], value: '18.9',
+    note: 'Mouse 6 = mean of mice 4 and 5',
+    groups: [],
+    partition: {
+      label: 'All 17 DMSO mice in Fig. 1c',
+      total: 17,
+      segments: [{ label: 'Mean of two mice', count: 1, color: teal }],
+      slots: [-1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1],
+    },
+    result: '1 of 17 mice is a mean · 8 of 8 weeks',
+  },
+  // PMID33664496, 41556_2021_639_MOESM20_ESM.xlsx (static-content.springer.com), sheet Extend Fig1,
+  // rows 96–104 (nine cell lines), 10 blocks of eight columns: three Ct, three relative RNA
+  // levels, mean, SD. Middle relative RNA = mean of the other two within 1.4e-14 in 57 of 88
+  // triplets (NA rows skipped); no formulas in rows 96–104. Example Circ-PTPRZ1 BQ96:BS96 (NHA).
+  // Per circRNA: E-cad 1/7, PRKAR1B 5/9, PLN2 0/9, NELL2 4/9, MPPED1 8/9, TENM3 7/9, SEC31A 8/9,
+  // MAN2A1 8/9, PTPRZ1 8/9, KHDRBS3 8/9.
+  9116: {
+    title: 'Circ-PTPRZ1 · NHA', source: 'Ext. Data Fig. 1b',
+    inputs: ['0.357396', '0.589221'], cells: ['BQ96', 'BS96', 'BR96'], value: '0.473309',
+    note: 'Middle replicate = mean of the ends',
+    groups: [],
+    partition: {
+      label: 'All 88 triplets · 10 circRNAs',
+      total: 88,
+      segments: [{ label: 'Middle = mean of the other two', count: 57, color: teal }],
+      slots: [
+        0, -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, 0, 0, 0, 0, 0,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, 0, 0, 0, 0,
+        0, -1, 0, 0, 0, 0, 0, 0, 0,
+        0, -1, 0, 0, -1, 0, 0, 0, 0,
+        0, -1, 0, 0, 0, 0, 0, 0, 0,
+        0, -1, 0, 0, 0, 0, 0, 0, 0,
+        0, -1, 0, 0, 0, 0, 0, 0, 0,
+        0, -1, 0, 0, 0, 0, 0, 0, 0,
+      ],
+    },
+    result: '57 of 88 triplets: middle = mean of ends',
+  },
+  // PMC11502734, 41467_2024_53543_MOESM3_ESM.xlsx, sheet Figure4E A1:K730, in situ FTIR of
+  // Pb-MEA-CO2 at 10 potentials (B:K, −1.6 to −2.5 V), 726 wavenumbers (rows 5–730). C (−1.7 V)
+  // = (B + D) / 2 and E (−1.9 V) = (D + F) / 2 within 5e-6 at 726 of 726 rows each (exact in
+  // 640 and 692). No other column is the mean of two others. Example row 5. No formulas.
+  8530: {
+    title: '−1.7 V · Pb electrode', source: 'Fig. 4E · row 5',
+    inputs: ['1.0015', '1.0014'], cells: ['B5', 'D5', 'C5'], value: '1.00145',
+    note: 'Mean of −1.6 V and −1.8 V · all 726 points',
+    groups: [],
+    partition: {
+      label: 'All 10 potentials, −1.6 to −2.5 V',
+      total: 10,
+      segments: [{ label: 'Mean of its neighbours', count: 2, color: teal }],
+      slots: [-1, 0, -1, 0, -1, -1, -1, -1, -1, -1],
+    },
+    result: '2 of 10 spectra are means at 726 of 726',
+  },
+  // PMC11144254, 41467_2024_49216_MOESM5_ESM.xlsx, sheet Fig. 1, rows 3–603. N (rac-BA) = mean of
+  // L and M (S-BA, R-BA) within 0.0005 mdeg and F (rac-MBA) = 1.01 × that mean within 0.0005
+  // in 601 of 601 rows each; MBA's own S and R mean matches 0 of 501. Example row 103 (450 nm).
+  // Wavelengths in C are 50 nm above K in 501 of 501 paired rows. No formulas. Nine curves in Fig. 1a.
+  5172: {
+    title: 'BA control · 450 nm', source: 'Fig. 1a · row 103',
+    inputs: ['0.24772', '−0.26936'], cells: ['L103', 'M103', 'N103'], value: '−0.0108',
+    note: 'Mean −0.01082 · F103 = 1.01 × mean',
+    groups: [],
+    partition: {
+      label: 'All 9 spectra in Fig. 1a',
+      total: 9,
+      segments: [
+        { label: 'Mean of S-BA, R-BA', count: 1, color: teal },
+        { label: '1.01 × that mean', count: 1, color: tealMid },
+      ],
+      slots: [-1, -1, 1, -1, -1, -1, -1, -1, 0],
+    },
+    result: '601 of 601 rows · two controls, one mean',
+  },
+  // PMC6981123, 41467_2019_13834_MOESM5_ESM.xlsx, sheets Figure 2c and 2d. Figure 2d D (K+, purple),
+  // G (Na+, black) and H (NH4+, orange), rows 4–404 (0 to 400 s): H = (D + G) / 2 within 6e-6 at
+  // 401 of 401 seconds (exact at 163). Colors checked against the PDF legend and the plotted
+  // curves (261 of 261 seconds, 80 to 340, within 3 px each). Example row 104 (100 s). No other
+  // triple of the five series (K, Li, Cs, Na, NH4 in D:H) is a midpoint. No formulas.
+  4787: {
+    title: 'Ammonium · 100 s', source: 'Fig. 2d · row 104',
+    inputs: ['0.23643', '0.32574'], cells: ['D104', 'G104', 'H104'], value: '0.28108',
+    note: 'Mean 0.281085 · stored 0.28108',
+    groups: [],
+    partition: {
+      label: 'All 5 external cations, Fig. 2d',
+      total: 5,
+      segments: [{ label: 'Mean of K and Na', count: 1, color: teal }],
+      slots: [-1, -1, -1, -1, 0],
+    },
+    result: 'Ammonium = mean of K and Na at 401 of 401 s',
+  },
+  // PMC11035554, 41467_2024_47687_MOESM4_ESM.xlsx, sheets Fig.S7e (glucose tolerance, AF1 peptide
+  // H:L, five mice) and Fig.S7f (area under the curve, 1000X). L = (J + K) / 2 exactly at all six
+  // times (0 to 120 min, rows 3–8) and in the area (S7f L3 = 33.01875 from 33.27 and 32.7675); it is
+  // the only mean of two columns in the sheet. Two-sided pooled t-test of the area, controls B:G
+  // against treated: P = 0.00385 with L, 0.00876 without. No formulas. Example row 4 (15 min).
+  5217: {
+    title: 'Glucose · 15 min', source: 'Fig. S7e · peptide',
+    inputs: ['266', '311'], cells: ['J4', 'K4', 'L4'], value: '288.5',
+    note: 'Mouse 5 = mean of mice 3 and 4',
+    groups: [],
+    partition: {
+      label: 'All 7 readouts: 6 times and the area',
+      total: 7,
+      segments: [
+        { label: 'Glucose times', count: 6, color: teal },
+        { label: 'Area', count: 1, color: tealMid },
+      ],
+    },
+    result: '7 of 7 readouts: mouse 5 = mean of 3 and 4',
+  },
+  // PMC10861538, 41467_2024_45669_MOESM12_ESM.xlsx, sheet Fig. 1b, four 7-row blocks (TP63 rows
+  // 4–10, TEAD4 15–21, HLA-G 26–32, MMP2 37–43; TSC, EVT 1D to 8D). HLA-G E = (C + D) / 2 exactly
+  // (residual 0) in 7 of 7 rows; TP63 has one more exact row (E5, EVT 1D), TEAD4 and MMP2 none.
+  // F =AVERAGE(B:D) and G =STDEV(B:D) in all 28 rows skip E (B is the row label), so F32 = E32.
+  // Example row 32 (EVT 8D).
+  5171: {
+    title: 'HLA-G · EVT day 8', source: 'Fig. 1b · row 32',
+    inputs: ['817.0921235', '998.4977853'], cells: ['C32', 'D32', 'E32'], value: '907.7949544',
+    note: 'Average and SD formulas skip Rep 3',
+    groups: [],
+    partition: {
+      label: 'All 28 marker–day rows in Fig. 1b',
+      total: 28,
+      segments: [
+        { label: 'HLA-G · all 7', count: 7, color: teal },
+        { label: 'TP63 · EVT 1D', count: 1, color: tealMid },
+      ],
+      slots: [
+        -1, 1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, -1,
+        0, 0, 0, 0, 0, 0, 0,
+        -1, -1, -1, -1, -1, -1, -1,
+      ],
+    },
+    result: 'HLA-G: 7 of 7 days · 8 of 28 rows overall',
+  },
+  // PMC9741591, 41467_2022_35360_MOESM3_ESM.xlsx, sheet Figure 6, Fig. 6e C71:E78 (GUS activity,
+  // eight constructs: odd rows proGmNINa, even rows proGmNINa-DM). E = (C + D) / 2 rounded to six
+  // places in 8 of 8 rows (|E − mean| ≤ 4.5e-7). F =AVERAGE(C:E) and G =STDEV.P(C:E) use all
+  // three. Example row 71.
+  4822: {
+    title: 'GUS · EV1 + proGmNINa', source: 'Fig. 6e · row 71',
+    inputs: ['3.291851701', '3.352109566'], cells: ['C71', 'D71', 'E71'], value: '3.321981',
+    note: 'Mean 3.3219806 · stored 3.321981',
+    groups: [],
+    partition: {
+      label: 'All 8 constructs in Fig. 6e',
+      total: 8,
+      segments: [
+        { label: 'proGmNINa', count: 4, color: teal },
+        { label: 'proGmNINa-DM', count: 4, color: tealMid },
+      ],
+      slots: [0, 1, 0, 1, 0, 1, 0, 1],
+    },
+    result: '8 of 8 constructs: third = mean of two',
+  },
+  // PMC12246257, 41467_2025_61604_MOESM7_ESM.xlsx, sheet Figure S1-10, panels t (ZIF-8, AA:AO) and
+  // u (ZIF-8@PDA, AR:BF), rows 4–292 (289 readings), five triplicate groups each (50% LB control,
+  // 50, 100, 150, 200 mg/L). Third or middle column = mean of the other two within 1e-9: u 50 mg/L
+  // AW = (AU + AV) / 2 at rows 4–292 (289), t control AC = (AA + AB) / 2 at 39–292 (254), u control
+  // AS = (AR + AT) / 2 at 72–292 (221) and u 150 mg/L BB = (BA + BC) / 2 at 57–292 (236). The other
+  // six groups have no stretch (two stray rows in t 150 mg/L). No formulas. Example row 4 (0 h).
+  5265: {
+    title: 'ZIF-8@PDA · 50 mg/L', source: 'Supp. Fig. 9u · 0 h',
+    inputs: ['0.1508', '0.1321'], cells: ['AU4', 'AV4', 'AW4'], value: '0.14145',
+    note: 'Same at all 289 readings',
+    groups: [],
+    partition: {
+      label: 'All 10 growth-curve groups, panels t and u',
+      total: 10,
+      segments: [
+        { label: 'Control', count: 2, color: teal },
+        { label: 'ZIF-8@PDA', count: 2, color: tealMid },
+      ],
+      slots: [0, -1, -1, -1, -1, 0, 1, -1, 1, -1],
+    },
+    result: '4 of 10 groups: one curve = mean of two',
+  },
+  // PMC10556141, 41467_2023_41993_MOESM4_ESM.zip, Source_Data/SourceData_mainfigures.xlsx, sheet
+  // Figure 7 (C,D,E), Rad52ΔC block I:N (Fig. 7F; I buffer, J dT80, K Rad52ΔC, L Rad51, M Rad51+ATP,
+  // N dT80+Rad52ΔC vs buffer). N = (L + M) / 2 within 8.9e-16 in 6,667 of 6,667 rows (8–6674); N
+  // runs on to row 10007 (10,000 values). No other column of B:F or I:N is a mean of two. No formulas.
+  // Example row 8.
+  5261: {
+    title: 'Rad52ΔC · vs buffer', source: 'Fig. 7F · row 8',
+    inputs: ['7.66909', '7.62345'], cells: ['L8', 'M8', 'N8'], value: '7.64627',
+    note: 'Buffer = mean of Rad51 and Rad51+ATP',
+    groups: [],
+    partition: {
+      label: 'All 6 traces in the Rad52ΔC block',
+      total: 6,
+      segments: [{ label: 'Mean of the two Rad51 traces', count: 1, color: teal }],
+      slots: [-1, -1, -1, -1, -1, 0],
+    },
+    result: '6,667 of 6,667 rows: buffer = mean of two',
+  },
+  // PMC11953402, 41467_2025_57329_MOESM3_ESM.xlsx, sheet Fig 3a (in-situ Raman, Co3O4@CP), rows
+  // 3–1225 (1,223 shifts, 200 to 800 cm⁻¹), B OCP and C to G at 0.6, 0.8, 1.0, 1.2, 1.4 V. C = (D + E) / 2
+  // within 1e-9 (largest 1.4e-14) at 1,216 of 1,223 rows, 529 of 529 in the plotted 300–430 and
+  // 620–750 cm⁻¹; the other seven (471.652–476.582 cm⁻¹) differ by 0.5 to 3.0. No other column
+  // triple. No formulas. Example row 300 (350.165 cm⁻¹).
+  8638: {
+    title: 'Co₃O₄@CP · 0.6 V', source: 'Fig. 3a · 350 cm⁻¹',
+    inputs: ['58.7404', '62.6582'], cells: ['D300', 'E300', 'C300'], value: '60.6993',
+    note: 'Matches all 529 plotted points',
+    groups: [],
+    partition: {
+      label: 'All 6 spectra in Fig. 3a',
+      total: 6,
+      segments: [{ label: 'Mean of the 0.8 V and 1.0 V spectra', count: 1, color: teal }],
+      slots: [-1, 0, -1, -1, -1, -1],
+    },
+    result: '1,216 of 1,223 points: 0.6 V = mean of two',
+  },
+
+  // PMC11437213, 41467_2024_52585_MOESM4_ESM.xlsx, sheet Figure 8f 8g, Fig. 8f H2R-WT C3:E10
+  // (eight doses, log −4 to −11). E = (C + D) / 2 within 1.7e-18 in 8 of 8 rows; rows 9 and 10
+  // (−10, −11) are identical. The same 8 rows recur in Supplementary Fig.7 rows 39–46 and twice in
+  // Supplementary Fig. 15 (rows 83–90, 120–127). Live =AVERAGE formulas fill Figure 6a C13 and C26
+  // (=AVERAGE(D13:E13), =AVERAGE(D26:E26)) and Supplementary Fig. 15 E58 and E59. No other formulas.
+  8814: {
+    title: 'H2R-WT · log −4', source: 'Fig. 8f · row 3',
+    inputs: ['−0.01333', '−0.009492'], cells: ['C3', 'D3', 'E3'], value: '−0.011411',
+    note: 'Replicate 3 = mean of replicates 1 and 2',
+    groups: [],
+    partition: {
+      label: 'All 8 H2R-WT doses in Fig. 8f',
+      total: 8,
+      segments: [
+        { label: 'Exact midpoint', count: 6, color: teal },
+        { label: 'Midpoint, repeated', count: 2, color: tealLight },
+      ],
+    },
+    result: '8 of 8 doses are means · 4 live formulas',
+  },
+  // PMC12022045, 41467_2025_59309_MOESM7_ESM.zip, Source data values.xlsx, sheet s2m rows 4–9 (six
+  // genes). Taz−/− E = (F + G) / 2 = 1 exactly in 6 of 6 rows (F + G = 2.000); YapΔTAD Taz−/−
+  // H = (I + J) / 2 within 0.0005, half a unit of its three printed places, in 6 of 6 rows (exact
+  // in Csf1 and Itgb2; the other four sit on the half step, and Il34 0.0535 is stored as 0.053).
+  // No formulas. Example Ankrd1, row 4.
+  8734: {
+    title: 'Ankrd1 · Taz−/−', source: 'Supp. Fig. 2m · row 4',
+    inputs: ['1.112', '0.888'], cells: ['F4', 'G4', 'E4'], value: '1',
+    note: 'First point = mean of the other two',
+    groups: [],
+    partition: {
+      label: 'All 12 gene–genotype groups in Supp. Fig. 2m',
+      total: 12,
+      segments: [
+        { label: 'Exact mean', count: 6, color: teal },
+        { label: 'Mean, 3 places', count: 6, color: tealMid },
+      ],
+    },
+    result: '12 of 12 groups: one point = mean of two',
+  },
+  // PMC11873251, 41467_2025_57467_MOESM4_ESM.xlsx. Sorted triplet residual lo + hi − 2·mid is +0.0042
+  // (0.00420 to 0.00430) in Supp. Fig. 7c, 7d and 7e (18 of 18 triplets, rows 2–7), 0.0038 to 0.0041
+  // in Supp. Fig. 2a (45 of 45 triplets, rows 3–11 × five groups) and exactly 0.0042 in all 4 triplets
+  // of Supp. Fig. 1g; Figure 5b S3:U3 has it once more. So the middle value sits 0.0021 below the mean
+  // of the other two. 7e is the only sheet where the middle value is also the middle column. No formulas.
+  // Example 7e row 2 (SP-D2P1).
+  8522: {
+    title: 'TNF-α · SP-D2P1', source: 'Supp. Fig. 7e · row 2',
+    inputs: ['170.4072', '203.1722'], cells: ['B2', 'D2', 'C2'], value: '186.7876',
+    note: 'Mean 186.7897 · stored 0.0021 lower',
+    groups: [['Supp. 7c–e', 18, 18], ['Supp. 2a', 45, 45], ['Supp. 1g', 4, 4]],
+    result: '67 of 67 triplets · middle 0.002 below mean',
+  },
+  // PMC11685451, 41467_2024_54960_MOESM4_ESM.xlsx, sheet Supplementary Figure 2, Fig. 2A rows 8–13
+  // (six conditions), C:G runs 1–5, H Mean, I SD. Run 1 = (run 2 + run 3) / 2 and the stored Mean
+  // equals run 1 in 6 of 6 rows. (Run 4 + run 5) / 2 is exact in rows 8 and 10 and within 0.005, 0.01,
+  // 0.01 and 0.005 in rows 12, 9, 11 and 13. Fig. 2B (rows 21–26) matches in 0 of 6. No formulas.
+  // Example row 9 (Syt1 1:200).
+  8775: {
+    title: 'Syt1 (1:200)', source: 'Supp. Fig. 2A · row 9',
+    inputs: ['2.44', '2.2'], cells: ['D9', 'E9', 'C9'], value: '2.32',
+    note: 'Run 1 = mean of runs 2–3 = stored Mean',
+    groups: [],
+    partition: {
+      label: 'All 6 conditions in Supp. Fig. 2A',
+      total: 6,
+      segments: [
+        { label: 'Runs 4–5 exact', count: 2, color: teal },
+        { label: 'Runs 4–5 ±0.01', count: 4, color: tealMid },
+      ],
+      slots: [0, 1, 0, 1, 1, 1],
+    },
+    result: '6 of 6 conditions: run 1 = mean of 2, 3',
+  },
+  // PMC12696101, 41467_2025_66115_MOESM10_ESM.xlsx, sheet Fig 5, Fig. 5f Control RNAi AJ:AO
+  // (six replicates, rows 21–80, 0 to 709.9 s). AL = (AJ + AK) / 2 within 6.9e-18 at 60 of 60 time
+  // points (exact at 44). No other column triple of AI:AU matches. No formulas. Example row 21.
+  8523: {
+    title: 'Control RNAi · 0 s', source: 'Fig. 5f · row 21',
+    inputs: ['0.045256048', '0.042285314'], cells: ['AJ21', 'AK21', 'AL21'], value: '0.043770681',
+    note: 'Replicate 3 = mean of replicates 1 and 2',
+    groups: [],
+    partition: {
+      label: 'All 60 time points, 0 to 710 s',
+      total: 60,
+      segments: [
+        { label: 'Exact', count: 44, color: teal },
+        { label: 'Within 7×10⁻¹⁸', count: 16, color: tealMid },
+      ],
+      slots: [0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+    },
+    result: '60 of 60 time points: replicate 3 = mean',
+  },
+  // PMC12092653, 41467_2025_59955_MOESM6_ESM.xlsx, sheet Figure S8, D:W (20 curves, tau in ps,
+  // rows 5–504). TBME-FB135 K = (MeTHF-FB135 J + TMOS-FB135 D) / 2 within 5e-6 at 496 of 496 lags
+  // (exact at 263), MeTHF-FB135 J = (MeTHF-CFH I + TBME-FB135 K) / 2 at 496 of 496 (5e-6), and
+  // DMC-FB123 S = (TMOS-FB135 D + DME-FB123 F) / 2 at 414 of 414 (6.4e-6). No formulas.
+  // Example row 60 (3.82 ps).
+  8531: {
+    title: 'TBME-FB135 · 3.8 ps', source: 'Fig. S8 · row 60',
+    inputs: ['0.61883', '0.62425'], cells: ['J60', 'D60', 'K60'], value: '0.62154',
+    note: 'All 496 lags within 5×10⁻⁶',
+    groups: [],
+    partition: {
+      label: 'All 20 autocorrelation curves in Fig. S8',
+      total: 20,
+      segments: [{ label: 'Midpoint of two other curves', count: 3, color: teal }],
+      slots: [-1, -1, -1, -1, -1, -1, 0, 0, -1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1],
+    },
+    result: '3 of 20 curves are midpoints of two others',
+  },
+  // PMC10770330, 41467_2023_44638_MOESM13_ESM.xlsx, calcium traces (rows 3–149 and 3–150). Supp. Fig. 10
+  // (154 worms, six genotypes): AIZ::HisCl1 + His worm 11 CA = (BZ + CB) / 2 and worm 20 CJ = (CH + CI) / 2
+  // at 147 of 147 points, AIZ::PHminiSOG no light worm 14 FG = (FF + FH) / 2. Supp. Fig. 15 (209 worms,
+  // eight genotypes): avr-15 worms 22 IO and 24 IQ, avr-15; RIM::avr-15 worms 23 JP and 25 JR, 148 of 148
+  // points each, to the 6–7 digits stored (≤4e-7). 1,033 points. No other adjacent triple matches.
+  // Formulas elsewhere are summary AVERAGEs. Example CA3.
+  8525: {
+    title: 'Worm 11 · +His', source: 'Supp. Fig. 10 · row 3',
+    inputs: ['−0.00148173', '0.0142834'], cells: ['BZ3', 'CB3', 'CA3'], value: '0.00640084',
+    note: 'Mean 0.006400835 · stored 0.00640084',
+    groups: [['Supp. Fig. 10', 3, 154], ['Supp. Fig. 15', 4, 209]],
+    result: '7 of 363 worms are means of two others',
+  },
+  // PMC12537927, 41467_2025_64302_MOESM4_ESM.xlsx, no formulas. Supp. Fig. 8f (F.Sup. 8f B:E rows 4–9):
+  // mouse 3 (Naive) or 4 (HDM) is the mean of the earlier mice in 4 of 4 groups (195,000 and 170,000
+  // exact; 3,286,666.667 and 2,336,666.667 to 3 places). Same in 8d (3 of 3 non-zero groups; Il24−/−
+  // Naive is all 0) and 8e (4 of 4). Supp. Fig. 8g B:W rows 4–9: 24 readouts, 13 exact, 10 to the printed
+  // places and Il24−/− HDM neutrophils 27.64 against a mean of 27.6333 (0.0067 off). Example B4:B6.
+  8733: {
+    title: 'WT-Naive · BALF', source: 'Supp. Fig. 8f · mouse 3',
+    inputs: ['155,000', '235,000'], cells: ['B4', 'B5', 'B6'], value: '195,000',
+    note: 'Mouse 3 = mean of mice 1 and 2',
+    groups: [],
+    partition: {
+      label: 'All 24 readouts in Supp. Fig. 8g',
+      total: 24,
+      segments: [
+        { label: 'Exact', count: 13, color: teal },
+        { label: 'Rounded', count: 10, color: tealMid },
+        { label: '0.007 off', count: 1, color: tealLight },
+      ],
+      slots: [
+        0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 1, 0,
+        1, 1, 1, 1, 1, 1,
+        0, 1, 1, 0, 1, 2,
+      ],
+    },
+    result: '24 of 24 readouts within 0.007 of the mean',
+  },
+  // PMC12227724, 41467_2025_61424_MOESM8_ESM.xlsx, sheet Figure 1, Fig. 1a B:M, rows 3–5388 (5,386
+  // readings). M =AVERAGE(K:L) and L =K*1.01 are live formulas in 5,386 of 5,386 rows; J = (H + I) / 2
+  // (stored, 1e-12) in 5,386 of 5,386 with I = 1.1, 1.4, 1.2, 0.9 × H exactly in rows 3–1194, 1195–1600,
+  // 1601–2012, 2013–5388. B:G are raw. Fig. 1c AL =AK*1.05, AM =AVERAGE(AK:AL) in 260 rows (11,292
+  // formulas in all). Figure 2a K = 2 × H within 1e-5 in 2,419 of 2,420 rows. Example row 3.
+  8605: {
+    title: 'Heat-killed cells · 0 h', source: 'Fig. 1a · row 3',
+    inputs: ['0.699151', '0.706142'], cells: ['K3', 'L3', 'M3'], value: '0.702647',
+    note: 'Live =AVERAGE(K3:L3) · L3 =K3*1.01',
+    groups: [],
+    partition: {
+      label: 'All 12 replicate columns in Fig. 1a',
+      total: 12,
+      segments: [
+        { label: 'Mean of two others', count: 2, color: teal },
+        { label: 'Scaled copy', count: 2, color: tealMid },
+      ],
+      slots: [-1, -1, -1, -1, -1, -1, -1, 1, 0, -1, 1, 0],
+    },
+    result: '4 of 12 columns derived · all 5,386 rows',
+  },
+  // PMC10502109, 41467_2023_41392_MOESM13_ESM.xlsx, sheet Fig. 3a, FBA, pFBA and RELATCH in C:E, I:K,
+  // O:Q, U:W, AB:AD and AI:AK. RELATCH = (FBA + pFBA) / 2 within 1e-12 in 333 of 401 triples: aerobic
+  // glucose 58 of 75, aerobic xylose 72 of 74, anaerobic glucose 46 of 77, anaerobic xylose 61 of 71
+  // (E. coli, 237 of 297), B. subtilis 30 of 30, yeast 66 of 74. Another 63 differ from the mean by a
+  // multiple of 0.001 (396 of 401); 5 do neither. No formulas. Example row 2 (R_ICL, aerobic xylose).
+  8883: {
+    title: 'R_ICL · aerobic xylose', source: 'Fig. 3a · row 2',
+    inputs: ['0.1007825', '0.10045'], cells: ['I2', 'J2', 'K2'], value: '0.10061625',
+    note: '63 more are the mean plus a round offset',
+    groups: [['E. coli', 237, 297], ['B. subtilis', 30, 30], ['Yeast', 66, 74]],
+    result: '333 of 401: RELATCH = mean(FBA, pFBA)',
+  },
 }
 
 function ease(p: number, start: number, duration: number) {
@@ -439,6 +1088,8 @@ type Imputed = {
   partition?: Partition
   // Decimal places for the printed mean.
   digits?: number
+  // Replaces the default "equals the mean of the other n" line.
+  detail?: string
   result: string
 }
 
@@ -485,6 +1136,190 @@ const imputed: Record<number, Imputed> = {
     },
     result: '118 of 118 rows: one of five is the mean',
   },
+  // PMC12815649, 41380_2025_3150_MOESM3_ESM.xlsx, sheet Figure 5H-K. Live formulas replace four
+  // mouse rows: Fig. 5I (n = 12) F7 =AVERAGE(F5:F6) and F11 =AVERAGE(F7:F10), which includes F7;
+  // Fig. 5J (n = 13) J13 =AVERAGE(J10:J12), shown here; Fig. 5K (n = 11) N14 =AVERAGE(N12:N13).
+  // Paired t-test on Fig. 5J: P = 0.0442 with Mouse 10, 0.0819 without it (n = 12).
+  8633: {
+    title: 'Mouse 10 · Sulp+Quin', source: 'Fig. 5J · post',
+    measured: [['J10', -2.7798252415576], ['J11', -2.41528212148091], ['J12', -1.587427149]],
+    copies: ['J13'],
+    digits: 4,
+    groups: [['Fig. 5I', 2, 12], ['Fig. 5J', 1, 13], ['Fig. 5K', 1, 11]],
+    result: '4 of 36 mice: 5J P = 0.044, 0.082 without',
+  },
+  // PMC11496682, 41467_2024_53118_MOESM4_ESM.xlsx, sheet 1 for Fig-1. Fig. 1b B3:S25 (23 weeks,
+  // example week 22, row 25): H = mean(B:G) and Q = mean(K:P) in 23 of 23 weeks each, with
+  // I = 1.03 H, J = 0.97 H, R = 1.04 Q and S = 0.96 Q. Fig. 1e B29:S34 H and Q = mean in 12 of 12.
+  8604: {
+    title: 'HFD;vehicle · week 22', source: 'Fig. 1b · row 25',
+    measured: [['B25', 52.1], ['C25', 51.4], ['D25', 54.3], ['E25', 54.9], ['F25', 49.8], ['G25', 51.8]],
+    copies: ['H25'],
+    digits: 4,
+    detail: 'H25 = mean of B–G · I25, J25 = 1.03×, 0.97× H25',
+    groups: [['Vehicle · 1b', 23, 23], ['AA005 · 1b', 23, 23], ['Fat pads · 1e', 12, 12]],
+    result: '58 of 58 rows: mouse 7 = mean of mice 1–6',
+  },
+  // PMC13645721, 41467_2026_78253_MOESM6_ESM.xlsx, sheet Fig. 3 B3:I53 (Fig. 3c, six traits ×
+  // six lines, Tests 1–8, no formulas). Total starch rows 12–17, amylose 30–35 and protein 39–44:
+  // Test 8 (I) = mean of Tests 1–5 (B:F) within 4e-9 in 18 of 18 rows, and (G + H) / 2 = the same
+  // mean within 2e-9 (starch, protein) or 0.002 (amylose, Tests 6 and 7 at 2 decimals). The other 18 rows
+  // (chalkiness, gel consistency, taste) differ from that mean by 0.096 or more. Example row 12 (NIL(KY131)).
+  // P for starch NIL(DHX2) vs NIL(DHX2)-PCF3-OX is 0.047 with n = 8 and 0.195 with Tests 1–5.
+  8810: {
+    title: 'Starch · NIL(KY131)', source: 'Fig. 3c · row 12',
+    measured: [['B12', 72.6181], ['C12', 73.07926], ['D12', 74.47602], ['E12', 72.93517], ['F12', 73.66]],
+    copies: ['I12'],
+    digits: 5,
+    detail: 'Test 8 (I12) = mean of B–F · so is (G12 + H12) / 2',
+    groups: [],
+    partition: {
+      label: 'All 36 line–trait rows in Fig. 3c',
+      total: 36,
+      segments: [
+        { label: 'Total starch', count: 6, color: teal },
+        { label: 'Amylose', count: 6, color: tealMid },
+        { label: 'Protein', count: 6, color: tealLight },
+      ],
+      slots: [
+        -1, -1, -1, -1, -1, -1,
+        0, 0, 0, 0, 0, 0,
+        -1, -1, -1, -1, -1, -1,
+        1, 1, 1, 1, 1, 1,
+        2, 2, 2, 2, 2, 2,
+        -1, -1, -1, -1, -1, -1,
+      ],
+    },
+    result: '18 of 36 rows: Test 8 = mean of Tests 1–5',
+  },
+  // PMC10977981, jci-134-166731-s136.xlsx, sheet Fig. 7D, CebpaΔHep O:T (n = 6 mice), 14 liver
+  // mRNAs: Cebpa and Spp1 (rows 4–5) and Col1a1 to Ccl2 (rows 20–31). O = mean of P:T within 6e-7 in
+  // 13 of 14 genes (Cebpa, Spp1, Timp1, Il1b and Ccl2 to 4.4e-8 or better); Col1a1 O20 = 3.1 against a
+  // mean of 3.09. The other three groups (C:H, I:N, U:Z) have 0 of 42. No formulas. Serum OPN (row 15)
+  // has six distinct values. Example Timp1, row 22.
+  8533: {
+    title: 'Timp1 · CebpaΔHep', source: 'Fig. 7D · row 22',
+    measured: [['P22', 4.923388626], ['Q22', 2.724315452], ['R22', 2.847550207], ['S22', 5.052994651], ['T22', 8.309839069]],
+    copies: ['O22'],
+    digits: 9,
+    groups: [],
+    partition: {
+      label: 'All 14 liver genes in CebpaΔHep',
+      total: 14,
+      segments: [
+        { label: 'Within 6×10⁻⁷', count: 13, color: teal },
+        { label: 'Col1a1, 0.01 off', count: 1, color: tealLight },
+      ],
+      slots: [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    },
+    result: 'Mouse 1 = mean of mice 2–6 in 14 of 14 genes',
+  },
+  // PMC11695607, 41467_2024_55452_MOESM4_ESM.zip, Source Data-SI-Fig.-18.xlsx, sheet SI-Fig.18
+  // A1:G7, six doses (0 to 100 µM), readings 1–4 in B:E, Mean F and SD G. B = mean of C:E to five
+  // places at 6 of 6 doses; F repeats B and G equals the SD of all four (0.06737 against 0.08252 for
+  // three at 0 µM). No formulas. No other reading is the mean of the rest. Example row 3 (20 µM).
+  5286: {
+    title: 'Viability · 20 µM', source: 'SI Fig. 18 · row 3',
+    measured: [['C3', 1.05474], ['D3', 0.87258], ['E3', 0.93063]],
+    copies: ['B3'],
+    digits: 5,
+    detail: 'B3 = mean of C3:E3 · F3 repeats B3',
+    groups: [],
+    partition: {
+      label: 'All 6 doses, 0 to 100 µM',
+      total: 6,
+      segments: [{ label: 'Reading 1 = mean of 2–4', count: 6, color: teal }],
+    },
+    result: '6 of 6 doses: reading 1 = mean of 2–4',
+  },
+  // PMC11615375, 41467_2024_54963_MOESM4_ESM.xlsx, sheet Fig 3i B4:L12, eight treatments at pH 7.4
+  // (C:G) and 6.5 (H:L), five values each. G (L) = mean of C:F (H:K) within 5e-5 in 15 of 16 groups
+  // (largest 1.3e-5); T-AsiG-CPL at pH 7.4 is 80.5291 against a mean of 84.18894 (E12 is 80.53). No
+  // other position in any group is the mean of the rest. No formulas. Example CPL pH 7.4, row 6.
+  5288: {
+    title: 'CPL · pH 7.4', source: 'Fig. 3i · row 6',
+    measured: [['C6', 118.9417989], ['D6', 98.27160494], ['E6', 97.77777778], ['F6', 102.5044092]],
+    copies: ['G6'],
+    digits: 4,
+    groups: [],
+    partition: {
+      label: 'All 16 treatment and pH groups',
+      total: 16,
+      segments: [
+        { label: 'pH 7.4', count: 7, color: teal },
+        { label: 'pH 6.5', count: 8, color: tealMid },
+      ],
+      slots: [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, -1, 1],
+    },
+    result: '15 of 16 groups: 5th = mean of first 4',
+  },
+}
+
+// A replicate row derived from another by a stated rule, not by averaging.
+type Derived = {
+  title: string
+  source: string
+  rows: [label: string, rule: string, value: string][]
+  partition: Partition
+  detail?: string
+  result: string
+}
+
+const deriveds: Record<number, Derived> = {
+  // PMC11871322, 41467_2025_56950_MOESM13_ESM.zip, Source data 2- Supplementary Information.xlsx
+  // (static-content.springer.com), sheet Supplementary Figure 16. Site 179-180 (rows 20–22, C:AH,
+  // 32 columns): row 21 = 0.9 × row 20 + 19/450 within 5.4e-15 in 32 of 32; row 22 holds 32 live
+  // formulas =C20+F18*0.5 to =AH20+AK18*0.5, adding half the stdev (row 18, library 112-113) of a
+  // column three to the right. Site 236 (rows 39–41, C:V, 20 columns): L41:V41 are 11 live formulas
+  // =L39-(AB6/2) to =V39-(AL6/2) (row 6, library 89-90), and row 40 is not 0.9 × row 39 + 19/450 in
+  // any column. Mean and stdev rows are AVERAGE and STDEV.S throughout. Example column C.
+  8491: {
+    title: 'Site 179–180 · column C', source: 'Supp. Fig. 16F',
+    rows: [
+      ['Rep 1 · C20', 'measured', '1.753478'],
+      ['Rep 2 · C21', '0.9 × C20 + 19/450', '1.620353'],
+      ['Rep 3 · C22', '=C20+F18*0.5', '1.819616'],
+    ],
+    detail: 'F18 is the standard deviation of library 112-113',
+    partition: {
+      label: 'All 96 replicate cells at 179–180',
+      total: 96,
+      segments: [
+        { label: 'Scaled Rep 2', count: 32, color: teal },
+        { label: 'Formula Rep 3', count: 32, color: tealMid },
+      ],
+      slots: Array.from({ length: 96 }, (_, i) => [-1, 0, 1][i % 3]),
+    },
+    result: '64 of 96 cells derived · 11 more at 236',
+  },
+}
+
+function DerivedScene({ item, progress }: { item: Derived; progress: number }) {
+  const { title, source, rows, partition, result } = item
+  const scan = ease(progress, 0.36, 0.54)
+  return (
+    <g>
+      <text x="18" y="24" fontWeight="650" fontSize="15">{title}</text>
+      <text x="342" y="24" textAnchor="end" fill={muted}>{source}</text>
+      <path d="M18 34H342 M18 115H342 M18 198H342" stroke={rule} />
+      {rows.map(([label, how, value], i) => {
+        const y = 57 + i * 24
+        const show = i ? ease(progress, 0.06 + (i - 1) * 0.14, 0.14) : 1
+        return (
+          <g key={label}>
+            <text x="18" y={y} fill={muted}>{label}</text>
+            <text x="112" y={y} fill={i ? orange : muted} fontWeight={i ? 600 : 400} opacity={show}>{how}</text>
+            <text x="342" y={y} textAnchor="end" fontFamily={mono} fontSize="15" fontWeight={i ? 600 : 400}
+              fill={i ? teal : undefined} opacity={0.15 + 0.85 * show}>{value}</text>
+          </g>
+        )
+      })}
+      <PartitionBar partition={partition} scan={scan} />
+      <text x="18" y="224" fill={teal} fontSize="14" fontWeight="600">
+        {scan === 1 ? result : 'How often does this repeat?'}
+      </text>
+    </g>
+  )
 }
 
 const grouped = (n: number, digits = 2) => n.toFixed(digits).replace(/\B(?=(\d{3})+(?!\d))(?<!\.\d*)/g, ',')
@@ -521,7 +1356,9 @@ function ImputedScene({ item, progress }: { item: Imputed; progress: number }) {
         })}
         <circle cx={center} cy="88" r={5 * reveal} fill={teal} />
         <circle cx={center} cy="88" r={9 * reveal} fill="none" stroke={teal} strokeWidth="1.5" />
-        <text x="180" y="108" fontSize="13" fill={muted}>{copies.join(' and ')} {copies.length > 1 ? 'equal' : 'equals'} the mean of the other {measured.length}</text>
+        <text x="180" y="108" fontSize="13" fill={muted}>
+          {item.detail ?? `${copies.join(' and ')} ${copies.length > 1 ? 'equal' : 'equals'} the mean of the other ${measured.length}`}
+        </text>
         {partition
           ? <PartitionBar partition={partition} scan={scan} />
           : <Groups groups={groups} scan={scan} count={0} />}
@@ -758,6 +1595,7 @@ export function Averages({ id, progress }: { id: number; progress: number }) {
   const midpoint = midpoints[id]
   const comparison = comparisons[id]
   const copied = imputed[id]
+  const derived = deriveds[id]
   const label = midpoint
     ? [
         midpoint.title, midpoint.source,
@@ -777,7 +1615,16 @@ export function Averages({ id, progress }: { id: number; progress: number }) {
           ...(copied.partition
             ? [`${copied.partition.label}: ${copied.partition.segments.map(s => `${s.label} ${s.count}`).join(', ')} of ${copied.partition.total}`]
             : copied.groups.map(([name, matching, n]) => `${name} ${matching} of ${n}`)),
+          ...(copied.detail ? [copied.detail] : []),
           copied.result,
+        ].join('. ') + '.'
+    : derived
+      ? [
+          derived.title, derived.source,
+          ...derived.rows.map(([name, how, value]) => `${name} ${how} ${value}`),
+          `${derived.partition.label}: ${derived.partition.segments.map(s => `${s.label} ${s.count}`).join(', ')} of ${derived.partition.total}`,
+          ...(derived.detail ? [derived.detail] : []),
+          derived.result,
         ].join('. ') + '.'
     : comparison
       ? `${comparison.title}. ${comparison.result}.`
@@ -789,6 +1636,7 @@ export function Averages({ id, progress }: { id: number; progress: number }) {
       fill="#21172a" fontFamily="DM Sans, sans-serif" fontSize="14">
       {midpoint && <MidpointScene item={midpoint} progress={progress} />}
       {copied && <ImputedScene item={copied} progress={progress} />}
+      {derived && <DerivedScene item={derived} progress={progress} />}
       {comparison && <TableScene item={comparison} progress={progress} />}
       {id === 3297 && <ErrorBars progress={progress} />}
       {id === 3808 && <Offsets progress={progress} />}
