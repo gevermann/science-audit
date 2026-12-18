@@ -4,6 +4,7 @@ export const offsetsCatalog: Record<number, string> = {
   4721: 'PMC7271128',
   4724: 'PMC10896730',
   4727: 'PMC11385228',
+  4728: 'PMC11814306',
   4729: 'PMC11166998',
   4730: 'PMC11445535',
   4732: 'PMC12408370',
@@ -50,10 +51,13 @@ export const offsetsCatalog: Record<number, string> = {
   4820: 'PMC10110550',
   4821: 'PMC6876637',
   4823: 'PMC9500047',
+  4824: 'PMC7803973',
   4825: 'PMC9588012',
   4826: 'PMC8964745',
   4830: 'PMC10183012',
+  4831: 'PMC5028190',
   4863: 'PMC10560287',
+  4864: 'PMC10264405',
   4872: 'PMC8458541',
   4873: 'PMC10603155',
   4874: 'PMC10256765',
@@ -79,6 +83,7 @@ export const offsetsCatalog: Record<number, string> = {
   5008: 'PMC11618655',
   5009: 'PMC10954637',
   5017: 'PMID34140678',
+  5126: 'PMC11825904',
   5127: 'PMC12379282',
   5128: 'PMC12000561',
   5129: 'PMC11699125',
@@ -87,12 +92,14 @@ export const offsetsCatalog: Record<number, string> = {
   5132: 'PMC11192767',
   5134: 'PMC11374900',
   5135: 'PMC11436887',
+  5136: 'PMC11725574',
   5137: 'PMC11584676',
   5138: 'PMC11381517',
   5155: 'PMC11392818',
   5156: 'PMC11926339',
   5158: 'PMC11923180',
   5159: 'PMC10957977',
+  5161: 'PMC11393108',
   5162: 'PMC10761840',
   5230: 'PMC11585591',
   5266: 'PMC11330474',
@@ -122,6 +129,7 @@ export const offsetsCatalog: Record<number, string> = {
   6420: 'PMC9529882',
   6460: 'PMC12431851',
   6461: 'PMC12270916',
+  6462: 'PMC11696636',
   6464: 'PMC11246529',
   7207: 'PMC5730374',
   7209: 'PMID35288721',
@@ -153,6 +161,8 @@ export const offsetsCatalog: Record<number, string> = {
   9403: 'PMC11178189',
   9404: 'PMC11309463',
   9405: 'PMC11578462',
+  9414: 'PMC8730414',
+  9415: 'PMC8947257',
 }
 
 type OffsetExample = {
@@ -256,6 +266,26 @@ const examples: Record<number, OffsetExample | ChannelControls> = {
     matched: 24, total: 24,
     result: 'pairs shift by whole points',
     scope: '21 whole shifts, 3 exact · SRC control: 0/24.',
+  },
+  // #4728 PMC11814306, 41467_2025_56615_MOESM4_ESM.xlsx, “Figure 2” (0 formulas;
+  // sheet labels A51 “Figure 2i” and K51 “Figure 2m”, published as Fig. 2l–n).
+  // BMDM ECAR Glycolysis (M53:M61, reproducing trace D56:F58 by col.) vs Glycolysis
+  // capacity (P53:P61, reproducing D59:F61): all 9/9 pairs increase by exact whole
+  // mpH/min (+10, +10, +7, +12, +10, +12, +9, +12, +9; 0 XML err), keeping all 6
+  // decimals. Osteoclast (OC 5 d, N53:N61 vs Q53:Q61) has 0/9 integer shifts.
+  // Rows 53, 55, 56, 59 shown.
+  4728: {
+    title: 'BMDM ECAR · mpH/min', source: 'Fig. 2l–n',
+    colA: 'Glycolysis', colB: 'Capacity', shiftUnit: 'mpH/min',
+    rows: [
+      ['18.793267', '28.793267', '+10', '.793267'],
+      ['21.887185', '28.887185', '+7', '.887185'],
+      ['15.643395', '27.643395', '+12', '.643395'],
+      ['16.057809', '25.057809', '+9', '.057809'],
+    ],
+    matched: 9, total: 9,
+    result: 'readings keep all 6 decimals',
+    scope: 'Shifts +7, +9, +10, +12 · Osteoclasts: 0 of 9.',
   },
   // #4729 PMC11166998, 41467_2024_49315_MOESM4_ESM.xlsx.
   // “Figure1” K28:K37 vs M28:M37 (rows 32–35 shown, both non-diabetic).
@@ -1080,6 +1110,25 @@ const examples: Record<number, OffsetExample | ChannelControls> = {
     result: '72 h pairs share decimals',
     scope: 'All 6/6 uninfected (6e) match infected WT (2b).',
   },
+  // #4824 PMC7803973, 41467_2020_20478_MOESM5_ESM.xlsx, “Figure 1b” (0 formulas).
+  // BRD1389 % Enzyme Activity for PfcFRS (C5:C12, SD D5:D12) vs PvcFRS (E5:E12,
+  // SD F5:F12): all 6/6 interior doses (rows 6–11, 10 to 0.0001 µM) differ by exact
+  // whole percentage points (+1, +4, +11, +14, +1, −3; max XML err 9e−16), keeping
+  // all 5–6 decimals. Both endpoints match (0 and 100%) and 7/8 SDs are identical.
+  // Rows 6, 8, 9, 11 shown.
+  4824: {
+    title: 'Enzyme activity · %', source: 'Fig. 1b',
+    colA: 'PfcFRS', colB: 'PvcFRS', shiftUnit: 'percentage points',
+    rows: [
+      ['1.170905', '2.170905', '+1', '.170905'],
+      ['9.72296', '20.72296', '+11', '.72296'],
+      ['46.68532', '60.68532', '+14', '.68532'],
+      ['98.38827', '95.38827', '−3', '.38827'],
+    ],
+    matched: 6, total: 6,
+    result: 'interior doses shift by integers',
+    scope: 'Endpoints match (0, 100%) · 7 of 8 SDs identical.',
+  },
   // #4825 PMC9588012, 41467_2022_34110_MOESM4_ESM.xlsx, “Fig. 3” (Fig. 3h ITT, H56:J60)
   // vs “Fig. 4” (Fig. 4h ITT, V32:X36; 0 formulas on both). Post-injection blood glucose
   // (% of baseline) for mice #1–#3 at 15, 30, 60, 90, 120 min: 14/15 pairs between
@@ -1136,6 +1185,25 @@ const examples: Record<number, OffsetExample | ChannelControls> = {
     result: 'pairs share decimal endings',
     scope: '12 whole shifts, 1 exact · 14th pair differs ×10.',
   },
+  // #4831 PMC5028190, elife-16349-fig4-data1.xlsx, “Sheet1” (16 AVERAGE formulas in
+  // row 5; 0 formulas in raw data rows 22–31). Average total ΔF/Fb calcium signals:
+  // Fig. 4G vs 4H WT (D22:D31 vs K22:K31) matches 10/10 exact integers (+7, +4, +40,
+  // 0, −3, −7, −8, +9, +9, +36; max XML err 1e−15). Across all 4 paired columns in
+  // 4G–J (D/K 10/10, E/L 7/10, Q/V 6/10, R/W 8/10), 31/40 are exact integers (≤1e−9)
+  // and 40/40 are within ±0.00005. D vs K rows 22, 24, 27, 29 shown.
+  4831: {
+    title: 'Calcium signal · ΔF/Fb', source: 'Figs. 4G–J',
+    colA: 'Fig. 4G WT', colB: 'Fig. 4H WT', shiftUnit: 'units',
+    rows: [
+      ['114.7845', '121.7845', '+7', '.7845'],
+      ['77.786', '117.786', '+40', '.786'],
+      ['120.5675', '113.5675', '−7', '.5675'],
+      ['90.9875', '99.9875', '+9', '.9875'],
+    ],
+    matched: 10, total: 10,
+    result: 'WT pairs share decimal tails',
+    scope: 'Across 4G–J: 31/40 exact integers, 40/40 ±0.00005.',
+  },
   // #4863 PMC10560287, 41467_2023_41824_MOESM7_ESM.xlsx, “Fig 3” (Fig. 3g, AC5:AD33,
   // GmILPA1 + GmGA2ox-like) vs “Supplementary Fig. 7” (Supp. 7e, L6:M34, GmILPA1 + GmUBL1;
   // 0 formulas on both). Cytoplasm-to-background YFP ratios aligned from the top share all
@@ -1154,6 +1222,26 @@ const examples: Record<number, OffsetExample | ChannelControls> = {
     matched: 43, total: 58,
     result: 'aligned pairs share tails',
     scope: 'White 24/29, UV-B 19/29 · Shifts −10 to +6.',
+  },
+  // #4864 PMC10264405, 41467_2023_38849_MOESM3_ESM.xlsx, “Fig 3” (rows 29–34, 38–43;
+  // adipose SVF macrophages) vs “Supp Fig 8” (rows 6–11, 15–20; bone marrow LT-HSCs;
+  // 0 formulas in raw Ct cols C, D, AA, AB; formulas only in derived ΔCt/ratio cols).
+  // All 12/12 Jarid2 Ct rows (col. C) share every decimal (0 XML err), shifting by
+  // exact whole cycles (S8 − 3B: 0, 0, −1, −1, −2, −2 in D+; +2, +2, +2, +2, +1, +1
+  // in D−). L32 (col. D, 12/12) and Pparb (col. AA, 12/12; L32 AB 11/12) are verbatim
+  // identical. Rows 31/8, 33/10 (D+) and 38/15, 42/19 (D−) shown.
+  4864: {
+    title: 'Jarid2 qPCR · Ct', source: 'Figs. 3B & S8A',
+    colA: 'Fig. 3B (SVF)', colB: 'Fig. S8A (HSC)', shiftUnit: 'cycles',
+    rows: [
+      ['35.3036', '34.3036', '−1', '.3036'],
+      ['36.6104', '34.6104', '−2', '.6104'],
+      ['37.3592', '39.3592', '+2', '.3592'],
+      ['37.9136', '38.9136', '+1', '.9136'],
+    ],
+    matched: 12, total: 12,
+    result: 'rows keep all 4 decimals',
+    scope: '2 exact, 10 ±1–2 cycles · L32 & Pparb 12/12 exact.',
   },
   // #4872 PMC8458541, 41467_2021_25827_MOESM3_ESM.xlsx, “Fig.5d” (mESC, 648 cells) vs
   // “Fig.s5e” (NSPC, 606 cells; 0 formulas in workbook). In col. J (+HU), 47/50 values
@@ -1608,6 +1696,26 @@ const examples: Record<number, OffsetExample | ChannelControls> = {
     result: 'pairs share both decimal digits',
     scope: 'Paired RGS1 repeats in order · Shifts −12 to +6.',
   },
+  // #5126 PMC11825904, 41467_2025_56902_MOESM4_ESM.xlsx, “Fig.2” (E27:G33, Jun12665)
+  // vs “Fig. S1” (F27:H33, Jun13319; 0 formulas in either data block). Below the top
+  // 60 µM dose (rows 28–33 × 3 replicates), all 18/18 FlipGFP EC50 readings differ by
+  // exact whole units (−55 to +2; max XML err 8e−15), keeping all 12–13 decimals. At
+  // 60 µM (row 27), rep 1 is identical (10.5396763828206) and reps 2–3 flip sign.
+  // Second pair Jun12682 (Fig.2 B27:D33) vs Jun13302 (Fig. S1 C27:E33) is 21/21 exact.
+  // Rep 1 rows 28–31 (E28:E31 vs F28:F31) shown rounded to 8 decimals.
+  5126: {
+    title: 'FlipGFP assay · %', source: 'Figs. 2a & S1b–c',
+    colA: 'Jun12665', colB: 'Jun13319', shiftUnit: 'points',
+    rows: [
+      ['61.54850717', '20.54850717', '−41', '.54850717'],
+      ['95.81491186', '41.81491186', '−54', '.81491186'],
+      ['96.80484006', '66.80484006', '−30', '.80484006'],
+      ['103.10429409', '88.10429409', '−15', '.10429409'],
+    ],
+    matched: 18, total: 18,
+    result: 'sub-top pairs shift by integers',
+    scope: '60 µM: 1 exact, 2 flipped · Jun12682 = Jun13302.',
+  },
   // #5127 PMC12379282, 41467_2025_62890_MOESM4_ESM.xlsx (“Fig. 2”, “Fig.7”) and
   // 41467_2025_62890_MOESM5_ESM.xlsx (“Supplementary Fig. 9”).
   // Mesangial matrix expansion (%): Fig. 7i HF/BCAA (C72:C78) vs Suppl. Fig. 9c2
@@ -1757,6 +1865,26 @@ const examples: Record<number, OffsetExample | ChannelControls> = {
     result: 'Ct pairs shift by tenths',
     scope: 'Fixed by group (−0.1, −0.2, −0.1, +0.1) · ΔCt.',
   },
+  // #5136 PMC11725574, 41467_2025_55917_MOESM6_ESM.xlsx, “figure7” (J3:L26, HFCD+MIE)
+  // vs “S13” (G3:I26, header says CD+MIE while summary Q says HFCD+MIE; 0 formulas on
+  // both). Across 3 heart O2K traces × 24 timepoints (72 cells): Trace 1 (J vs G) is
+  // 24/24 identical; Trace 2 (K vs H) rises by exact +3, +3, +3, +4, +7, +7, +7, +8 in
+  // rows 3–10 (0 XML err, 16/24 exact); Trace 3 (L vs I) rises by exact +10 in rows
+  // 15–22 (max XML err 2e−14, 16/24 exact). All 16/16 altered points shift by integers.
+  // Trace 2 rows 3, 6, 7, 10 shown.
+  5136: {
+    title: 'Heart respiration · O2K', source: 'Figs. 7A & S13',
+    colA: 'Fig. 7A', colB: 'Suppl. Fig. 13', shiftUnit: 'units',
+    rows: [
+      ['18.9524', '21.9524', '+3', '.9524'],
+      ['18.7813', '22.7813', '+4', '.7813'],
+      ['20.4379', '27.4379', '+7', '.4379'],
+      ['19.9981', '27.9981', '+8', '.9981'],
+    ],
+    matched: 16, total: 16,
+    result: 'altered cells shift by integers',
+    scope: '56/72 pts exact · Trace 2 +3 to +8, Trace 3 +10.',
+  },
   // #5137 PMC11584676, 41467_2024_54456_MOESM4_ESM.zip (Source Data/figure06&S2.csv).
   // C3:C14402 vs G3:G14402 (6 blocks × 2,400 molecules): 5 of 6 method pairs
   // (12,000/14,400) share all 4 decimal digits (2,200 identical, 9,800 shifted
@@ -1864,6 +1992,25 @@ const examples: Record<number, OffsetExample | ChannelControls> = {
     matched: 45, total: 47,
     result: 'times differ by tenths',
     scope: '44 nonzero, 1 exact · 5 shEIF3H cols 47/47 same.',
+  },
+  // #5161 PMC11393108, 41467_2024_51745_MOESM4_ESM.zip (“Source data/Supplementary
+  // Figure 6.xlsx”, “Sheet1”, 0 formulas). Vehicle controls across 9 doses × 2 reps
+  // (18 pairs) for FXII activation in panels 6d (K3:L11), 6e (K15:L23) and 6f (Q3:R11):
+  // 6d vs 6f differs by exact nonzero tenths in 15/18 pairs (8 distinct gaps, −0.9 to
+  // −0.2 for 6f − 6d; max XML err 4e−16); 6e vs 6f in 15/18 (5 gaps); 6d vs 6e in 14/18
+  // (5 gaps). L3/R3, K6/Q6, K8/Q8, L10/R10 shown.
+  5161: {
+    title: 'FXII controls', source: 'Suppl. Fig. 6d–f',
+    colA: 'Panel 6d', colB: 'Panel 6f', shiftUnit: 'units',
+    rows: [
+      ['3.1069', '2.6069', '−0.5', '069'],
+      ['3.4824', '2.5824', '−0.9', '824'],
+      ['2.9482', '2.7482', '−0.2', '482'],
+      ['3.4691', '2.6691', '−0.8', '691'],
+    ],
+    matched: 15, total: 18,
+    result: 'pairs differ by exact tenths',
+    scope: '6e vs 6f: 15/18 · 6d vs 6e: 14/18 (8 gaps).',
   },
   // #5162 PMC10761840, 41467_2023_44424_MOESM3_ESM.zip (“Figure 2.xlsx” vs “Figure S15.xlsx”,
   // “Sheet1” B3:C20, 200–370 K). CO2 (col. B): all 18/18 temperatures differ by exact whole
@@ -2392,6 +2539,26 @@ const examples: Record<number, OffsetExample | ChannelControls> = {
     matched: 7, total: 7,
     result: 'doses share 5 decimals',
     scope: 'Excl. 0 dose · S221L n2 shifts 6/7 by 10s.',
+  },
+  // #6462 PMC11696636, 41467_2024_55723_MOESM3_ESM.xlsx, “Sup. Fig. 11b” (0 formulas).
+  // Fracture resistance J across 10 nonzero pitch angles Gamma = 5°–60° (rows 4–13;
+  // row 3 = 0° where B=E=H=1): Gm/Gf = 0.5 (col. H) exceeds Gm/Gf = 0.3 (col. E) by
+  // exact whole units at 6/10 angles (+1, +2, +3, +1, +1, +1 at 5°, 7.5°, 10°, 30°,
+  // 50°, 60°; max XML err 5e−16). At 50° (row 12), all three ratios B/E/H are 3.15096,
+  // 4.15096 and 5.15096; B vs E also differs by exact tenths (+0.3, +0.5, +0.6, +0.6)
+  // at 7.5°–20°. Rows 4, 5, 6, 12 shown.
+  6462: {
+    title: 'Fracture resistance · J', source: 'Suppl. Fig. 11b',
+    colA: 'Gm/Gf = 0.3', colB: 'Gm/Gf = 0.5', shiftUnit: 'units',
+    rows: [
+      ['1.4037', '2.4037', '+1', '.4037'],
+      ['1.59551', '3.59551', '+2', '.59551'],
+      ['1.98123', '4.98123', '+3', '.98123'],
+      ['4.15096', '5.15096', '+1', '.15096'],
+    ],
+    matched: 6, total: 10,
+    result: 'angles shift by whole units',
+    scope: 'At 50°, all 3 ratios (0.15/0.3/0.5) end in .15096.',
   },
   // #6464 PMC11246529, 41467_2024_50109_MOESM7_ESM.xlsx, “Fig. 3h-3i” (0 formulas).
   // S6 HG responders (H3:H20) vs S7 NG responders (AA3:AA20) across 18 time points
@@ -2975,6 +3142,45 @@ const examples: Record<number, OffsetExample | ChannelControls> = {
     matched: 71, total: 71,
     result: 'edited cells keep 12-dp tails',
     scope: '640 rows: 2PTs −250, 3-opt +301 · 8 dp shown.',
+  },
+  // #9414 PMC8730414, pone.0262258.s001.xlsx (S1 Data), “RSV” (0 formulas across all 3
+  // sheets). Of 95 paired RSV Ct values (Triplex col. D, 11–13 dp vs Allplex col. F),
+  // 75/95 Allplex values share exact 12–13-digit sub-0.1 tails with Triplex (35 same
+  // row, 40 next row; max XML err 3e−15), differing by only −0.1 (50), +0.4 (16) or
+  // −0.3 (9); the other 20 Allplex values have 1–2 dp. Note: “INFLUENZA A&B” (139/142
+  // Flu A at +0.4, −0.3, −0.1) and “COVID” (64/68 E-gene & 63/81 RdRP at −0.3, −0.45,
+  // −0.6) also show discrete shifts at 2 dp. RSV rows 4, 5, 7, 8 shown rounded to 9 dp.
+  9414: {
+    title: 'RSV RT-PCR · Ct', source: 'S1 · RSV sheet',
+    colA: 'Triplex', colB: 'Allplex', shiftUnit: 'Ct',
+    rows: [
+      ['20.178145311', '20.078145311', '−0.1', '78145311'],
+      ['20.945662648', '20.845662648', '−0.1', '45662648'],
+      ['28.615140913', '29.015140913', '+0.4', '15140913'],
+      ['25.306364427', '25.006364427', '−0.3', '06364427'],
+    ],
+    matched: 75, total: 95,
+    result: 'values share 12–13 dp tails',
+    scope: '35 same-row, 40 next-row · Only −0.1, −0.3, +0.4.',
+  },
+  // #9415 PMC8947257, pone.0266017.s004.csv (S4 Data, plain CSV, 0 formulas). In the
+  // phospho-RTK array densitometry block (rows 112–120, 8 samples), Insulin R (col. G)
+  // and IGF-I R (col. H) share all digits after the hundreds place in 8/8 samples,
+  // differing by exact multiples of 100 (0, +300, +400, +1000, −200, +200, −700, +100;
+  // 0 error). Unique among all 201 RTK column pairs across the 4 array blocks (rows
+  // 112–150; next-best pair matches 0/8). Rows 114, 115, 116, 119 shown.
+  9415: {
+    title: 'Phospho-RTK array', source: 'Fig. 7 · S4 CSV',
+    colA: 'Insulin R', colB: 'IGF-I R', shiftUnit: 'units',
+    rows: [
+      ['4824.0105', '5124.0105', '+300', '24.0105'],
+      ['5671.3845', '6071.3845', '+400', '71.3845'],
+      ['5540.0065', '6540.0065', '+1000', '40.0065'],
+      ['6295.3305', '5595.3305', '−700', '95.3305'],
+    ],
+    matched: 8, total: 8,
+    result: 'samples shift by exact 100s',
+    scope: 'Only 1 of 201 RTK pairs (next best: 0/8).',
   },
 }
 
