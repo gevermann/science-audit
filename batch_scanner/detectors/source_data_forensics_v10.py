@@ -28,6 +28,11 @@ from . import source_data_forensics_v8 as v8
 from . import source_data_forensics_v9 as v9
 
 MODULE = "source_data_v10"
+V10_NEW_RULES = {
+    "opposing_group_offset_formula",
+    "rank1_synthetic_replicates",
+    "paired_curve_xshift_or_isotherm_grid",
+}
 V10_RULES = {
     "cross_panel_sd_scaling",
     "formula_breakpoint_splice",
@@ -36,7 +41,7 @@ V10_RULES = {
     "any_position_midpoint_and_sd_mean",
     "piecewise_scaled_curve",
     "prism_duplicate_fit_stats",
-}
+} | V10_NEW_RULES
 LOG = logging.getLogger(__name__)
 
 MAX_SHEETS = 64
@@ -1342,6 +1347,712 @@ def prism_duplicate_fit_stats(sheet, columns, emit):
 
 
 # ---------------------------------------------------------------------------
+# Rule 8: opposing_group_offset_formula
+# ---------------------------------------------------------------------------
+
+_OFFSET_REF_FIRST = re.compile(r"^=([A-Z]{1,3})(\d{1,7})([+-])((?:\d+\.?\d*|\.\d+)(?:E[+-]?\d+)?)$")
+_OFFSET_NUM_FIRST = re.compile(r"^=([+-]?(?:\d+\.?\d*|\.\d+)(?:E[+-]?\d+)?)\+([A-Z]{1,3})(\d{1,7})$")
+_BENIGN_OFFSET_HDR = re.compile(
+    r"(?:^|[^a-z0-9])(?:"
+    r"blank|blk|bkg|bg|nobg|un-?back|background|baseline|corr(?:ected)?|calibrat\w*|"
+    r"net|tare|gross|offset|shift\w*|stacked|waterfall|"
+    r"ddct|dct|d+c[tq]|[Δ△]{1,2}\s*c[tqт]|c[tq]|cт|"
+    r"cent(?:er|re)d?|norm\w*|z[\s_-]?score|zscore|standardi[sz]\w*|"
+    r"temp(?:erature)?|kelvin|celsius|fahrenheit|deg[\s_-]?[cfk]|"
+    r"angle|deg(?:ree)?s?|phase|azimuth|orientation|"
+    r"year|yr|age|date|time\d*|rt|position|start|end|coord\w*|index|id|bin|df|"
+    r"wavelength|wavenumber|raman|2\s*-?\s*theta|2θ|xrd|ftir|m\s*/\s*z|mz|mass|"
+    r"potential|voltage|ljp|rhe|she|sce|ag/?agcl|axis|x-?axis|y-?axis|"
+    r"intensity|spectr\w*|absorb[ae]nce|od\d*|counts?|a\.?\s*u\.?|arb\.?"
+    r")(?=$|[^a-z0-9])",
+    re.IGNORECASE,
+)
+
+
+def _parse_same_row_offset(expr, row, col):
+    """Parse =REF+c or =REF-c or =c+REF where REF is same-row, different column."""
+    f = normalize_formula(expr)
+    m = _OFFSET_REF_FIRST.match(f)
+    if m:
+        ref_col = column_index_from_string(m[1])
+        ref_row = int(m[2])
+        if ref_row != row or ref_col == col:
+            return None
+        val = float(m[4])
+        c = val if m[3] == "+" else -val
+        return (ref_col, c) if abs(c) > 1e-12 else None
+    m = _OFFSET_NUM_FIRST.match(f)
+    if m:
+        ref_col = column_index_from_string(m[2])
+        ref_row = int(m[3])
+        if ref_row != row or ref_col == col:
+            return None
+        c = float(m[1])
+        return (ref_col, c) if abs(c) > 1e-12 else None
+    return None
+
+
+def _is_datum_constant(c, ref_vals):
+    ac = abs(c)
+    if any(abs(ac - k) <= 1e-3 for k in (273.15, 273.0, 180.0, 360.0, 100.0)):
+        return True
+    if abs(ac - 1.007276) <= 0.0025:
+        return True
+    if abs(ac - 1.0) <= 1e-9 and len(ref_vals) >= 4:
+        diffs = np.diff(ref_vals)
+        if np.all(np.abs(diffs - 1.0) <= 1e-9) or np.all(np.abs(diffs + 1.0) <= 1e-9):
+            return True
+    return False
+
+
+def _is_stacked_ladder(constants):
+    """True if >= 3 positive constants form a regular arithmetic ladder (or 2-step 100/200 ladder)."""
+    uniq = sorted({round(c, 6) for c in constants if c > 0})
+    if len(uniq) >= 3:
+        diffs = np.diff(uniq)
+        step = float(np.median(diffs))
+        if step > 0 and np.max(np.abs(diffs - step)) <= 1e-3 * step:
+            return True
+    if len(uniq) == 2:
+        lo, hi = uniq
+        if lo >= 10.0 and abs(hi - 2.0 * lo) <= 1e-6 * lo:
+            e = math.log10(lo)
+            if abs(e - round(e)) < 1e-6:
+                return True
+    return False
+
+
+def opposing_group_offset_formula(sheet, emit):
+    """Detect opposing-sign (+c vs -d) or unequal group constant-offset Excel formulas."""
+    by_col_ref = defaultdict(list)
+    for (r, c), expr in sheet.formulas.items():
+        parsed = _parse_same_row_offset(expr, r, c)
+        if parsed is not None:
+            ref_col, off = parsed
+            by_col_ref[c, ref_col].append((r, off, expr))
+
+    blocks = []
+    all_pos_consts = []
+    for (col, ref_col), items in by_col_ref.items():
+        if len(items) < 5:
+            continue
+        items.sort()
+        # Split into contiguous same-sign blocks (allow gap <= 1 row)
+        cur = [items[0]]
+        groups = []
+        for it in items[1:]:
+            prev_r, prev_o, _ = cur[-1]
+            if it[0] - prev_r <= 2 and (it[1] > 0) == (prev_o > 0):
+                cur.append(it)
+            else:
+                if len(cur) >= 5:
+                    groups.append(cur)
+                cur = [it]
+        if len(cur) >= 5:
+            groups.append(cur)
+
+        for grp in groups:
+            rows = [g[0] for g in grp]
+            offs = np.array([g[1] for g in grp], float)
+            lbl = " | ".join(sheet.header_lines(rows[0], col))
+            ref_lbl = " | ".join(sheet.header_lines(rows[0], ref_col))
+            if _BENIGN_OFFSET_HDR.search(lbl) or _BENIGN_OFFSET_HDR.search(ref_lbl):
+                continue
+            ref_vals = np.array(
+                [
+                    sheet.values[r - 1, ref_col - 1]
+                    for r in rows
+                    if 1 <= r <= sheet.values.shape[0] and 1 <= ref_col <= sheet.values.shape[1]
+                ],
+                float,
+            )
+            ref_vals = ref_vals[np.isfinite(ref_vals)]
+            if len(ref_vals) >= 4 and (is_axis(ref_vals) or date_serials(ref_vals) or np.ptp(ref_vals) == 0):
+                continue
+            # Also split constant sub-blocks within the same sign if the constant changes cleanly
+            subgroups = []
+            if np.ptp(offs) <= 1e-9 * max(1.0, float(np.max(np.abs(offs)))):
+                subgroups.append((grp, True))
+            else:
+                keys = [round(float(g[1]), 9) for g in grp]
+                c_runs = _constant_runs(keys, 5)
+                if len(c_runs) >= 2:
+                    for s0, e0, _ in c_runs:
+                        subgroups.append((grp[s0:e0], True))
+                else:
+                    subgroups.append((grp, False))
+            for sub, is_const in subgroups:
+                s_rows = [g[0] for g in sub]
+                s_offs = np.array([g[1] for g in sub], float)
+                c_val = float(s_offs[0]) if is_const else float(np.median(s_offs))
+                if is_const and c_val > 0:
+                    all_pos_consts.append(c_val)
+                if is_const and _is_datum_constant(c_val, ref_vals):
+                    continue
+                blocks.append(
+                    {
+                        "col": col,
+                        "ref_col": ref_col,
+                        "start": s_rows[0],
+                        "end": s_rows[-1],
+                        "n": len(s_rows),
+                        "sign": 1 if c_val > 0 else -1,
+                        "is_const": is_const,
+                        "c": c_val,
+                        "min_c": float(np.min(s_offs)),
+                        "max_c": float(np.max(s_offs)),
+                        "label": lbl,
+                        "ref_label": ref_lbl,
+                        "formula": sub[0][2],
+                        "ref_vals": ref_vals,
+                    }
+                )
+
+    if len(blocks) < 2:
+        return
+
+    # Mode 1: opposing_signs (+c on one group, -d on another group)
+    emitted_pairs = set()
+    pos_blocks = [b for b in blocks if b["sign"] > 0]
+    neg_blocks = [b for b in blocks if b["sign"] < 0]
+    for p in pos_blocks:
+        for n in neg_blocks:
+            if not (p["is_const"] or n["is_const"]):
+                continue
+            overlap = min(p["end"], n["end"]) - max(p["start"], n["start"]) + 1
+            gap = max(p["start"] - n["end"], n["start"] - p["end"])
+            same_col = p["col"] == n["col"]
+            if not (same_col or overlap >= 5 or gap <= 5):
+                continue
+            # Exclude symmetric +/-0.5 midpoint adjustment on integer bins
+            if (
+                p["is_const"]
+                and n["is_const"]
+                and abs(p["c"] - 0.5) <= 1e-9
+                and abs(n["c"] + 0.5) <= 1e-9
+                and len(p["ref_vals"]) >= 4
+                and np.all(np.abs(p["ref_vals"] - np.rint(p["ref_vals"])) <= 1e-9)
+            ):
+                continue
+            emitted_pairs.add((id(p), id(n)))
+            emit(
+                "opposing_group_offset_formula",
+                None,
+                a=[sheet.name, "column", p["col"], p["start"], p["end"], p["label"]],
+                b=[sheet.name, "column", n["col"], n["start"], n["end"], n["label"]],
+                mode="opposing_signs",
+                positive_offset=p["c"] if p["is_const"] else [p["min_c"], p["max_c"]],
+                negative_offset=n["c"] if n["is_const"] else [n["min_c"], n["max_c"]],
+                positive_constant=p["is_const"],
+                negative_constant=n["is_const"],
+                n_positive=p["n"],
+                n_negative=n["n"],
+                formula_positive=p["formula"],
+                formula_negative=n["formula"],
+                blocks_count=len(blocks),
+            )
+
+    # Mode 2: unequal_group_offsets (distinct non-zero constants across competing groups/methods)
+    const_blocks = [b for b in blocks if b["is_const"]]
+    pos_ladder = _is_stacked_ladder(all_pos_consts)
+    for b1, b2 in combinations(const_blocks, 2):
+        if (id(b1), id(b2)) in emitted_pairs or (id(b2), id(b1)) in emitted_pairs:
+            continue
+        if b1["sign"] != b2["sign"]:
+            continue
+        if abs(b1["c"] - b2["c"]) <= 1e-6 * max(abs(b1["c"]), abs(b2["c"]), 1.0):
+            continue
+        same_col = b1["col"] == b2["col"]
+        overlap = min(b1["end"], b2["end"]) - max(b1["start"], b2["start"]) + 1
+        if b1["sign"] < 0:
+            # Strict precision for all-negative: require same column partitioned rows with clean small constants
+            if not same_col:
+                continue
+            if decimals(b1["c"]) > 2 or decimals(b2["c"]) > 2:
+                continue
+        else:
+            if pos_ladder:
+                continue
+            if not same_col and (overlap < 8 or overlap < 0.8 * min(b1["n"], b2["n"])):
+                continue
+            if decimals(b1["c"]) > 3 or decimals(b2["c"]) > 3:
+                continue
+        emit(
+            "opposing_group_offset_formula",
+            None,
+            a=[sheet.name, "column", b1["col"], b1["start"], b1["end"], b1["label"]],
+            b=[sheet.name, "column", b2["col"], b2["start"], b2["end"], b2["label"]],
+            mode="unequal_group_offsets",
+            offsets=[b1["c"], b2["c"]],
+            n_a=b1["n"],
+            n_b=b2["n"],
+            formula_a=b1["formula"],
+            formula_b=b2["formula"],
+            blocks_count=len(const_blocks),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Rule 9: rank1_synthetic_replicates
+# ---------------------------------------------------------------------------
+
+_RANK1_EXCLUDE_HDR = re.compile(
+    r"(?:^|[^a-z0-9])(?:"
+    r"z[\s_-]?score|zscore|standardi[sz]\w*|norm\w*|scaled|cent(?:er|re)d?|"
+    r"ci|lcl|ucl|lci\d*|uci\d*|low(?:er)?|upp(?:er)?|high|min|max|bound|limit|tol\w*|"
+    r"pred\w*|est\w*|fit\w*|sim\w*|model\w*|calc\w*|theor\w*|"
+    r"temp(?:erature)?|celsius|fahrenheit|kelvin|deg[\s_-]?[cfk]|"
+    r"pct|percent|ratio|fold|cpm|tpm|fpkm|rpkm"
+    r")(?=$|[^a-z0-9])",
+    re.IGNORECASE,
+)
+_NONNEG_PHYSICAL = re.compile(
+    r"(?:^|[^a-z0-9])(?:"
+    r"lc[\s_-]*ms|lcms|ms[\s_-]*peak|peak[\s_-]*area|metabolit\w*|lipid\w*|proteom\w*|"
+    r"absorb[ae]nce|od\d*|conc(?:entration)?|fluor\w*|rfu|rlu|luminesc\w*|"
+    r"distance|length|area|volume|mass|weight|height|width|diameter|thickness|"
+    r"intensity|abundance|signal|counts?|viability|activity|uptake|expression|level"
+    r")(?=$|[^a-z0-9])",
+    re.IGNORECASE,
+)
+
+
+def _robust_affine_block(B, m, rel_tol):
+    """Fit B[:, k] ≈ a_k * m + b_k across all columns simultaneously using quantile pairs + OLS."""
+    n, w = B.shape
+    order = np.argsort(m)
+    quantiles = (
+        (0.10, 0.90),
+        (0.15, 0.85),
+        (0.20, 0.80),
+        (0.25, 0.75),
+        (0.30, 0.70),
+        (0.05, 0.95),
+        (0.10, 0.50),
+        (0.50, 0.90),
+    )
+    best_inliers = np.zeros(n, dtype=bool)
+    denom = np.maximum(np.abs(B), np.maximum(np.abs(m)[:, None], 1.0))
+    for q1, q2 in quantiles:
+        i = int(order[min(n - 1, max(0, int(q1 * (n - 1))))])
+        j = int(order[min(n - 1, max(0, int(q2 * (n - 1))))])
+        dm = m[j] - m[i]
+        if abs(dm) <= 1e-12:
+            continue
+        a = (B[j] - B[i]) / dm
+        b = B[i] - a * m[i]
+        pred = m[:, None] * a[None, :] + b[None, :]
+        err = np.abs(B - pred) / denom
+        inliers = np.all(err <= rel_tol, axis=1)
+        if inliers.sum() > best_inliers.sum():
+            best_inliers = inliers
+            if best_inliers.sum() == n:
+                break
+    if best_inliers.sum() < 4:
+        return None
+    mi = m[best_inliers]
+    if np.ptp(mi) <= 1e-12:
+        return None
+    A_mat = np.column_stack([mi, np.ones(len(mi))])
+    coef, _, _, _ = np.linalg.lstsq(A_mat, B[best_inliers], rcond=None)
+    a = coef[0]
+    b = coef[1]
+    pred = m[:, None] * a[None, :] + b[None, :]
+    err = np.abs(B - pred) / denom
+    inliers = np.all(err <= rel_tol, axis=1)
+    if inliers.sum() < 4:
+        return None
+    max_err = float(np.max(err[inliers]))
+    return a, b, inliers, max_err
+
+
+def _is_simple_scale_ratio(a):
+    """True when all slopes are simple integer multiples (e.g. 1:2:3 or 1:2:4) or negative."""
+    if np.any(a <= 0):
+        return True
+    amin = float(np.min(a))
+    ratios = a / amin
+    if float(np.max(ratios)) >= 2.0 and np.all(np.abs(ratios - np.rint(ratios)) <= 1e-3):
+        return True
+    return False
+
+
+def rank1_synthetic_replicates(sheet, emit):
+    """Detect n=3..6 replicate blocks where ALL columns satisfy col_k ≈ a_k*m + b_k."""
+    V = sheet.values
+    H, W = V.shape
+    if H < 10 or W < 3:
+        return
+    sheet_context = sheet.name + " " + " ".join(
+        t for (r, _), t in sheet.text.items() if r <= 5
+    )
+    used = set()
+    for c0 in range(W):
+        if c0 in used:
+            continue
+        for w in (6, 5, 4, 3):
+            if c0 + w > W or any(c in used for c in range(c0, c0 + w)):
+                continue
+            block = V[:, c0 : c0 + w]
+            full = np.isfinite(block).all(axis=1)
+            hit_here = False
+            for l, r in runs(full):
+                if r - l < 10:
+                    continue
+                cols = list(range(c0 + 1, c0 + w + 1))
+                lo, hi = int(l) + 1, int(r)
+                # Exclude formula columns
+                if any((rr, cc) in sheet.formulas for cc in cols for rr in range(lo, hi + 1)):
+                    continue
+                # Exclude summary / axis / normalized / CI headers
+                hdrs = [" | ".join(sheet.header_lines(lo, cc)) for cc in cols]
+                if any(
+                    is_summary_or_axis_header(h)
+                    or DERIVED.search(h)
+                    or MIDPOINT_HEADER.search(h)
+                    or SD_LABEL.search(h)
+                    or sdf.INTERVAL.search(h)
+                    or _RANK1_EXCLUDE_HDR.search(h)
+                    for h in hdrs
+                ):
+                    continue
+                B = block[l:r]
+                if is_low_denom_grid(B.ravel()) or any(is_axis(B[:, j]) or date_serials(B[:, j]) for j in range(w)):
+                    continue
+                m = B.mean(axis=1)
+                if np.ptp(m) <= 1e-12 or np.unique(np.round(m, 9)).size < 0.8 * len(m):
+                    continue
+                # Exclude linear coordinate grids (m affine in row index)
+                idx = np.arange(len(m), dtype=float)
+                if np.std(m) > 0:
+                    corr_idx = abs(float(np.corrcoef(idx, m)[0, 1]))
+                    if corr_idx > 0.9999:
+                        continue
+
+                # Try strict < 1e-6 fit first; also check 1e-4 for impossible-negative physical blocks
+                fit_strict = _robust_affine_block(B, m, 1e-6)
+                fit_loose = fit_strict if fit_strict is not None else _robust_affine_block(B, m, 1e-4)
+                if fit_loose is None:
+                    continue
+
+                # Evaluate strict mode (>= 90% rows, max rel error < 1e-6)
+                chosen = None
+                mode = None
+                if fit_strict is not None:
+                    a, b, inliers, max_err = fit_strict
+                    if (
+                        inliers.sum() >= 10
+                        and inliers.mean() >= 0.90
+                        and max_err < 1e-6
+                        and np.max(np.abs(a - 1.0)) > 0.01
+                        and np.ptp(a) > 0.01
+                    ):
+                        has_b = bool(np.max(np.abs(b)) > 1e-5 * max(float(np.ptp(m[inliers])), 1.0))
+                        unit_like = not has_b and (
+                            _is_simple_scale_ratio(a)
+                            or any(
+                                is_baseline_or_unit_shift(B[inliers, p], B[inliers, q])
+                                for p, q in combinations(range(w), 2)
+                            )
+                        )
+                        if not unit_like:
+                            chosen = (a, b, inliers, max_err)
+                            mode = "rank1_affine_replicates"
+
+                # Check impossible negative values in non-negative physical measurement block
+                a_chk, b_chk, inl_chk, err_chk = chosen if chosen is not None else fit_loose
+                physical_hdr = bool(_NONNEG_PHYSICAL.search(" ".join(hdrs) + " " + sheet_context))
+                pos_frac = float(np.mean(B[inl_chk] > 0))
+                neg_rows = []
+                if (physical_hdr and pos_frac >= 0.85) or pos_frac >= 0.92:
+                    m_med = float(np.median(m[inl_chk]))
+                    for t in np.flatnonzero(inl_chk):
+                        if m[t] >= m_med:
+                            continue
+                        for k in range(w):
+                            if a_chk[k] > 0 and b_chk[k] < 0 and B[t, k] < 0:
+                                pred_val = a_chk[k] * m[t] + b_chk[k]
+                                if abs(B[t, k] - pred_val) <= 1e-4 * max(abs(B[t, k]), abs(b_chk[k]), 1.0):
+                                    neg_rows.append([int(lo + t), int(cols[k]), float(m[t]), float(B[t, k])])
+                if neg_rows and chosen is None:
+                    if (
+                        physical_hdr
+                        and inl_chk.sum() >= 10
+                        and inl_chk.mean() >= 0.80
+                        and err_chk < 1e-4
+                        and np.max(np.abs(a_chk - 1.0)) > 0.01
+                        and np.ptp(a_chk) > 0.01
+                    ):
+                        chosen = (a_chk, b_chk, inl_chk, err_chk)
+                        mode = "rank1_negative_physical"
+                elif neg_rows and chosen is not None:
+                    mode = "rank1_negative_physical"
+
+                if chosen is None:
+                    continue
+
+                a, b, inliers, max_err = chosen
+                # Check if row 0 of B is a per-sample scaling factor row (like #9391 row 3)
+                scaling_row = None
+                unscaled_slopes = None
+                unscaled_intercepts = None
+                if not inliers[0] and np.all(B[0] > 0) and np.ptp(B[0]) > 0 and len(B) >= 11:
+                    U = B[1:] / B[0]
+                    um = U.mean(axis=1)
+                    ufit = _robust_affine_block(U, um, 1e-6)
+                    if ufit is not None and ufit[2].mean() >= 0.90:
+                        scaling_row = [float(x) for x in B[0]]
+                        unscaled_slopes = [round(float(x), 6) for x in ufit[0]]
+                        unscaled_intercepts = [round(float(x), 6) for x in ufit[1]]
+
+                emit(
+                    "rank1_synthetic_replicates",
+                    None,
+                    a=[sheet.name, "block", cols[0], lo, hi, " | ".join(hdrs)],
+                    mode=mode,
+                    width=w,
+                    n=int(len(B)),
+                    matched=int(inliers.sum()),
+                    slopes=[round(float(x), 6) for x in a],
+                    intercepts=[round(float(x), 6) for x in b],
+                    max_rel_err=max_err,
+                    impossible_negative_count=len(neg_rows),
+                    impossible_negatives=neg_rows[:12],
+                    scaling_row=scaling_row,
+                    unscaled_slopes=unscaled_slopes,
+                    unscaled_intercepts=unscaled_intercepts,
+                )
+                used.update(range(c0, c0 + w))
+                hit_here = True
+                break
+            if hit_here:
+                break
+
+
+# ---------------------------------------------------------------------------
+# Rule 10: paired_curve_xshift_or_isotherm_grid
+# ---------------------------------------------------------------------------
+
+_CURVE_STACK_HDR = re.compile(
+    r"(?:^|[^a-z0-9])(?:offset|shift(?:ed)?|stacked|waterfall)(?=$|[^a-z0-9])",
+    re.IGNORECASE,
+)
+
+
+@dataclass(eq=False)
+class _CurvePair:
+    cx: Column
+    cy: Column
+    lo: int
+    hi: int
+    x: np.ndarray
+    y: np.ndarray
+
+
+def _extract_curve_pairs(columns):
+    by_sheet = defaultdict(list)
+    for col in columns:
+        by_sheet[col.sheet].append(col)
+    pairs = []
+    for sheet, cols in by_sheet.items():
+        by_idx = defaultdict(list)
+        for col in cols:
+            by_idx[col.index].append(col)
+        for idx in sorted(by_idx):
+            for cx in by_idx[idx]:
+                for cy in by_idx.get(idx + 1, ()):
+                    lo = max(cx.start, cy.start)
+                    hi = min(cx.end, cy.end)
+                    n = hi - lo + 1
+                    if n < 20:
+                        continue
+                    sx = slice(lo - cx.start, hi - cx.start + 1)
+                    sy = slice(lo - cy.start, hi - cy.start + 1)
+                    if cx.formula_rows[sx].any() or cy.formula_rows[sy].any():
+                        continue
+                    x = cx.x[sx]
+                    y = cy.x[sy]
+                    if np.ptp(x) <= 0 or np.ptp(y) <= 0:
+                        continue
+                    if np.unique(x).size < 0.5 * n or np.unique(y).size < 0.5 * n:
+                        continue
+                    if date_serials(x) or date_serials(y) or is_axis(y) or is_low_denom_grid(y):
+                        continue
+                    if SD_LABEL.search(cy.label):
+                        continue
+                    # X must be monotonic or low-turnaround loop (CV / adsorption-desorption isotherm)
+                    dx = np.diff(x)
+                    nz = dx[dx != 0]
+                    if len(nz) < 15:
+                        continue
+                    signs = np.sign(nz)
+                    if int(np.sum(signs[1:] != signs[:-1])) > 4:
+                        continue
+                    pairs.append(_CurvePair(cx, cy, lo, hi, x, y))
+                    if len(pairs) >= 200:
+                        return pairs
+    return pairs
+
+
+def _robust_1d_affine(x, y, rel_tol=1e-4):
+    """Robustly fit y ≈ a * x + b via quantile pairs + OLS refinement."""
+    n = len(x)
+    order = np.argsort(x)
+    yscale = max(float(np.ptp(y)), float(np.max(np.abs(y))), 1e-9)
+    denom = np.maximum(np.abs(y), yscale)
+    best_inl = np.zeros(n, dtype=bool)
+    for q1, q2 in ((0.10, 0.90), (0.15, 0.85), (0.20, 0.80), (0.25, 0.75), (0.05, 0.95)):
+        i = int(order[int(q1 * (n - 1))])
+        j = int(order[int(q2 * (n - 1))])
+        dx = x[j] - x[i]
+        if abs(dx) <= 1e-12:
+            continue
+        a = (y[j] - y[i]) / dx
+        b = y[i] - a * x[i]
+        inl = np.abs(y - (a * x + b)) / denom < rel_tol
+        if inl.sum() > best_inl.sum():
+            best_inl = inl
+            if best_inl.sum() == n:
+                break
+    if best_inl.sum() < 10:
+        return None
+    xi, yi = x[best_inl], y[best_inl]
+    if np.ptp(xi) <= 1e-12:
+        return None
+    A_mat = np.column_stack([xi, np.ones(len(xi))])
+    coef, _, _, _ = np.linalg.lstsq(A_mat, yi, rcond=None)
+    a, b = float(coef[0]), float(coef[1])
+    err = np.abs(y - (a * x + b)) / denom
+    inl = err < rel_tol
+    if inl.sum() < 10:
+        return None
+    return a, b, inl, float(np.max(err[inl]))
+
+
+def _int_run_lengths(vals):
+    if not len(vals):
+        return []
+    edges = np.flatnonzero(np.diff(vals) != 0) + 1
+    starts = np.r_[0, edges]
+    ends = np.r_[edges, len(vals)]
+    return (ends - starts).tolist()
+
+
+def paired_curve_xshift_or_isotherm_grid(columns, emit):
+    """Detect (a) X-shifted + Y-affine paired curves or (b) shared non-uniform isotherm X grids with integer Y shifts."""
+    curves = _extract_curve_pairs(columns)
+    if len(curves) < 2:
+        return
+    for p1, p2 in combinations(curves, 2):
+        if (p1.cx.sheet is p2.cx.sheet and p1.cx.index == p2.cx.index) or (
+            p1.cy.sheet is p2.cy.sheet and p1.cy.index == p2.cy.index
+        ):
+            continue
+        n1, n2 = len(p1.x), len(p2.x)
+        n = min(n1, n2)
+        if n < 20 or n < 0.8 * max(n1, n2):
+            continue
+        x1, y1 = p1.x[:n], p1.y[:n]
+        x2, y2 = p2.x[:n], p2.y[:n]
+
+        # Mode (a): X2 = X1 + c (c != 0) AND Y2 = a * Y1 + b (|a - 1| > 0.01 or |b| > 0)
+        dx = x2 - x1
+        c = float(np.median(dx))
+        x_amp = max(1.0, float(np.max(np.abs(x1))))
+        if abs(c) > 1e-6 * x_amp:
+            xscale = max(abs(c), float(np.ptp(x1)), 1e-9)
+            x_ok = np.abs(dx - c) <= 1e-4 * xscale
+            if x_ok.sum() >= 20 and x_ok.mean() >= 0.90:
+                # Require genuine curvature (exclude straight lines Y1 = m*X1 + k)
+                r_xy = abs(float(np.corrcoef(x1[x_ok], y1[x_ok])[0, 1]))
+                if math.isfinite(r_xy) and r_xy * r_xy < 0.995:
+                    fit = _robust_1d_affine(y1[x_ok], y2[x_ok], rel_tol=1e-4)
+                    if fit is not None:
+                        a, b, y_inl, max_y_err = fit
+                        matched = int(y_inl.sum())
+                        if matched >= 20 and matched >= 0.90 * n and max_y_err < 1e-4 and abs(a) > 1e-9:
+                            y1_in = y1[x_ok][y_inl]
+                            y2_in = y2[x_ok][y_inl]
+                            y_span = max(float(np.ptp(y1_in)), 1e-9)
+                            non_trivial = abs(a - 1.0) > 0.01 or abs(b) > 1e-4 * y_span
+                            derived_scale_only = abs(b) <= 1e-6 * max(y_span, 1.0) and (
+                                bool(DERIVED.search(p1.cy.label)) or bool(DERIVED.search(p2.cy.label))
+                            )
+                            if non_trivial and not derived_scale_only and not is_baseline_or_unit_shift(y1_in, y2_in):
+                                max_x_err = float(np.max(np.abs(dx[x_ok][y_inl] - c)))
+                                emit(
+                                    "paired_curve_xshift_or_isotherm_grid",
+                                    p1.cy,
+                                    b=p2.cy.ref,
+                                    b_asset=p2.cy.sheet.asset,
+                                    mode="paired_curve_xshift_yaffine",
+                                    x1_ref=p1.cx.ref,
+                                    x2_ref=p2.cx.ref,
+                                    n=n,
+                                    matched=matched,
+                                    x_shift=c,
+                                    y_scale=a,
+                                    y_offset=b,
+                                    max_x_err=max_x_err,
+                                    max_y_rel_err=max_y_err,
+                                )
+                                continue
+
+        # Mode (b): Identical non-uniform high-precision X grid with constant or piecewise-constant integer Y offset
+        if _CURVE_STACK_HDR.search(p1.cy.label) or _CURVE_STACK_HDR.search(p2.cy.label):
+            continue
+        x_same = np.abs(x2 - x1) <= 1e-7 * np.maximum(1.0, np.abs(x1))
+        if x_same.sum() < 20 or x_same.mean() < 0.90:
+            continue
+        xm, y1m, y2m = x1[x_same], y1[x_same], y2[x_same]
+        if is_axis(xm):
+            continue
+        step = np.abs(np.diff(xm))
+        step = step[step > 0]
+        if len(step) < 18:
+            continue
+        if float(np.std(step)) / float(np.mean(step)) <= 0.15:
+            continue
+        if np.unique(np.round(step, 6)).size < 0.5 * len(step):
+            continue
+        sig_ge5 = sum(1 for v in xm if significant(v) >= 5)
+        if sig_ge5 < 15 or sig_ge5 < 0.70 * len(xm):
+            continue
+        if np.mean(decimals_array(y1m) >= 2) < 0.70 or np.mean(decimals_array(y2m) >= 2) < 0.70:
+            continue
+        dy = y2m - y1m
+        if np.mean(np.abs(dy) > 1e-6) < 0.70 or is_baseline_or_unit_shift(y1m, y2m):
+            continue
+        r_dy = np.rint(dy)
+        is_int = (np.abs(dy - r_dy) <= 1e-4) & (r_dy != 0)
+        if is_int.sum() < 20 or is_int.mean() < 0.70:
+            continue
+        ints = r_dy[is_int].astype(np.int64)
+        counts = Counter(ints.tolist())
+        top_cnt = counts.most_common(1)[0][1]
+        is_constant = top_cnt >= 0.70 * len(ints)
+        run_ge3 = sum(L for L in _int_run_lengths(ints) if L >= 3)
+        is_piecewise = len(counts) <= 10 and run_ge3 >= 0.75 * len(ints)
+        if is_constant or is_piecewise:
+            emit(
+                "paired_curve_xshift_or_isotherm_grid",
+                p1.cy,
+                b=p2.cy.ref,
+                b_asset=p2.cy.sheet.asset,
+                mode="isotherm_shared_nonuniform_x_integer_y_offset",
+                x1_ref=p1.cx.ref,
+                x2_ref=p2.cx.ref,
+                n=int(len(xm)),
+                x_exact_matches=int(x_same.sum()),
+                x_sig5_count=int(sig_ge5),
+                int_offset_matches=int(is_int.sum()),
+                offsets=[[int(k), int(v)] for k, v in counts.most_common(10)],
+                max_x_err=float(np.max(np.abs(x2[x_same] - x1[x_same]))),
+                max_y_int_err=float(np.max(np.abs(dy[is_int] - r_dy[is_int]))),
+            )
+
+
+# ---------------------------------------------------------------------------
 # Paper driver
 # ---------------------------------------------------------------------------
 
@@ -1387,7 +2098,9 @@ class Paper:
             if sheet.formulas:
                 formula_breakpoint_splice(sheet, self.columns, emit)
                 stdev_includes_mean(sheet, emit)
+                opposing_group_offset_formula(sheet, emit)
             midpoint_blocks(sheet, emit)
+            rank1_synthetic_replicates(sheet, emit)
             prism_duplicate_fit_stats(sheet, self.columns, emit)
         self.current = ""
         cross_panel_sd_scaling(error_columns(self.columns), emit)
@@ -1400,6 +2113,7 @@ class Paper:
         for a, b in multiset:
             block_reorder(a, b, emit)
         piecewise_scaled_curve(self.columns, emit)
+        paired_curve_xshift_or_isotherm_grid(self.columns, emit)
         if self.drops:
             LOG.info("v10 cap drops %s", dict(self.drops))
         return [jsonable(h) for group in self.hits.values() for h in group]

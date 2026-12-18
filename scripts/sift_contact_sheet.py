@@ -49,6 +49,26 @@ ARTIFACT_NAME_RX = re.compile(
     re.IGNORECASE,
 )
 
+# Pure methods/protocol/bioinformatics venues excluded by default in --journal prestigious
+EXCLUDED_METHODS_JOURNALS: frozenset[str] = frozenset(
+    {
+        "nature methods",
+        "nat methods",
+        "nature protocols",
+        "nat protoc",
+        "nature biomedical engineering",
+        "nat biomed eng",
+        "bmc bioinformatics",
+        "bioinformatics",
+    }
+)
+
+
+def is_methods_journal(journal: str | None) -> bool:
+    """Return True if `journal` is an excluded methods/protocol/bioinformatics venue."""
+    norm = re.sub(r"\s+", " ", (journal or "").strip().lower()).rstrip(".")
+    return norm in EXCLUDED_METHODS_JOURNALS
+
 # Contact sheet visual layout constants
 CELL_W = 820
 CELL_H = 440
@@ -180,6 +200,7 @@ def prefilter_pair(
     hit_score: float = 0.95,
     min_box_side: int = 48,
     min_box_area: int = 4800,
+    mode: str = "high_yield",
 ) -> tuple[bool, str, dict[str, Any]]:
     """Deterministic metadata & geometry pre-filter before downloading any image.
 
@@ -273,18 +294,36 @@ def prefilter_pair(
     ):
         return False, "channel_merge_grid", {}
 
-    # Compute priority score favoring cross-figure, mirror/rotation, high inliers, large area
+    # Compute priority score favoring cross-figure, mirror/rotation/partial-overlap, high inliers, large area
+    is_transformed = (
+        mirror
+        or (geom["det"] < 0.0)
+        or (geom["rotation"] > 5.0)
+        or (geom["overlap_frac"] < 0.85)
+    )
     margin = max(0.0, stored_zncc - stored_null)
     min_area = float(min(box_a[2] * box_a[3], box_b[2] * box_b[3]))
     priority = margin * math.log1p(inliers) * math.log1p(geom["overlap_area"])
-    if not same_figure:
-        priority *= 1.45
-    if mirror:
-        priority *= 1.25
-    if geom["rotation"] >= 10.0:
-        priority *= 1.15
-    if min_area >= 25000.0:
-        priority *= 1.10
+    if mode == "high_yield":
+        if not same_figure:
+            priority *= 2.50
+        if mirror or geom["det"] < 0.0:
+            priority *= 2.00
+        if geom["rotation"] > 5.0:
+            priority *= 1.80
+        if geom["overlap_frac"] < 0.85:
+            priority *= 1.45
+        if min_area >= 25000.0:
+            priority *= 1.10
+    else:
+        if not same_figure:
+            priority *= 1.45
+        if mirror:
+            priority *= 1.25
+        if geom["rotation"] >= 10.0:
+            priority *= 1.15
+        if min_area >= 25000.0:
+            priority *= 1.10
 
     return True, "ok", {
         "file_a": file_a,
@@ -298,6 +337,7 @@ def prefilter_pair(
         "stored_zncc": stored_zncc,
         "stored_null": stored_null,
         "mirror": mirror,
+        "is_transformed": is_transformed,
         "channels": list(channels) if isinstance(channels, (list, tuple)) else ["lightness", "lightness"],
         "matrix": pair.get("matrix"),
         "priority": round(priority, 4),
@@ -311,6 +351,7 @@ def select_best_pair(
     min_inliers: int = 25,
     min_score: float = 0.70,
     hit_score: float = 0.95,
+    mode: str = "high_yield",
 ) -> tuple[dict[str, Any] | None, str]:
     """Evaluate top-level hit + any `other_examples`, returning the highest-priority passing pair."""
     if not isinstance(evidence_json, dict):
@@ -329,6 +370,7 @@ def select_best_pair(
             min_inliers=min_inliers,
             min_score=min_score,
             hit_score=hit_score,
+            mode=mode,
         )
         if not ok:
             if idx == 0:
@@ -349,19 +391,46 @@ def query_candidates(
     min_inliers: int = 25,
     min_score: float = 0.70,
     max_fetch: int = 300,
+    include_methods: bool = False,
+    mode: str = "high_yield",
 ) -> list[dict[str, Any]]:
     """Query untouched batch_v3/sift_overlap hits from Postgres (max 1 hit per paper)."""
     journal_clause = ""
+    extra_params: list[Any] = []
     if journal == "prestigious":
         journal_clause = (
             "AND LOWER(COALESCE(p.journal_canonical, g.journal, '')) NOT LIKE '%%plos one%%'"
         )
+        if not include_methods:
+            excluded = sorted(EXCLUDED_METHODS_JOURNALS)
+            placeholders = ", ".join(["%s"] * len(excluded))
+            journal_clause += (
+                f"\n              AND LOWER(TRIM(TRAILING '.' FROM COALESCE(p.journal_canonical, g.journal, '')))"
+                f" NOT IN ({placeholders})"
+            )
+            extra_params.extend(excluded)
     elif journal == "plos_one":
         journal_clause = (
             "AND LOWER(COALESCE(p.journal_canonical, g.journal, '')) LIKE '%%plos one%%'"
         )
     elif journal != "all":
         raise ValueError(f"Unsupported --journal value: {journal!r}")
+
+    if mode == "high_yield":
+        outer_order = """
+            (evidence_json#>>'{a,0}' <> evidence_json#>>'{b,0}') DESC,
+            COALESCE((evidence_json->>'mirror')::boolean, false) DESC,
+            citations DESC NULLS LAST,
+            COALESCE((evidence_json->>'inliers')::int, 0) DESC,
+            hit_id ASC
+        """
+    else:
+        outer_order = """
+            citations DESC NULLS LAST,
+            (evidence_json#>>'{a,0}' <> evidence_json#>>'{b,0}') DESC,
+            COALESCE((evidence_json->>'inliers')::int, 0) DESC,
+            hit_id ASC
+        """
 
     sql = f"""
         WITH per_paper AS (
@@ -407,14 +476,11 @@ def query_candidates(
         SELECT *
         FROM per_paper
         ORDER BY
-            citations DESC NULLS LAST,
-            (evidence_json#>>'{{a,0}}' <> evidence_json#>>'{{b,0}}') DESC,
-            COALESCE((evidence_json->>'inliers')::int, 0) DESC,
-            hit_id ASC
+            {outer_order}
         LIMIT %s
     """
     with conn.cursor() as cur:
-        cur.execute(sql, (min_score, min_inliers, max_fetch))
+        cur.execute(sql, (min_score, min_inliers, *extra_params, max_fetch))
         return list(cur.fetchall())
 
 
@@ -714,6 +780,112 @@ def check_crop_quality(crop: np.ndarray) -> tuple[bool, str]:
     return True, "ok"
 
 
+def _active_color_channels(crop: np.ndarray) -> tuple[set[str], bool]:
+    """Return (active_channels, is_pure_grayscale) for a BGR crop.
+
+    A channel c in {'B', 'G', 'R'} is active if >1.5% of pixels exceed 25,
+    or if mean(c) > 8 and p95(c) > 35. `is_pure_grayscale` is True when
+    foreground pixels (max channel > 25) have mean(|R-G|) < 8 and mean(|G-B|) < 8.
+    """
+    b = crop[:, :, 0]
+    g = crop[:, :, 1]
+    r = crop[:, :, 2]
+
+    active: set[str] = set()
+    for name, ch in (("B", b), ("G", g), ("R", r)):
+        frac_gt_25 = float((ch > 25).mean())
+        mean_c = float(ch.mean())
+        p95_c = float(np.percentile(ch, 95))
+        if frac_gt_25 > 0.015 or (mean_c > 8.0 and p95_c > 35.0):
+            active.add(name)
+
+    fg_mask = np.max(crop, axis=2) > 25
+    if int(fg_mask.sum()) >= 20:
+        r_fg = r[fg_mask].astype(np.float32)
+        g_fg = g[fg_mask].astype(np.float32)
+        b_fg = b[fg_mask].astype(np.float32)
+    else:
+        r_fg = r.astype(np.float32)
+        g_fg = g.astype(np.float32)
+        b_fg = b.astype(np.float32)
+
+    is_gray = (
+        float(np.mean(np.abs(r_fg - g_fg))) < 8.0
+        and float(np.mean(np.abs(g_fg - b_fg))) < 8.0
+    )
+    return active, is_gray
+
+
+def detect_channel_subset_merge(
+    crop_a: np.ndarray,
+    crop_b: np.ndarray,
+    *,
+    same_figure: bool,
+    rotation: float,
+    det: float,
+    box_a: tuple[int, int, int, int] | None = None,
+    box_b: tuple[int, int, int, int] | None = None,
+    fig_height: int | None = None,
+    allow_same_row_fluorescence: bool = False,
+) -> tuple[bool, str]:
+    """Reject same-figure dark-background fluorescence channel-vs-merge and tint-shift FPs.
+
+    Returns (rejected, reason).
+    """
+    if not same_figure:
+        return False, "ok"
+    if det <= 0.0 or abs(rotation) >= 5.0:
+        return False, "ok"
+
+    med_a = float(np.median(cv2.cvtColor(crop_a, cv2.COLOR_BGR2GRAY)))
+    med_b = float(np.median(cv2.cvtColor(crop_b, cv2.COLOR_BGR2GRAY)))
+    if med_a >= 40.0 or med_b >= 40.0:
+        return False, "ok"
+
+    active_a, is_gray_a = _active_color_channels(crop_a)
+    active_b, is_gray_b = _active_color_channels(crop_b)
+
+    mono_a = is_gray_a or len(active_a) == 1
+    mono_b = is_gray_b or len(active_b) == 1
+    multi_color_a = (not is_gray_a) and len(active_a) >= 2
+    multi_color_b = (not is_gray_b) and len(active_b) >= 2
+
+    # 1. Monochrome / single-channel vs multi-channel color merge
+    if (mono_a and multi_color_b) or (mono_b and multi_color_a):
+        return True, "channel_subset_merge"
+
+    # 2. Strict 1-2 channel subset of the other crop's channels
+    if (1 <= len(active_a) <= 2 and active_a < active_b) or (
+        1 <= len(active_b) <= 2 and active_b < active_a
+    ):
+        return True, "channel_subset_merge"
+
+    # 3. Same-row dark-background fluorescence with RGB channel ratio / tint shift
+    if (
+        not allow_same_row_fluorescence
+        and box_a is not None
+        and box_b is not None
+        and fig_height is not None
+        and fig_height > 0
+        and abs(box_a[1] - box_b[1]) <= 0.05 * float(fig_height)
+    ):
+        def _rgb_ratio_vec(crop: np.ndarray) -> np.ndarray:
+            fg = np.max(crop, axis=2) > 25
+            if int(fg.sum()) >= 20:
+                means = crop[fg].mean(axis=0).astype(np.float64)
+            else:
+                means = crop.reshape(-1, 3).mean(axis=0).astype(np.float64)
+            total = float(means.sum())
+            return means / total if total > 1e-6 else np.zeros(3, dtype=np.float64)
+
+        vec_a = _rgb_ratio_vec(crop_a)
+        vec_b = _rgb_ratio_vec(crop_b)
+        if float(np.max(np.abs(vec_a - vec_b))) >= 0.08:
+            return True, "same_row_fluorescence"
+
+    return False, "ok"
+
+
 def _zncc_1d(u: np.ndarray, v: np.ndarray) -> float:
     u = u.astype(np.float64)
     v = v.astype(np.float64)
@@ -887,8 +1059,17 @@ def format_cell_header(entry: dict[str, Any]) -> tuple[str, str]:
     fig_b = short_fig_label(entry["fig_b"], max_len=18)
 
     line1 = f"Hit #{hit_id} | {paper_id} ({journal} {year}, {cites}c)"
-    mirror_tag = " [MIRROR]" if entry.get("mirror") else ""
-    line2 = f"inl={inl} zncc={zncc:.2f} | {fig_a} vs {fig_b}{mirror_tag}"
+    tags: list[str] = []
+    if not entry.get("same_figure", True):
+        tags.append("XFIG")
+    if entry.get("mirror") or float(entry.get("det", 1.0)) < 0.0:
+        tags.append("MIRROR")
+    if abs(float(entry.get("rotation", 0.0))) > 5.0:
+        tags.append(f"ROT{abs(float(entry.get('rotation', 0.0))):.0f}")
+    if entry.get("is_brightfield"):
+        tags.append("BF")
+    tag_str = f" [{','.join(tags)}]" if tags else ""
+    line2 = f"inl={inl} zncc={zncc:.2f} | {fig_a} vs {fig_b}{tag_str}"
     return line1, line2
 
 
@@ -964,6 +1145,8 @@ def process_candidate(
     crops_dir: Path,
     cache_dir: Path,
     min_zncc: float,
+    mode: str = "high_yield",
+    allow_same_row_fluorescence: bool = False,
 ) -> tuple[dict[str, Any] | None, str]:
     """Download figure(s), crop matched regions, run pixel & ZNCC checks, save crops."""
     pair = item["pair"]
@@ -1004,9 +1187,43 @@ def process_candidate(
     if not ok_a and not ok_b:
         return None, f"both_{reason_a}"
 
+    is_chan_fp, chan_reason = detect_channel_subset_merge(
+        crop_a,
+        crop_b,
+        same_figure=pair["same_figure"],
+        rotation=pair["rotation"],
+        det=pair["det"],
+        box_a=pair["box_a"],
+        box_b=pair["box_b"],
+        fig_height=img_a.shape[0] if pair["same_figure"] else None,
+        allow_same_row_fluorescence=allow_same_row_fluorescence,
+    )
+    if is_chan_fp:
+        return None, chan_reason
+
     aligned_zncc, overlap_frac = compute_aligned_zncc(crop_a, crop_b, pair["matrix"])
     if aligned_zncc < min_zncc:
         return None, "low_aligned_zncc"
+
+    med_a = float(np.median(cv2.cvtColor(crop_a, cv2.COLOR_BGR2GRAY)))
+    med_b = float(np.median(cv2.cvtColor(crop_b, cv2.COLOR_BGR2GRAY)))
+    median_brightness = round(0.5 * (med_a + med_b), 1)
+    is_brightfield = (med_a > 100.0) and (med_b > 100.0)
+    is_transformed = (
+        bool(pair["mirror"])
+        or (float(pair["det"]) < 0.0)
+        or (abs(float(pair["rotation"])) > 5.0)
+        or (overlap_frac < 0.85)
+    )
+    is_high_yield = (not pair["same_figure"]) or is_transformed or is_brightfield
+
+    priority_score = float(pair["priority"])
+    if mode == "high_yield":
+        if is_brightfield:
+            priority_score *= 2.0
+        elif not is_high_yield and median_brightness < 60.0:
+            priority_score *= 0.25
+    priority_score = round(priority_score, 4)
 
     crops_dir.mkdir(parents=True, exist_ok=True)
     crop_a_path = crops_dir / f"hit_{hit_id}_a.png"
@@ -1028,13 +1245,19 @@ def process_candidate(
         "box_b": list(pair["box_b"]),
         "same_figure": pair["same_figure"],
         "mirror": pair["mirror"],
+        "rotation": round(float(pair["rotation"]), 2),
+        "det": round(float(pair["det"]), 4),
+        "median_brightness": median_brightness,
+        "is_brightfield": is_brightfield,
+        "is_transformed": is_transformed,
+        "is_high_yield": is_high_yield,
         "channels": pair["channels"],
         "sift_inliers": pair["inliers"],
         "stored_zncc": round(pair["stored_zncc"], 4),
         "stored_null_zncc": round(pair["stored_null"], 4),
         "aligned_zncc": round(aligned_zncc, 4),
         "overlap_frac": round(overlap_frac, 4),
-        "priority_score": pair["priority"],
+        "priority_score": priority_score,
         "crop_a_path": str(crop_a_path),
         "crop_b_path": str(crop_b_path),
     }, "ok"
@@ -1066,6 +1289,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="prestigious",
         help="Journal slice to query (default: prestigious)",
     )
+    parser.add_argument(
+        "--mode",
+        choices=("high_yield", "all"),
+        default="high_yield",
+        help="Prioritization mode: high_yield (cross-fig/transformed/brightfield first) or all (default: high_yield)",
+    )
+    parser.add_argument(
+        "--include-methods",
+        action="store_true",
+        help="Include pure methods/protocol/bioinformatics venues in --journal prestigious",
+    )
+    parser.add_argument(
+        "--allow-same-row-fluorescence",
+        action="store_true",
+        help="Disable same-row dark-background fluorescence tint-shift filter",
+    )
     parser.add_argument("--min-inliers", type=int, default=25, help="Minimum SIFT inliers (default: 25)")
     parser.add_argument("--min-score", type=float, default=0.70, help="Minimum scanner_hits.score (default: 0.70)")
     parser.add_argument("--min-zncc", type=float, default=0.45, help="Minimum post-alignment ZNCC (default: 0.45)")
@@ -1082,7 +1321,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     t0 = time.monotonic()
-    max_fetch = args.max_fetch or max(args.limit * 6, 120)
+    mode = getattr(args, "mode", "high_yield")
+    include_methods = bool(getattr(args, "include_methods", False))
+    allow_same_row_fluorescence = bool(getattr(args, "allow_same_row_fluorescence", False))
+    max_fetch = args.max_fetch or (
+        max(args.limit * 12, 400) if mode == "high_yield" else max(args.limit * 6, 120)
+    )
 
     with connect() as conn:
         conn.read_only = True
@@ -1092,21 +1336,37 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
             min_inliers=args.min_inliers,
             min_score=args.min_score,
             max_fetch=max_fetch,
+            include_methods=include_methods,
+            mode=mode,
         )
 
     prefilter_rejected: Counter[str] = Counter()
     prefiltered: list[dict[str, Any]] = []
     for row in rows:
+        if args.journal == "prestigious" and not include_methods and is_methods_journal(row.get("journal")):
+            prefilter_rejected["methods_journal"] += 1
+            continue
         best_pair, reason = select_best_pair(
             row["evidence_json"],
             min_inliers=args.min_inliers,
             min_score=args.min_score,
             hit_score=float(row.get("score") or 0.0),
+            mode=mode,
         )
         if best_pair is None:
             prefilter_rejected[reason] += 1
             continue
         prefiltered.append({**row, "pair": best_pair})
+
+    if mode == "high_yield":
+        prefiltered.sort(
+            key=lambda r: (
+                not r["pair"]["same_figure"],
+                r["pair"]["is_transformed"],
+                r["pair"]["priority"] * math.log1p(max(0, int(r.get("citations") or 0)) + 10),
+            ),
+            reverse=True,
+        )
 
     stats: dict[str, Any] = {
         "db_queried": len(rows),
@@ -1125,14 +1385,22 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     crops_dir = out_dir / "crops"
 
     post_rejected: Counter[str] = Counter()
-    surviving: list[dict[str, Any]] = []
+    high_yield_surviving: list[dict[str, Any]] = []
+    other_surviving: list[dict[str, Any]] = []
     attempted = 0
 
     # Process in bounded waves to avoid downloading far more than --limit
     wave_size = max(args.workers * 2, 16)
     cursor = 0
-    while len(surviving) < args.limit and cursor < len(prefiltered):
-        need = args.limit - len(surviving)
+    while cursor < len(prefiltered):
+        primary_count = (
+            len(high_yield_surviving)
+            if mode == "high_yield"
+            else len(high_yield_surviving) + len(other_surviving)
+        )
+        if primary_count >= args.limit:
+            break
+        need = args.limit - primary_count
         batch_len = min(max(need + args.workers, wave_size), len(prefiltered) - cursor)
         batch = prefiltered[cursor : cursor + batch_len]
         cursor += batch_len
@@ -1145,6 +1413,8 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
                     crops_dir=crops_dir,
                     cache_dir=args.cache_dir,
                     min_zncc=args.min_zncc,
+                    mode=mode,
+                    allow_same_row_fluorescence=allow_same_row_fluorescence,
                 )
                 for item in batch
             ]
@@ -1155,11 +1425,33 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
                 if entry is None:
                     post_rejected[reason] += 1
                 else:
-                    surviving.append(entry)
-                    if len(surviving) >= args.limit:
+                    if entry.get("is_high_yield"):
+                        high_yield_surviving.append(entry)
+                    else:
+                        other_surviving.append(entry)
+                    cur_primary = (
+                        len(high_yield_surviving)
+                        if mode == "high_yield"
+                        else len(high_yield_surviving) + len(other_surviving)
+                    )
+                    if cur_primary >= args.limit:
                         break
 
-    surviving = surviving[: args.limit]
+    if mode == "high_yield":
+        high_yield_surviving.sort(
+            key=lambda e: (
+                not e["same_figure"],
+                e["is_transformed"],
+                e["is_brightfield"],
+                e["priority_score"],
+                e["citations"],
+            ),
+            reverse=True,
+        )
+        other_surviving.sort(key=lambda e: (e["priority_score"], e["citations"]), reverse=True)
+        surviving = (high_yield_surviving + other_surviving)[: args.limit]
+    else:
+        surviving = (high_yield_surviving + other_surviving)[: args.limit]
 
     sheets_meta: list[dict[str, Any]] = []
     for s_idx in range(0, len(surviving), args.pairs_per_sheet):
@@ -1195,6 +1487,10 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
             "postfilter_rejected": sum(post_rejected.values()),
             "postfilter_rejected_reasons": dict(post_rejected),
             "surviving_pairs": len(surviving),
+            "high_yield_pairs": sum(1 for e in surviving if e.get("is_high_yield")),
+            "cross_figure_pairs": sum(1 for e in surviving if not e.get("same_figure", True)),
+            "transformed_pairs": sum(1 for e in surviving if e.get("is_transformed")),
+            "brightfield_pairs": sum(1 for e in surviving if e.get("is_brightfield")),
             "sheets_written": len(sheets_meta),
             "elapsed_seconds": elapsed,
         }
@@ -1202,6 +1498,9 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
 
     params = {
         "journal": args.journal,
+        "mode": mode,
+        "include_methods": include_methods,
+        "allow_same_row_fluorescence": allow_same_row_fluorescence,
         "min_inliers": args.min_inliers,
         "min_score": args.min_score,
         "min_zncc": args.min_zncc,

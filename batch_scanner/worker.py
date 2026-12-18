@@ -51,6 +51,7 @@ V6_RULES = {
 V8_RULES = source_data_forensics_v8.V8_RULES
 V7_RULES = xml_forensics_v7.V7_RULES | source_data_forensics.V7_RULES
 V10_RULES = source_data_forensics_v10.V10_RULES
+V10_NEW_RULES = source_data_forensics_v10.V10_NEW_RULES
 FILTERS = {
     "all": "TRUE",
     "pmc_oa": "corpus_source='pmc_oa'",
@@ -96,6 +97,7 @@ def rescan_mode():
         "v8_rescan",
         "v9_rescan",
         "v10_rescan",
+        "v10b_rescan",
     )
 
 
@@ -121,6 +123,10 @@ def v9_rescan_mode():
 
 def v10_rescan_mode():
     return os.getenv("BATCH_SCAN_MODE") == "v10_rescan"
+
+
+def v10b_rescan_mode():
+    return os.getenv("BATCH_SCAN_MODE") == "v10b_rescan"
 
 
 def scanner_name(hit):
@@ -149,9 +155,12 @@ def claim_rescan(db, job, count):
         or v8_rescan_mode()
         or v9_rescan_mode()
         or v10_rescan_mode()
+        or v10b_rescan_mode()
     ):
         kind = (
-            "v10"
+            "v10b"
+            if v10b_rescan_mode()
+            else "v10"
             if v10_rescan_mode()
             else "v9"
             if v9_rescan_mode()
@@ -239,7 +248,7 @@ def finish(db, paper, hits, error):
         if rescan:
             if error:
                 return "failed", []
-            if paper.get("rescan_kind") in ("v6", "v7", "v8", "v9", "v10"):
+            if paper.get("rescan_kind") in ("v6", "v7", "v8", "v9", "v10", "v10b"):
                 kind = paper["rescan_kind"]
                 result = db.execute(
                     f"""UPDATE grade_s_candidates SET impact_signals =
@@ -398,6 +407,7 @@ def scan(root):
     v8_only = v8_rescan_mode()
     v9_only = v9_rescan_mode()
     v10_only = v10_rescan_mode()
+    v10b_only = v10b_rescan_mode()
     fast = fast_mode()
     files = sorted(
         f
@@ -405,7 +415,7 @@ def scan(root):
         if not fast
         or f.suffix.lower() in XML
         or (
-            (v5_only or v6_only or v7_only or v8_only or v9_only or v10_only)
+            (v5_only or v6_only or v7_only or v8_only or v9_only or v10_only or v10b_only)
             and f.suffix.lower() in BOOKS
         )
     )
@@ -424,7 +434,7 @@ def scan(root):
                 if min(image.shape[:2]) >= 12:
                     images[f.name] = image
     has_docs = any(f.suffix.lower() in XML | {".pdf"} for f in files)
-    if v6_only or v7_only or v8_only or v9_only or v10_only or not has_docs:
+    if v6_only or v7_only or v8_only or v9_only or v10_only or v10b_only or not has_docs:
         hits = []
     elif v5_only:
         hits = [
@@ -439,12 +449,12 @@ def scan(root):
         disclosed = source_data_forensics_v8.disclosed_books(
             books, (f for f in files if f.suffix.lower() in XML)
         )
-        if v10_only or not rescan:
+        if v10_only or v10b_only or not rescan:
             book_hits = source_data_forensics_v10.scan_paper(
                 books,
                 disclosed=disclosed,
                 xml=(f for f in files if f.suffix.lower() in XML),
-                only=v10_only,
+                only=v10_only or v10b_only,
             )
         elif v9_only:
             book_hits = source_data_forensics_v9.scan_paper(
@@ -461,10 +471,12 @@ def scan(root):
         elif v7_only or v6_only or v5_only:
             rules = V7_RULES if v7_only else V6_RULES if v6_only else V5_RULES
             hits.extend(h for h in book_hits if h["rule"] in rules)
+        elif v10b_only:
+            hits.extend(h for h in book_hits if h["rule"] in V10_NEW_RULES)
         else:
             hits.extend(book_hits)
     for f in files:
-        if v8_only or v9_only or v10_only:
+        if v8_only or v9_only or v10_only or v10b_only:
             continue
         if not v5_only and not v6_only and not v7_only and f.suffix.lower() in XML | {".pdf"}:
             hits.extend(clinical_diag_forensics.scan(f, segmentation_only=rescan))
@@ -519,7 +531,8 @@ def process(paper):
             and not v7_rescan_mode()
             and not v8_rescan_mode()
             and not v9_rescan_mode()
-            and not v10_rescan_mode(),
+            and not v10_rescan_mode()
+            and not v10b_rescan_mode(),
         )
         extensions = [f.suffix.lower() for f in root.iterdir()]
         assets = {

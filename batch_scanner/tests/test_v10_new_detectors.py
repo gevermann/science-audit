@@ -1,0 +1,450 @@
+"""Unit tests for the 3 new v10 high-precision detectors, worker wiring, and triage_prefilter."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+from openpyxl import Workbook
+
+from batch_scanner import worker
+from batch_scanner.detectors import source_data_forensics_v10 as v10
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+import triage_prefilter as tp  # noqa: E402
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def make_book(path: Path, sheets: dict[str, list[list]]) -> Path:
+    wb = Workbook()
+    wb.remove(wb.active)
+    for name, rows in sheets.items():
+        ws = wb.create_sheet(name)
+        for row in rows:
+            ws.append([None if v is None else v for v in row])
+    wb.save(path)
+    return path
+
+
+def scan_only(tmp_path: Path, sheets: dict[str, list[list]], name: str = "case.xlsx") -> list[dict]:
+    return v10.scan_paper([make_book(tmp_path / name, sheets)], only=True)
+
+
+def by_rule(hits: list[dict], rule: str) -> list[dict]:
+    return [h for h in hits if h["rule"] == rule]
+
+
+# ---------------------------------------------------------------------------
+# Detector 1: batch_v10/opposing_group_offset_formula (#9421 & #9417)
+# ---------------------------------------------------------------------------
+
+def test_opposing_group_offset_9421_same_column(tmp_path):
+    """#9421 pattern: Group 1 adds +4 mmHg and Group 2 subtracts -4 mmHg in SBP."""
+    rng = np.random.default_rng(9421)
+    rows = [["Group", "Raw_SBP", "Published_SBP"]]
+    for i in range(1, 21):
+        r = i + 1
+        rows.append(["Control", round(float(rng.normal(113.5, 5.5)), 2), f"=B{r}+4"])
+    for i in range(21, 41):
+        r = i + 1
+        rows.append(["HTN", round(float(rng.normal(126.5, 6.5)), 2), f"=B{r}-4"])
+
+    hits = by_rule(scan_only(tmp_path, {"H0M0": rows}), "opposing_group_offset_formula")
+    assert hits
+    hit = next(h for h in hits if h["mode"] == "opposing_signs")
+    assert hit["positive_offset"] == pytest.approx(4.0)
+    assert hit["negative_offset"] == pytest.approx(-4.0)
+    assert hit["n_positive"] == 20 and hit["n_negative"] == 20
+
+
+def test_opposing_group_offset_9421_partitioned_columns(tmp_path):
+    """#9421 exact layout: Col H = F+4 on rows 2-21, Col J = H-4 on rows 22-41."""
+    rng = np.random.default_rng(9422)
+    rows = [["Group", "F_raw", "G_pad", "H_col", "I_pad", "J_col"]]
+    for r in range(2, 22):
+        rows.append(["Control", round(float(rng.normal(113, 5)), 2), None, f"=B{r}+4", None, None])
+    for r in range(22, 42):
+        rows.append(["HTN", None, None, round(float(rng.normal(126, 6)), 2), None, f"=D{r}-4"])
+
+    hits = by_rule(scan_only(tmp_path, {"H0M0": rows}), "opposing_group_offset_formula")
+    assert any(h["mode"] == "opposing_signs" for h in hits)
+
+
+def test_opposing_group_offset_9417_competing_algorithms(tmp_path):
+    """#9417 pattern: proposed method subtracts varying deductions while competitors add +1 and +1.5."""
+    rng = np.random.default_rng(9417)
+    rows = [["Step", "Raw_Proposed", "Pub_Proposed", "Raw_IACO", "Pub_IACO", "Raw_APF", "Pub_APF"]]
+    for i in range(25):
+        r = i + 2
+        deduction = round(0.5 + 0.6 * i, 3)
+        rows.append([
+            f"p{i + 1}",
+            round(float(rng.uniform(10, 40)), 3),
+            f"=B{r}-{deduction}",
+            round(float(rng.uniform(10, 40)), 3),
+            f"=D{r}+1",
+            round(float(rng.uniform(10, 40)), 3),
+            f"=F{r}+1.5",
+        ])
+
+    hits = by_rule(scan_only(tmp_path, {"Bench": rows}), "opposing_group_offset_formula")
+    modes = {h["mode"] for h in hits}
+    assert "opposing_signs" in modes
+    assert "unequal_group_offsets" in modes
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["blank_cell_ref", "blank_header", "qpcr_ddct", "kelvin_datum", "stacked_ladder"],
+)
+def test_opposing_group_offset_negative_controls(tmp_path, case):
+    rng = np.random.default_rng(100)
+    vals1 = rng.uniform(20, 80, 20).round(4)
+    vals2 = rng.uniform(20, 80, 20).round(4)
+    if case == "blank_cell_ref":
+        rows = [["Blank", "RawA", "NetA", "RawB", "NetB"]]
+        for i in range(20):
+            r = i + 2
+            rows.append([0.045 if i == 0 else None, float(vals1[i]), f"=B{r}-$A$2", float(vals2[i]), f"=D{r}-$A$2"])
+    elif case == "blank_header":
+        rows = [["Raw", "Blank_corrected", "Raw2", "Background_corr"]]
+        for i in range(20):
+            r = i + 2
+            rows.append([float(vals1[i]), f"=A{r}-0.045", float(vals2[i]), f"=C{r}+0.012"])
+    elif case == "qpcr_ddct":
+        rows = [["dCt", "ddCt"]]
+        for i in range(10):
+            rows.append([float(vals1[i]), f"=A{i + 2}-12.9667"])
+        for i in range(10, 20):
+            rows.append([float(vals1[i]), f"=A{i + 2}-4.6892"])
+    elif case == "kelvin_datum":
+        rows = [["Temp_C", "Temp_K", "Angle", "Wrapped"]]
+        for i in range(20):
+            r = i + 2
+            rows.append([float(vals1[i]), f"=A{r}+273.15", float(vals2[i]), f"=C{r}-180"])
+    else:  # stacked_ladder
+        rows = [["S1", "P1", "S2", "P2", "S3", "P3"]]
+        for i in range(20):
+            r = i + 2
+            rows.append([
+                float(vals1[i]), f"=A{r}+100",
+                float(vals2[i]), f"=C{r}+200",
+                float(vals1[i] * 1.1), f"=E{r}+300",
+            ])
+
+    hits = by_rule(scan_only(tmp_path, {"S": rows}, f"{case}.xlsx"), "opposing_group_offset_formula")
+    assert not hits
+
+
+# ---------------------------------------------------------------------------
+# Detector 2: batch_v10/rank1_synthetic_replicates (#9391)
+# ---------------------------------------------------------------------------
+
+def test_rank1_synthetic_replicates_9391_scaled_with_negatives(tmp_path):
+    """#9391 exact pattern: row-3 per-sample scaling factors + [0.9m, 1.3m-10, 0.8m+10] + 3 outliers + negatives."""
+    rng = np.random.default_rng(9391)
+    n = 60
+    means = np.concatenate([np.array([3.5744, 5.1234, 7.4747]), rng.uniform(12.0, 250.0, n - 3)])
+    scales = np.array([3430.0, 3660.0, 3920.0])
+
+    rows = [["Metabolite", "Ctrl_1", "Ctrl_2", "Ctrl_3"]]
+    rows.append(["Scale", *scales.tolist()])
+    for i, m in enumerate(means):
+        if i >= n - 3:
+            # 3 symmetric-offset outlier rows (like 5/161 in #9391)
+            u = np.array([m, m - 2.5, m + 2.5])
+        else:
+            u = np.array([0.9 * m, 1.3 * m - 10.0, 0.8 * m + 10.0])
+        x = u * scales
+        rows.append([f"met_{i}", *[float(v) for v in x]])
+
+    hits = by_rule(scan_only(tmp_path, {"LCMS_Peak_Area": rows}), "rank1_synthetic_replicates")
+    assert len(hits) == 1
+    hit = hits[0]
+    assert hit["mode"] == "rank1_negative_physical"
+    assert hit["width"] == 3
+    assert hit["impossible_negative_count"] == 3
+    assert hit["max_rel_err"] < 1e-12
+    assert hit["scaling_row"] == pytest.approx([3430.0, 3660.0, 3920.0])
+    assert hit["unscaled_slopes"] == pytest.approx([0.9, 1.3, 0.8], abs=1e-5)
+    assert hit["unscaled_intercepts"] == pytest.approx([0.0, -10.0, 10.0], abs=1e-5)
+
+
+def test_rank1_synthetic_replicates_unscaled_positive(tmp_path):
+    """Direct unscaled rank-1 affine replicates without negatives."""
+    rng = np.random.default_rng(9392)
+    m = rng.uniform(50.0, 300.0, 25)
+    rows = [["Gene", "Rep1", "Rep2", "Rep3", "Rep4"]]
+    for i, mv in enumerate(m):
+        rows.append([
+            f"g{i}",
+            float(0.85 * mv + 2.0),
+            float(1.15 * mv - 1.5),
+            float(0.95 * mv + 0.5),
+            float(1.05 * mv - 1.0),
+        ])
+
+    hits = by_rule(scan_only(tmp_path, {"Assay": rows}), "rank1_synthetic_replicates")
+    assert len(hits) == 1
+    assert hits[0]["mode"] == "rank1_affine_replicates"
+    assert hits[0]["width"] == 4
+    assert hits[0]["max_rel_err"] < 1e-12
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["independent", "zscore_headers", "unit_power10", "integer_multiples", "constant_offset_only", "formula_cols"],
+)
+def test_rank1_synthetic_replicates_negative_controls(tmp_path, case):
+    rng = np.random.default_rng(200)
+    m = rng.uniform(20.0, 150.0, 25)
+    if case == "independent":
+        rows = [["Gene", "R1", "R2", "R3"]]
+        for i, mv in enumerate(m):
+            rows.append([f"g{i}", float(mv + rng.normal(0, 3)), float(mv + rng.normal(0, 3)), float(mv + rng.normal(0, 3))])
+    elif case == "zscore_headers":
+        rows = [["Gene", "Raw", "Z-score", "Normalized"]]
+        for i, mv in enumerate(m):
+            rows.append([f"g{i}", float(mv), float((mv - 80) / 30), float(mv / 100)])
+    elif case == "unit_power10":
+        rows = [["Sample", "A", "B", "C"]]
+        for i, mv in enumerate(m):
+            rows.append([f"s{i}", float(mv), float(mv * 10.0), float(mv * 1000.0)])
+    elif case == "integer_multiples":
+        rows = [["Sample", "A", "B", "C"]]
+        for i, mv in enumerate(m):
+            rows.append([f"s{i}", float(mv), float(mv * 2.0), float(mv * 3.0)])
+    elif case == "constant_offset_only":
+        rows = [["Sample", "R1", "R2", "R3"]]
+        for i, mv in enumerate(m):
+            rows.append([f"s{i}", float(mv), float(mv + 1.5), float(mv - 1.5)])
+    else:  # formula_cols
+        rows = [["Sample", "Base", "R1", "R2", "R3"]]
+        for i, mv in enumerate(m):
+            r = i + 2
+            rows.append([f"s{i}", float(mv), f"=B{r}*0.9", f"=B{r}*1.3-10", f"=B{r}*0.8+10"])
+
+    hits = by_rule(scan_only(tmp_path, {"Data": rows}, f"{case}.xlsx"), "rank1_synthetic_replicates")
+    assert not hits
+
+
+# ---------------------------------------------------------------------------
+# Detector 3: batch_v10/paired_curve_xshift_or_isotherm_grid (#9407 & #9408)
+# ---------------------------------------------------------------------------
+
+def test_paired_curve_xshift_9407_lsv(tmp_path):
+    """#9407 pattern: 100-point non-linear LSV curve shifted by -0.10 V and divided by 5.0."""
+    x1 = np.linspace(-0.90, -0.05, 100)
+    # Non-linear Butler-Volmer-like polarization curve
+    y1 = -8000.0 * np.exp(5.2 * (x1 + 0.90)) + 15.0 * np.sin(10 * x1)
+    x2 = x1 - 0.10
+    y2 = y1 / 5.0
+
+    rows = [["E_hero (V)", "j_hero (mA cm-2)", "E_ctrl (V)", "j_ctrl (mA cm-2)"]]
+    for a, b, c, d in zip(x1, y1, x2, y2):
+        rows.append([round(float(a), 6), round(float(b), 6), round(float(c), 6), round(float(d), 6)])
+
+    hits = by_rule(scan_only(tmp_path, {"Figure 5a": rows}), "paired_curve_xshift_or_isotherm_grid")
+    assert len(hits) == 1
+    hit = hits[0]
+    assert hit["mode"] == "paired_curve_xshift_yaffine"
+    assert hit["x_shift"] == pytest.approx(-0.10, abs=1e-6)
+    assert hit["y_scale"] == pytest.approx(0.20, abs=1e-5)
+    assert hit["y_offset"] == pytest.approx(0.0, abs=1e-3)
+    assert hit["max_y_rel_err"] < 1e-4
+
+
+def test_isotherm_grid_9408_constant_and_piecewise(tmp_path):
+    """#9408 pattern: identical non-uniform 6-sig-fig P/P0 grid with +26 constant & piecewise integer Y shifts."""
+    rng = np.random.default_rng(9408)
+    # Non-uniform measured equilibrium P/P0 points: 40 adsorption + 33 desorption
+    ads_steps = rng.lognormal(-4.0, 0.9, 40)
+    p_ads = np.cumsum(ads_steps)
+    p_ads = np.round(0.00101 + 0.98844 * (p_ads - p_ads[0]) / (p_ads[-1] - p_ads[0]), 6)
+    des_steps = rng.lognormal(-3.8, 0.8, 33)
+    p_des = np.cumsum(des_steps)
+    p_des = np.round(0.98512 - 0.85123 * (p_des - p_des[0]) / (p_des[-1] - p_des[0]), 6)
+    p_all = np.concatenate([p_ads, p_des])
+
+    y_base = np.round(120.0 * (p_all ** 0.35) + 45.0 * (p_all ** 4) + rng.uniform(0.1, 0.9, len(p_all)), 4)
+    # Panel 18a: exact +26 integer shift across 62/73 points
+    y_const = y_base.copy()
+    y_const[11:] = np.round(y_base[11:] + 26.0, 4)
+    # Panel 18d: piecewise-constant integer offsets {+69, +79, +84, +89, +109}
+    y_piece = y_base.copy()
+    y_piece[:25] = np.round(y_base[:25] + 69.0, 4)
+    y_piece[25:40] = np.round(y_base[25:40] + 79.0, 4)
+    y_piece[40:52] = np.round(y_base[40:52] + 84.0, 4)
+    y_piece[52:63] = np.round(y_base[52:63] + 89.0, 4)
+    y_piece[63:] = np.round(y_base[63:] + 109.0, 4)
+
+    sheets = {
+        "Supp Fig 6": [["P/P0", "N2 uptake (cm3 g-1)"]] + [[float(x), float(y)] for x, y in zip(p_all, y_base)],
+        "Supp Fig 18a": [["P/P0", "N2 uptake (cm3 g-1)"]] + [[float(x), float(y)] for x, y in zip(p_all, y_const)],
+        "Supp Fig 18d": [["P/P0", "N2 uptake (cm3 g-1)"]] + [[float(x), float(y)] for x, y in zip(p_all, y_piece)],
+    }
+    hits = by_rule(scan_only(tmp_path, sheets), "paired_curve_xshift_or_isotherm_grid")
+    iso_hits = [h for h in hits if h["mode"] == "isotherm_shared_nonuniform_x_integer_y_offset"]
+    assert len(iso_hits) >= 2
+    assert any(h["offsets"][0][0] == 26 for h in iso_hits)
+    assert any(len(h["offsets"]) >= 4 for h in iso_hits)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["uniform_x_independent_y", "uniform_x_integer_y", "ref_electrode_same_y", "straight_line", "unit_p10_y", "nonuniform_independent_y"],
+)
+def test_paired_curve_negative_controls(tmp_path, case):
+    rng = np.random.default_rng(300)
+    x1 = np.linspace(0.0, 10.0, 50)
+    y1 = np.round(10.0 * np.sin(x1) + 0.5 * x1**2 + 20.0, 4)
+    if case == "uniform_x_independent_y":
+        x2 = x1 + 0.5
+        y2 = np.round(15.0 * np.cos(x1) + rng.uniform(1, 5, 50), 4)
+    elif case == "uniform_x_integer_y":
+        x2 = x1.copy()
+        y2 = np.round(y1 + 26.0, 4)
+    elif case == "ref_electrode_same_y":
+        x2 = x1 + 0.197
+        y2 = y1.copy()
+    elif case == "straight_line":
+        y1 = np.round(2.5 * x1 + 1.0, 4)
+        x2 = x1 - 0.1
+        y2 = np.round(7.5 * x2 + 4.0, 4)
+    elif case == "unit_p10_y":
+        x2 = x1 + 273.15
+        y2 = y1 * 1000.0
+    else:  # nonuniform_independent_y
+        steps = rng.lognormal(-3.5, 0.8, 50)
+        x1 = np.round(np.cumsum(steps) / np.sum(steps), 6)
+        x2 = x1.copy()
+        y1 = np.round(50.0 * (x1**0.4) + rng.uniform(0, 1, 50), 4)
+        y2 = np.round(80.0 * (x1**0.6) + rng.uniform(0, 1, 50), 4)
+
+    rows = [["X1", "Y1", "X2", "Y2"]] + [[float(a), float(b), float(c), float(d)] for a, b, c, d in zip(x1, y1, x2, y2)]
+    hits = by_rule(scan_only(tmp_path, {"Curves": rows}, f"{case}.xlsx"), "paired_curve_xshift_or_isotherm_grid")
+    assert not hits
+
+
+# ---------------------------------------------------------------------------
+# Worker registration and v10b_rescan routing
+# ---------------------------------------------------------------------------
+
+def test_worker_registers_new_v10_rules(tmp_path, monkeypatch):
+    expected = {
+        "opposing_group_offset_formula",
+        "rank1_synthetic_replicates",
+        "paired_curve_xshift_or_isotherm_grid",
+    }
+    assert expected <= worker.V10_RULES
+    assert worker.V10_NEW_RULES == expected
+    for r in expected:
+        assert worker.scanner_name({"rule": r, "module": "source_data_v10"}) == f"batch_v10/{r}"
+
+    # Verify v10b_rescan mode runs only the 3 new v10 rules
+    rng = np.random.default_rng(77)
+    x1 = np.linspace(-0.9, -0.1, 40)
+    y1 = -5000.0 * np.exp(4.0 * (x1 + 0.9)) + 25.0 * np.sin(8.0 * x1)
+    rows = [["E1", "I1", "E2", "I2"]] + [
+        [float(a), float(b), float(a - 0.1), float(b / 5.0)] for a, b in zip(x1, y1)
+    ]
+    make_book(tmp_path / "lsv.xlsx", {"Fig": rows})
+    monkeypatch.setenv("BATCH_SCAN_MODE", "v10b_rescan")
+    assert worker.rescan_mode() and worker.v10b_rescan_mode()
+    hits = worker.scan(tmp_path)
+    assert hits
+    assert all(h["rule"] in worker.V10_NEW_RULES for h in hits)
+    assert any(h["rule"] == "paired_curve_xshift_or_isotherm_grid" for h in hits)
+
+
+# ---------------------------------------------------------------------------
+# triage_prefilter.py deterministic FP rules & zero-loss guarantees
+# ---------------------------------------------------------------------------
+
+def test_prefilter_offset_and_affine_rules():
+    # X-axis, qPCR ddCt, blank, z-score, Mascot proton m/z, temp K, n=4 p=1-|r|, exp(beta)
+    fp_cases = [
+        ("batch_v3/additive_offset", {"a": ["S", "A", "Potential (V)"], "b": ["S", "C", "Potential (V)"], "delta": 0.1}),
+        ("batch_v3/additive_offset", {"a": ["S", "A", "dCt"], "b": ["S", "B", "ddCt"], "delta": -2.9}),
+        ("batch_v3/additive_offset", {"a": ["S", "A", "OD450"], "b": ["S", "B", "OD450-BACKGROUND"], "delta": -0.05}),
+        ("batch_v3/additive_offset", {"a": ["S", "A", "Score"], "b": ["S", "B", "z_score"], "delta": -3.1}),
+        ("batch_v3/additive_offset", {"a": ["S", "A", "mob_fr"], "b": ["S", "B", "immob_fr"], "delta": 1.0}),
+        ("batch_v3/additive_offset", {"a": ["S", "A", "m/z"], "b": ["S", "B", "MH+"], "delta": 1.0073}),
+        ("batch_v3/additive_offset", {"a": ["S", "A", "Temp (C)"], "b": ["S", "B", "Temp (K)"], "delta": 273.15}),
+        ("batch_v3/additive_offset", {"a": ["S", "A", "Pearson r"], "b": ["S", "B", "p-value"], "n": 4, "delta": 1.0}),
+        ("batch_v3/additive_offset", {"a": ["S", "A", "beta"], "b": ["S", "B", "OR"], "delta": 1.001}),
+        ("batch_v5/affine_replicate_formula", {"column": ["S", "B", "Position-corrected"], "pattern": "=COL(-1)-1"}),
+        ("batch_v6/partial_column_affine", {"a": ["S", "A", "PropA"], "b": ["S", "B", "PropB"], "factor": -1.0, "delta": 100.0}),
+        ("batch_v6/partial_column_affine", {"a": ["S", "A", "k"], "b": ["S", "B", "rem"], "factor": -0.1, "delta": 1.0}),
+        ("batch_v6/partial_column_affine", {"a": ["S", "A", "OD570"], "b": ["S", "B", "Conc (mmol)"], "factor": 0.42, "delta": -0.03}),
+        ("batch_v6/partial_column_affine", {"a": ["S", "A", "q (kPa)"], "b": ["S", "B", "p' (kPa)"], "factor": 0.3333, "delta": 50.0}),
+        ("batch_v10/any_position_midpoint_and_sd_mean", {"mode": "any_position_midpoint", "a": ["S", "block", 1, 2, 20, "OR | lci95 | uci95"]}),
+        ("batch_v10/any_position_midpoint_and_sd_mean", {"mode": "any_position_midpoint", "a": ["S", "block", 1, 2, 20, "BaseMean | BaseMean A | BaseMean B"]}),
+        ("batch_v10/fractional_tail_null_scored", {"a": ["S", "column", 1, 2, 50, "Yield"], "b": ["S", "column", 2, 2, 50, "Yieldgap"]}),
+    ]
+    for sc, ev in fp_cases:
+        is_fp, reason, _ = tp.classify_hit_metadata(sc, ev)
+        assert is_fp and reason, f"Expected FP for {sc}: {ev}"
+
+    # Zero-loss true-positive preservation checks
+    tp_cases = [
+        # #9376 reversed qPCR: ΔCT = ΔΔCT + 2.05
+        ("batch_v5/affine_replicate_formula", {"column": ["Sheet1", "E", "ΔCT"], "pattern": "=COL(1)+2.05"}),
+        # #9390 Voltage vs HFR
+        ("batch_v6/partial_column_affine", {"a": ["S", "K", "Voltage/V"], "b": ["S", "L", "HFR/Ω cm2"], "factor": 0.25, "delta": -0.25}),
+        # stdev_includes_own_mean must never be dropped by midpoint header rules
+        ("batch_v10/any_position_midpoint_and_sd_mean", {"mode": "stdev_includes_own_mean", "a": ["S", "column", 5, 2, 10, "Mean SD"]}),
+        # Gene deletion symbol tat2Δ must NOT trigger derived Δ header rule
+        ("batch_v10/fractional_tail_null_scored", {"a": ["S", "column", 5, 2, 20, "SA-tat2Δ"], "b": ["S", "column", 2, 2, 20, "WE-dip5Δ"]}),
+        # Mixed grouped hit: 1 FP example + 1 real survivor -> whole hit MUST survive
+        (
+            "batch_v3/additive_offset",
+            {
+                "a": ["S", "A", "dCt"],
+                "b": ["S", "B", "ddCt"],
+                "delta": -3.1,
+                "other_examples": [{"a": ["Fig2", "C", "WT"], "b": ["Fig2", "D", "KO"], "delta": 2.5}],
+            },
+        ),
+    ]
+    for sc, ev in tp_cases:
+        is_fp, reason, _ = tp.classify_hit_metadata(sc, ev)
+        assert not is_fp, f"Unexpected FP ({reason}) for true positive {sc}: {ev}"
+
+
+def test_prefilter_value_inspect_helpers():
+    # Cyclic voltammetry triangle wave (|diff| = const)
+    cv_x = np.concatenate([np.linspace(-0.5, 0.5, 21), np.linspace(0.45, -0.5, 20)])
+    assert tp.is_monotonic_or_triangle_wave(cv_x)
+    assert not tp.is_monotonic_or_triangle_wave(np.random.default_rng(1).uniform(0, 10, 40))
+
+    # IEEE-754 float32 quantization tails
+    f32 = np.round(np.random.default_rng(2).uniform(1.0, 50.0, 30), 2).astype(np.float32).astype(np.float64)
+    assert tp.is_float32_quantization_tail(f32)
+    assert not tp.is_float32_quantization_tail(np.random.default_rng(3).uniform(1.0, 50.0, 30).round(6))
+
+    # Small-integer denominator rational grids (k/60, k/70)
+    rng = np.random.default_rng(4)
+    assert tp.is_small_denominator_rational_grid(rng.integers(1, 500, 30) / 70.0)
+    assert not tp.is_small_denominator_rational_grid(rng.uniform(1.0, 50.0, 30).round(6))
+
+    # Flat tiny-spread PSF tail tuple
+    psf = np.column_stack([1.89382183 + np.full(12, 1e-10), 1.89382183 + np.full(12, 2e-10), 1.89382183 + np.full(12, 3e-10)])
+    assert tp.is_flat_tiny_spread_block(psf)
+
+    # Pairwise distance matrix & bilinear upsampling grid
+    dist = np.abs(np.subtract.outer(np.arange(10, dtype=float), np.arange(10, dtype=float))) / 10.0
+    assert tp.is_pairwise_distance_or_bilinear_grid(dist, dist[:, :3]) == "midpoint:pairwise_distance_matrix_values"
+    coarse = np.linspace(1.0, 10.0, 20)
+    grid = np.column_stack([coarse, coarse + 1.5, coarse + 3.0])
+    assert tp.is_pairwise_distance_or_bilinear_grid(grid, grid) == "midpoint:bilinear_upsampling_grid"
+
+    # FDR .9999 ceiling
+    assert tp.is_fdr_ceiling_series(np.array([0.9999] * 8 + [0.12, 0.34]))
