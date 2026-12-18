@@ -142,6 +142,9 @@ export const averagesCatalog: Record<number, string> = {
   8658: 'PMC13155290',
   9406: 'PMC12143506',
   4805: 'PMC13740326',
+  9412: 'PMC11302897',
+  9413: 'PMC12157115',
+  9416: 'PMC12352782',
 }
 
 // Each example is from the finding's original source workbook. The entire
@@ -1949,6 +1952,68 @@ const midpoints: Record<number, Midpoint> = {
     note: 'Replicate 3 = mean of 1 and 2',
     groups: [['Eps15', 241, 241], ['VASP + LatA', 241, 241]],
     result: '241 of 241 points match in both series',
+  },
+  // PMC11302897, pone.0306263.s002.xlsx (sha256 855f9b71…), sheet Season2 (6,048 formula cells): for 11 traits
+  // (DA, DS, PLHT, EHT, CL, EASP, GY, SEC8, SEC10, SDR8, SDR10) season 1 is the typed plot mean M plus one constant
+  // (e.g. =I3+3) and season 2 is =(M*2)-S1, so (S1 + S2) / 2 = M in 2,772 of 2,772 plot pairs (252 plots each, both
+  // the formulas and the cached values). Season 1 is mean + c for seven traits and mean − c for EASP, SEC10, SDR8
+  // and SDR10. Example DA plot 1: I3 76, G3 = I3+3 = 79, G255 = (I3*2)-G3 = 73 (DA season 2 sits in rows 255-506).
+  9412: {
+    title: 'Days to anthesis · plot 1', source: 'S2 Table · Season2',
+    inputs: ['79', '73'], cells: ['G3', 'G255', 'I3'], value: '76',
+    note: 'G3 = I3 + 3 · G255 = 2 × I3 − G3',
+    groups: [],
+    partition: {
+      label: 'All 11 traits · 252 plots each',
+      total: 11,
+      segments: [
+        { label: 'Season 1 = mean + c', count: 7, color: teal },
+        { label: 'Season 1 = mean − c', count: 4, color: tealMid },
+      ],
+      slots: [0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1],
+    },
+    result: '2,772 of 2,772 plot pairs: mean ± one constant',
+  },
+  // PMC12157115, pone.0325692.s001.xlsx (sha256 6b5a089c…), sheet spectra, rows 7-1657 (4000 to 700 cm⁻¹, typed
+  // values, no formulas in the replicate columns): Rep 3 = (Rep 1 + Rep 2) / 2 in 1,651 of 1,651 rows for OU without
+  // pre-drying (W:Y). The other five Rep 1/2/3 blocks (B:D, G:I, AB:AD, AP:AR, AU:AW) give 0, 0, 2, 0, 0 of 1,651;
+  // the two in AB:AD (rows 402 and 595) have three identical values. Block order on the sheet: OS 300 s, OS 600 s,
+  // OU 300 s, OU 600 s, GB 300 s, GB 600 s. Example row 7: W7 0.0464727, X7 0.0369824, Y7 0.04172755.
+  9413: {
+    title: 'OptiBond · 4000 cm⁻¹', source: 'S1 Data · no pre-drying',
+    inputs: ['0.0464727', '0.0369824'], cells: ['W7', 'X7', 'Y7'], value: '0.04172755',
+    note: 'Rep 3 = mean of Rep 1 and Rep 2',
+    groups: [],
+    partition: {
+      label: 'Six conditions · 1,651 wavenumbers each',
+      total: 6,
+      segments: [{ label: 'OU no pre-drying', count: 1, color: teal }],
+      slots: [-1, -1, 0, -1, -1, -1],
+    },
+    result: '1,651 of 1,651 rows · other five sets: 0 to 2',
+  },
+  // PMC12352782, pone.0323980.s004.xlsx (sha256 e2a01a1f…), sheets Fig3 and Fig4 (0 formulas): Exp 1 = (Exp 2 + Exp 3)
+  // / 2 to 4.4e-16 in 12 of 12 rows of Fig3 (R4:R9 male, R13:R18 female) and 8 of 12 of Fig4 (female R13:R18 and male
+  // R7, R9; not R4, R5, R6, R8), 20 of 24; Exp 2 > Exp 1 > Exp 3 in 24 of 24. Example Fig3 R7 (male MHC/+, 45 d):
+  // C7 8.905, D7 10.405, E7 7.405 (±1.5).
+  9416: {
+    title: 'Aggregates · MHC/+ 45 d', source: 'S1 Data · Fig3 · row 7',
+    inputs: ['10.405', '7.405'], cells: ['D7', 'E7', 'C7'], value: '8.905',
+    note: 'Exp 1 = mean of Exp 2 and Exp 3 · ±1.5',
+    groups: [],
+    partition: {
+      label: 'All 24 triplets behind Fig. 3B and 4B',
+      total: 24,
+      segments: [
+        { label: 'Fig. 3B', count: 12, color: teal },
+        { label: 'Fig. 4B', count: 8, color: tealMid },
+      ],
+      slots: [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        -1, -1, -1, 1, -1, 1, 1, 1, 1, 1, 1, 1,
+      ],
+    },
+    result: '20 of 24 midpoints · 24 of 24 ordered 2 > 1 > 3',
   },
 }
 
