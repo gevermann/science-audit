@@ -24,6 +24,14 @@ export const averagesCatalog: Record<number, string> = {
   8875: 'PMC7979729',
   8517: 'PMC11785918',
   8521: 'PMC11926090',
+  4798: 'PMC10611727',
+  5444: 'PMC10834982',
+  5148: 'PMC12003737',
+  8732: 'PMID37872400',
+  5219: 'PMC11794888',
+  8511: 'PMC11696549',
+  5220: 'PMC9998874',
+  8516: 'PMC11882788',
 }
 
 // Each example is from the finding's original source workbook. The entire
@@ -146,6 +154,69 @@ const midpoints: Record<number, Midpoint> = {
     note: 'Rep 3 = AVERAGE(C98:D98)',
     groups: [['UnRNA', 5, 6], ['InRNA', 5, 6]],
     result: '10 of 12 are means · RPL18 is the exception',
+  },
+  // PMID37872400, MOESM6 Sheet1 N10:P10 (Fig. 2e, GZV 10 µM, nT-N/G1-cT).
+  // P = (N + O) / 2 to the printed 4 decimals. Rule: |mean - third| <= 10^-d for the
+  // third value's d printed decimals. MOESM6: Fig. 2e K9:M16 (6 of 8) and N9:P16 (8 of 8),
+  // Fig. 2l S30:U40 and V30:X40 (11 of 11 each). MOESM9 Fig. 5f G62:X68, six
+  // 7-row blocks (7, 7, 3, 4, 5 and 3). MOESM19 ED Fig. 9b H34:J41, K34:M41 and
+  // 9d H47:J54, K47:M54 (8 of 8 each).
+  8732: {
+    title: 'GZV 10 µM · Fig. 2e', source: 'MOESM6 · row 10',
+    inputs: ['231.3768', '217.8948'], cells: ['N10', 'O10', 'P10'], value: '224.6358',
+    note: 'Third replicate = mean of the first two',
+    groups: [['Fig. 2e', 14, 16], ['Fig. 2l', 22, 22], ['Fig. 5f', 29, 42], ['ED Fig. 9b, 9d', 32, 32]],
+    result: '97 of 112 rows: third = mean of two',
+  },
+  // PMC11794888, 41467_2025_56460_MOESM3_ESM.xlsx, sheet Figure 5, BI:BK (24 h) and
+  // BL:BN (480 h), rows 3–8 (heart, liver, spleen, lung, kidney, blood). Example BL6:BN6.
+  // BK = mean(BI, BJ) exactly in five rows; kidney BK7 = 2.8 vs 2.7955.
+  5219: {
+    title: 'Lung · 480 h', source: 'Fig. 5h · row 6',
+    inputs: ['0.11', '0.32'], cells: ['BL6', 'BM6', 'BN6'], value: '0.215',
+    note: 'Mouse 3 = mean of mice 1 and 2',
+    groups: [],
+    partition: {
+      label: 'All 12 treated sets (24 h, 480 h)',
+      total: 12,
+      segments: [
+        { label: 'Exact midpoint', count: 11, color: teal },
+        { label: 'Kidney, rounded', count: 1, color: tealLight },
+      ],
+      slots: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+    },
+    result: 'All 12 sets: mouse 3 = mean of 1 and 2',
+  },
+  // PMC11696549, 41467_2024_55445_MOESM6_ESM.xlsx. Fig. 4a B:R rows 3–1003 (300–1300 nm):
+  // C = (B + D) / 2 and E = (D + F) / 2 to four places at all 1,001 wavelengths, example
+  // row 740 (1037 nm); the other 13 interior columns match at 19–295 wavelengths.
+  // Supplementary Fig. 32 CJ (ESi5-S-28MIN) = (CI + CK) / 2 at all 1,001 wavelengths
+  // and 0 of the other 15 of 16 interior spectra do.
+  8511: {
+    title: '2% MeOH · ESi5-S', source: 'Fig. 4a · 1037 nm',
+    inputs: ['0.4392', '0.4373'], cells: ['B740', 'D740', 'C740'], value: '0.4383',
+    note: 'Mean 0.43825 rounded to 4 places',
+    groups: [['Fig. 4a', 2, 15], ['Supp. Fig. 32', 1, 16]],
+    result: '3 spectra match at all 1,001 wavelengths',
+  },
+  // PMC9998874, 41467_2023_37013_MOESM8_ESM.xlsx, sheet Fig 6, rows 4–9 and 13–18:
+  // E = mean(C, D) and H = mean(F, G), 24 triples. Example F8:H8 (LP-1, FOS).
+  5220: {
+    title: 'FOS · LP-1 · HP1γ', source: 'Fig. 6f · row 8',
+    inputs: ['6.767234', '4.407445'], cells: ['F8', 'G8', 'H8'], value: '5.58734',
+    note: 'Mean 5.5873395 · stored 5.58734',
+    groups: [],
+    partition: {
+      label: 'All 24 Fig. 6f–g groups',
+      total: 24,
+      segments: [
+        { label: 'Exact', count: 9, color: teal },
+        { label: 'Rounded', count: 14, color: tealMid },
+        { label: '3.8×10⁻⁶ off', count: 1, color: tealLight },
+      ],
+      slots: [1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 2, 0, 1],
+    },
+    result: '24 of 24 third entries are two-entry means',
   },
   // PMC6368552, Figure 2 C1520:F1525 and five adjacent blocks.
   3853: {
@@ -276,7 +347,7 @@ function PartitionBar({ partition, scan }: { partition: Partition; scan: number 
   const checkedCount = Math.floor(scan * total)
   const matchedSoFar = ordered.slice(0, checkedCount).filter(seg => seg >= 0).length
   const barWidth = 324
-  const gap = total <= 10 ? 4 : 2.5
+  const gap = total <= 10 ? 4 : total <= 40 ? 2.5 : 0.6
   const cellWidth = (barWidth - gap * (total - 1)) / total
   const legendOffsets = segments.reduce<number[]>((acc, _, i) => {
     if (i === 0) return [0]
@@ -363,8 +434,11 @@ type Imputed = {
   title: string
   source: string
   measured: [cell: string, value: number][]
-  copies: [string, string]
+  copies: string[]
   groups: Midpoint['groups']
+  partition?: Partition
+  // Decimal places for the printed mean.
+  digits?: number
   result: string
 }
 
@@ -379,12 +453,44 @@ const imputed: Record<number, Imputed> = {
     groups: [['Fig. 3a · nirK', 9, 9], ['Fig. 3b · nirS', 9, 9], ['Fig. 3c · nosZ', 7, 9], ['Fig. S6a–c', 6, 27]],
     result: '55 cells equal their row mean · 31 of 54 rows',
   },
+  // PMC10611727, 41467_2023_42663_MOESM3_ESM.xlsx, sheet Supplementary Data 9. Treated
+  // replicates H:L (S. microadriaticum) and T:X (B. minutum), rows 5–68: replicate 5
+  // equals the mean of 1–4 within 1e-9 in 61 of 64 and 64 of 64 rows (exceptions rows
+  // 17, 40, 52). Untreated B:F and N:R: 0 of 128. Example row 18, L18.
+  4798: {
+    title: 'Glucose · S. microadriaticum', source: 'Supp. Data 9',
+    measured: [['H18', 4.619073691], ['I18', 4.184552074], ['J18', 3.951381221], ['K18', 4.269555343]],
+    copies: ['L18'],
+    digits: 6,
+    groups: [['S. microadr.', 61, 64], ['B. minutum', 64, 64], ['Untreated', 0, 128]],
+    result: 'Treated 5th values: 125 of 128 are means',
+  },
+  // PMC11882788, 41467_2025_57574_MOESM4_ESM.xlsx, sheet Fig.2b rows 3–120, C:G. In 59
+  // NCD rows (odd) C = mean(D:G); in 59 WD rows (even) G = mean(C:F), to 5e-15 relative.
+  // Example row 59, Mφ10 NCD.
+  8516: {
+    title: 'Mφ10 · NCD', source: 'Fig. 2b · row 59',
+    measured: [['D59', 0.0952394745608064], ['E59', 0.114314097021652], ['F59', 0.106421333996395], ['G59', 0.086352181445897]],
+    copies: ['C59'],
+    digits: 6,
+    groups: [],
+    partition: {
+      label: 'All 118 rows in Fig. 2b',
+      total: 118,
+      segments: [
+        { label: 'NCD · replicate I', count: 59, color: teal },
+        { label: 'WD · replicate V', count: 59, color: tealMid },
+      ],
+      slots: Array.from({ length: 118 }, (_, i) => i % 2),
+    },
+    result: '118 of 118 rows: one of five is the mean',
+  },
 }
 
-const grouped = (n: number) => n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+const grouped = (n: number, digits = 2) => n.toFixed(digits).replace(/\B(?=(\d{3})+(?!\d))(?<!\.\d*)/g, ',')
 
 function ImputedScene({ item, progress }: { item: Imputed; progress: number }) {
-  const { title, source, measured, copies, groups, result } = item
+  const { title, source, measured, copies, groups, partition, result } = item
   const travel = ease(progress, 0.06, 0.23)
   const reveal = ease(progress, 0.27, 0.1)
   const scan = ease(progress, 0.36, 0.54)
@@ -401,7 +507,7 @@ function ImputedScene({ item, progress }: { item: Imputed; progress: number }) {
       <path d="M40 88H320" stroke="#b8afa4" />
       <g textAnchor="middle">
         <text x="180" y="52" fill={teal} fontWeight="600">Mean of {measured.map(([cell]) => cell).join(', ')}</text>
-        <text x="180" y="73" fontSize="15" fontWeight="600" fill={teal} fontFamily={mono}>{reveal ? grouped(mean) : '?'}</text>
+        <text x="180" y="73" fontSize="15" fontWeight="600" fill={teal} fontFamily={mono}>{reveal ? grouped(mean, item.digits) : '?'}</text>
         {measured.map(([cell, value]) => {
           const x = at(value)
           const point = x + (center - x) * travel
@@ -415,8 +521,10 @@ function ImputedScene({ item, progress }: { item: Imputed; progress: number }) {
         })}
         <circle cx={center} cy="88" r={5 * reveal} fill={teal} />
         <circle cx={center} cy="88" r={9 * reveal} fill="none" stroke={teal} strokeWidth="1.5" />
-        <text x="180" y="108" fontSize="13" fill={muted}>{copies.join(' and ')} equal the mean of the other {measured.length}</text>
-        <Groups groups={groups} scan={scan} count={0} />
+        <text x="180" y="108" fontSize="13" fill={muted}>{copies.join(' and ')} {copies.length > 1 ? 'equal' : 'equals'} the mean of the other {measured.length}</text>
+        {partition
+          ? <PartitionBar partition={partition} scan={scan} />
+          : <Groups groups={groups} scan={scan} count={0} />}
       </g>
       <text x="18" y="224" fill={teal} fontSize="14" fontWeight="600">
         {scan === 1 ? result : 'How often does this repeat?'}
@@ -488,6 +596,33 @@ type Comparison = {
 }
 
 const comparisons: Record<number, Comparison> = {
+  // PMC10834982, 41467_2024_45084_MOESM4_ESM.xlsx, sheet Fig. 5. WT PBS SD 5i D46:D58 =
+  // 5k D69:D81 and NcDase-/- PBS SD 5i F46:F58 = 5k J69:J81 (13 of 13 each) while only
+  // 3 of 13 means in each pair agree. Rows shown: 1.3, 18.6, 58 and 104 min.
+  5444: {
+    title: 'Fig. 5i vs 5k · WT PBS, mean ± SD',
+    headers: ['5i · TAMs', 'SD', '5k · BMDMs'],
+    rows: [
+      ['36 ± 3.3', 'identical', '46 ± 3.3'],
+      ['38 ± 4.4', 'identical', '41.9 ± 4.4'],
+      ['60 ± 5', 'identical', '69.4 ± 5'],
+      ['13 ± 4.7', 'identical', '11 ± 4.7'],
+    ],
+    result: 'SDs match at 13 of 13 times in both groups',
+  },
+  // PMC12003737, 41467_2025_57238_MOESM4_ESM.xlsx, sheet Figure 1, R878H/+ into Igf1+/+,
+  // C12:J17. G = mean(C:F) = mean(H:J) at every visit, to 3.4e-8. Rows 12, 14, 16, 17.
+  5148: {
+    title: 'Fig. 1B · R878H/+, weeks 8, 16, 24, 28',
+    headers: ['Mean C:F', 'G', 'Mean H:J'],
+    rows: [
+      ['52.7384272', '52.7384272', '52.7384272'],
+      ['59.2510683', '59.2510683', '59.2510683'],
+      ['62.6366238', '62.6366238', '62.6366238'],
+      ['62.7144016', '62.7144016', '62.7144016'],
+    ],
+    result: 'G equals both means at all 6 visits',
+  },
   // PMC7611962, Remote Fig 2 Extended Data 4, F3:G13. Display rounded to 2 places.
   1347: {
     title: 'Fig. 2G · Cell counts, rounded',
@@ -638,8 +773,10 @@ export function Averages({ id, progress }: { id: number; progress: number }) {
     : copied
       ? [
           copied.title, copied.source,
-          `${copied.copies.join(' and ')} equal the mean of ${copied.measured.map(([cell]) => cell).join(', ')}, ${grouped(copied.measured.reduce((sum, [, value]) => sum + value, 0) / copied.measured.length)}`,
-          ...copied.groups.map(([name, matching, n]) => `${name} ${matching} of ${n}`),
+          `${copied.copies.join(' and ')} ${copied.copies.length > 1 ? 'equal' : 'equals'} the mean of ${copied.measured.map(([cell]) => cell).join(', ')}, ${grouped(copied.measured.reduce((sum, [, value]) => sum + value, 0) / copied.measured.length, copied.digits)}`,
+          ...(copied.partition
+            ? [`${copied.partition.label}: ${copied.partition.segments.map(s => `${s.label} ${s.count}`).join(', ')} of ${copied.partition.total}`]
+            : copied.groups.map(([name, matching, n]) => `${name} ${matching} of ${n}`)),
           copied.result,
         ].join('. ') + '.'
     : comparison

@@ -31,6 +31,14 @@ export const streamsCatalog: Record<number, string> = {
   6554: 'PMC9560159',
   6551: 'PMC13592816',
   6550: 'PMC13438844',
+  5170: 'PMC12012142',
+  4622: 'PMC12343786',
+  6549: 'PMC13416042',
+  4665: 'PMC13500680',
+  6606: 'PMC13796931',
+  4263: 'PMC12462500',
+  5160: 'PMC11002016',
+  6931: 'PMC13526535',
 }
 
 const orange = '#cb3916'
@@ -41,21 +49,35 @@ const clamp = (t: number) => Math.max(0, Math.min(1, t))
 
 type Samples = readonly [number, number, number, number]
 
+// Each draw is scaled as offset + scale × draw, then rounded.
+type Affine = { offset: number; scale: number; decimals: number }
+
+// A nonlinear, row-wise or fitted rule, written exactly as audited.
+type Custom = {
+  // Text before and after the draw, per cell.
+  label: (i: number) => readonly [string, string]
+  apply: (draw: number, i: number) => number
+  format: (value: number) => string
+  // Largest gap that still counts as a match, shown as ≈. Exact matches show =.
+  tolerance?: number
+  headline?: string
+  note: string
+}
+
 type Example = {
   generator: string
   source: string
   column: string
+  // Labels for cells that do not run down one column.
+  cells?: readonly string[]
   firstRow: number
-  offset: number
-  scale: number
-  decimals: number
   draws: Samples
   published: Samples
   // Matched and examined entries per block, in the audit output's order.
   blocks: [number, number][]
   result: string
   scope: string
-}
+} & (Affine | Custom)
 
 const numpyNormal42: Samples = [0.4967141530112327, -0.13826430117118466, 0.6476885381006925, 1.5230298564080254]
 const rGauss123: Samples = [-0.5604756465522126, -0.23017748948328, 1.5587083141491243, 0.070508391424576]
@@ -64,6 +86,53 @@ const uniform5489: Samples = [0.8147236863931789, 0.9057919370756192, 0.12698681
 function matchedBlocks(sizes: number[]): Example['blocks'] {
   return sizes.map(size => [size, size])
 }
+
+// Standard normal CDF from its Maclaurin series, exact to double precision here.
+function normalCdf(x: number) {
+  let term = x
+  let sum = x
+  for (let n = 1; Math.abs(term) > 1e-18 * Math.abs(sum) && n < 400; n++) {
+    term *= x * x / (2 * n + 1)
+    sum += term
+  }
+  return 0.5 + sum * Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI)
+}
+
+function normalQuantile(p: number) {
+  let low = -9
+  let high = 9
+  for (let i = 0; i < 100; i++) {
+    const mid = (low + high) / 2
+    if (normalCdf(mid) < p) low = mid
+    else high = mid
+  }
+  return (low + high) / 2
+}
+
+// Inverse CDF of a normal distribution cut off below and above.
+function truncatedNormal(mean: number, sd: number, lower: number, upper: number) {
+  const a = normalCdf((lower - mean) / sd)
+  const b = normalCdf((upper - mean) / sd)
+  return (u: number) => mean + sd * normalQuantile(a + u * (b - a))
+}
+
+// Fig. 7B B3:D3 and B4:D4, seed 42 draws 1–6. Each row's three draws are
+// centred and divided by their sample SD before the row's mean and SD apply.
+const standardizedRows = [
+  { draws: [0.4967141530112327, -0.13826430117118466, 0.6476885381006925], mean: 190, sd: 6.89 },
+  { draws: [1.5230298564080254, -0.23415337472333597, -0.23413695694918055], mean: 228, sd: 9.2 },
+]
+const standardize = (draw: number, i: number) => {
+  const row = standardizedRows[i < 3 ? 0 : 1]
+  const centre = row.draws.reduce((sum, d) => sum + d, 0) / 3
+  const spread = Math.sqrt(row.draws.reduce((sum, d) => sum + (d - centre) ** 2, 0) / 2)
+  return row.mean + row.sd * (draw - centre) / spread
+}
+
+const lognormal = { mu: -0.72755797149, sigma: 1.10539865697, floor: 0.20443 }
+const receptorDensity = truncatedNormal(335.190001, 155.480021, 60.618790, 993.464429)
+// Fig. 5e B3:B6 minus draws 3481–3484 are whole numbers of half-seconds.
+const halfSeconds = [1, 2, 1, 1]
 
 // Four consecutive readings per example, independently checked against the
 // source files. Each recipe applies to this block only. Totals cover the
@@ -516,6 +585,129 @@ const examples: Partial<Record<number, Example>> = {
     result: 'All 20 microcube values match',
     scope: 'Six decimals · neighbouring rows keep full precision',
   },
+  // PMC12012142 41467_2025_58926_MOESM11_ESM.xlsx, Fig7B B3:D3 and B4
+  // (cholesterol, mean 190 and 228), NumPy RandomState(42) standard normal
+  // draws, restarted for each of 20 blocks. Rows with SD 0 use no draws.
+  5170: {
+    generator: 'NumPy · seed 42', source: 'Fig. 7B · cholesterol (mg/L)', column: 'B',
+    cells: ['B3', 'C3', 'D3', 'B4'], firstRow: 3,
+    label: i => [i < 3 ? '190 + 6.89×z(' : '228 + 9.2×z(', ')'],
+    apply: standardize, format: value => value.toFixed(2),
+    note: 'z centres each row of three draws and divides by its SD',
+    draws: numpyNormal42,
+    published: [192.67, 182.18, 195.16, 238.62],
+    // Triplets per block, in workbook order, three readings each.
+    blocks: matchedBlocks([8, 8, 11, 11, 7, 11, 11, 11, 12, 9, 12, 11, 10, 7, 8, 6, 3, 11, 12, 4].map(n => n * 3)),
+    result: '549 of 549 readings match in 20 blocks',
+    scope: 'Best of 499 other seeds matches 84 of 549',
+  },
+  // PMC12343786 41467_2025_62433_MOESM4_ESM.xlsx, figure 8 H3:H6 (non-AKI
+  // RSDR 2^-ΔCT), NumPy RandomState(42) standard normal draws 1–4.
+  // H3:H86 uses draws 1–84 at ten significant digits. I3:I71 (AKI) uses
+  // 85–153 as 2^(0.111 + 2.5×draw) at six decimals below 10, except rows 70 and 71.
+  4622: {
+    generator: 'NumPy · seed 42', source: 'Fig. 8 · RSDR, non-AKI', column: 'H', firstRow: 3,
+    label: () => ['2^(2.47+2.8×', ')'],
+    apply: draw => 2 ** (2.47 + 2.8 * draw), format: value => value.toPrecision(10),
+    note: 'AKI group: 2^(0.111 + 2.5×draw) · draws 85–153',
+    draws: numpyNormal42,
+    published: [14.52835674, 4.236462083, 19.47468255, 106.4833163],
+    blocks: [[84, 84], [67, 69]],
+    result: '151 of 153 urine RNA values match',
+    scope: 'The last two AKI values differ from the sequence',
+  },
+  // PMC13416042 41467_2026_74474_MOESM4_ESM.xlsx, Figure4_a_KM_DFS_PD-L1_Immune_I
+  // B2:B5, NumPy RandomState(634) uniform draws 1–4. The first draw gives 65.1,
+  // capped at 60. Immune_E B2:B738 repeats this with seed 1231. NumPy's
+  // exponential(30) is −30·ln(1 − draw).
+  6549: {
+    generator: 'NumPy · seed 634', source: 'Fig. 4a · disease-free survival', column: 'B', firstRow: 2,
+    label: () => ['min(60,−30·ln(1−', '))'],
+    apply: draw => Math.min(60, -30 * Math.log(1 - draw)), format: value => value.toFixed(8),
+    note: 'Exponential times with mean 30, capped at 60',
+    draws: [0.8858218866138711, 0.3270100823227211, 0.3064749132277008, 0.26379237945463896],
+    published: [60, 11.8807479183798, 10.9790359719769, 9.1872932070529],
+    blocks: matchedBlocks([163, 737]),
+    result: 'All 900 survival times match',
+    scope: 'Internal cohort seed 634 · external seed 1231',
+  },
+  // PMC13500680 41467_2026_75631_MOESM8_ESM.xlsx, Fig. 5c Fx (B2:B7),
+  // NumPy RandomState(42).normal(size=(6, 44001)) draws 1–6 of row 0. Each
+  // value is the second difference of three consecutive readings or draws.
+  // Fx, Fy and Fz agree within 0.0002 N, twice the printed precision, in
+  // 42,699, 42,957 and 42,160 of 43,999 steps. Torque is clipped and
+  // correlates at 0.981–0.983. No other seed from 0 to 999 exceeds 0.027.
+  4665: {
+    generator: 'NumPy · seed 42', source: 'Fig. 5c · Fx (N)', column: 'B',
+    cells: ['B2:B4', 'B3:B5', 'B4:B6', 'B5:B7'], firstRow: 2,
+    label: () => ['0.000955×', ''],
+    apply: draw => 0.000955 * draw, format: value => value.toFixed(5), tolerance: 0.0002,
+    headline: 'Second differences of three readings and three draws',
+    note: 'Fitted slope 0.000955 · published to four decimals',
+    draws: [1.4209312934542944, 0.08938847903545577, -2.632524549438694, 1.7571996489055168],
+    published: [0.0013, 0.0002, -0.0026, 0.0017],
+    blocks: [[42699, 43999], [42957, 43999], [42160, 43999]],
+    result: '127,816 of 131,997 force steps agree',
+    scope: 'Torque follows the same stream · clipped · r = 0.98',
+  },
+  // PMC13796931 41467_2026_78861_MOESM4_ESM.xlsx, figure 6C A7:A10
+  // (0 FUS), NumPy RandomState(101) standard normal draws 4–7. Fitted
+  // lognormal with a floor: A10 is clamped to 0.20443 (122 of 500 are).
+  6606: {
+    generator: 'NumPy · seed 101', source: 'Fig. 6C · dwell time, 0 FUS', column: 'A', firstRow: 7,
+    label: () => ['max(0.20443,e^(μ+σ×', '))'],
+    apply: draw => Math.max(lognormal.floor, Math.exp(lognormal.mu + lognormal.sigma * draw)),
+    format: value => value.toFixed(5), tolerance: 0.00001,
+    headline: 'Lognormal with a floor of 0.20443',
+    note: 'μ −0.72755797149 · σ 1.10539865697 · fitted to column A',
+    draws: [0.5038257538223936, 0.6511179479432686, -0.31931804459303326, -0.8480769834036315],
+    published: [0.84314, 0.99222, 0.33941, 0.20443],
+    blocks: [[465, 500]],
+    result: '465 of 500 dwell times within 0.00001',
+    scope: 'All 500 within 0.00029 · other doses use seeds 102–105',
+  },
+  // PMC12462500 41467_2025_63988_MOESM4_ESM.xlsx, supplementary Figure 9B
+  // A4:A7 (MRAP2 1+4), NumPy RandomState(42) uniform draws 1–4, then B4:B138
+  // (mock) with draws 86–220 and mean 130.248001, SD 163.940175, 12.9997–998.586173.
+  4263: {
+    generator: 'NumPy · seed 42', source: 'Fig. S9B · receptor density', column: 'A', firstRow: 4,
+    label: () => ['truncnorm(', ')'],
+    apply: receptorDensity, format: value => value.toFixed(4),
+    headline: 'Truncated normal, limits 60.61879 and 993.464429',
+    note: 'Mean 335.190001 · SD 155.480021 · fitted to the column',
+    draws: [0.3745401188473625, 0.9507143064099162, 0.7319939418114051, 0.5986584841970366],
+    published: [295.2931, 594.9525, 436.3502, 380.3167],
+    blocks: matchedBlocks([85, 135]),
+    result: 'All 220 values match to seven digits',
+    scope: 'Mock group uses draws 86–220 · another fit',
+  },
+  // PMC11002016 41467_2024_47345_MOESM3_ESM.xlsx, Fig. 5e B3:B6 (rearing
+  // duration), MT19937 seed 5489 uniform draws 3481–3484. Each value is a
+  // whole number of half-seconds plus the draw. Supplementary Fig. 4b B3:B122 and
+  // C3:C122 use draws 1–120. C44 is the one exception.
+  5160: {
+    generator: 'MT19937 · seed 5489', source: 'Fig. 5e · rearing duration (s)', column: 'B', firstRow: 3,
+    label: i => [halfSeconds[i] + ' + ', ''],
+    apply: (draw, i) => halfSeconds[i] + draw, format: value => value.toFixed(9),
+    note: 'Whole half-seconds from the sheet plus one draw',
+    draws: [0.2137775747620313, 0.6456586620613562, 0.3806422912846269, 0.10371284018688853],
+    published: [1.21377757476203, 2.64565866206136, 1.38064229128463, 1.10371284018689],
+    blocks: [[108, 108], [107, 108], [120, 120]],
+    result: '335 of 336 timing entries match',
+    scope: 'Fig. 5e draws 3,481–3,600 · latencies draws 1–120',
+  },
+  // PMC13526535 Supp. Table 2_RV.xlsx, sheet a.Key TF of each cluster C2:C5
+  // (correlation), NumPy RandomState(42) uniform draws 1–4. D2:D92 (p-values)
+  // equals 0.05 × draws 92–182. All 182 cells agree within 6 × 10⁻¹⁶.
+  6931: {
+    generator: 'NumPy · seed 42', source: 'Table S2a · correlation', column: 'C', firstRow: 2,
+    offset: 0.61019, scale: 0.37869, decimals: 9,
+    draws: [0.3745401188473625, 0.9507143064099162, 0.7319939418114051, 0.5986584841970366],
+    published: [0.752024597606308, 0.970216000694371, 0.887388785824561, 0.836895981380576],
+    blocks: matchedBlocks([91, 91]),
+    result: 'All 91 correlations and p-values match',
+    scope: 'p-values are 0.05 × draws 92–182 · within 10⁻¹⁵',
+  },
 }
 
 function Coverage({ blocks, progress }: { blocks: Example['blocks']; progress: number }) {
@@ -545,23 +737,35 @@ function Coverage({ blocks, progress }: { blocks: Example['blocks']; progress: n
   )
 }
 
+// Fit a note to the 324-unit card width.
+const fitted = (text: string, size: number) => Math.min(size, 316 / (0.56 * text.length))
+
 function Replay({ example, progress }: { example: Example; progress: number }) {
-  const { generator, source, column, firstRow, offset, scale, decimals, draws, published, result, scope } = example
+  const { generator, source, column, cells, firstRow, draws, published, result, scope } = example
   const clock = (progress - 0.04) / 0.135
   const current = Math.floor(clock)
   const draw = draws[current]
-  const recipe = (offset ? offset + ' + ' : '') + scale + '×'
-  const calculate = (value: number) => (offset + scale * value).toFixed(decimals)
+  const rule = 'apply' in example ? example : undefined
+  const affine = 'apply' in example ? undefined : example
+  const format = rule ? rule.format : (value: number) => value.toFixed(affine!.decimals)
+  const calculate = (i: number) => format(rule ? rule.apply(draws[i], i) : affine!.offset + affine!.scale * draws[i])
+  const drawText = draw === undefined ? 'draw' : String(draw).slice(0, 7) + '…'
+  const [before, after] = rule ? rule.label(Math.max(0, Math.min(current, 3)))
+    : [(affine!.offset ? affine!.offset + ' + ' : '') + affine!.scale + '×', '']
+  // Keep the recipe clear of the result, which is right-aligned at x = 318.
+  const widest = Math.max(...draws.map((_, i) => calculate(i).length))
+  const fit = Math.round(294 / 0.6 / (before.length + 8 + after.length + 2 + widest) * 2) / 2
+  const size = Math.min(before.length > 19 ? 12 : 14, fit)
   return (
     <g>
       <text x="18" y="24" fontWeight="700">{generator}</text>
       <text x="342" y="24" textAnchor="end" fill={muted}>{source}</text>
-      <g fontFamily={mono} fontSize={recipe.length > 19 ? 12 : undefined}>
+      <g fontFamily={mono} fontSize={size < 14 ? size : undefined}>
         <text x="18" y="49">
-          {recipe}<tspan fill={orange}>{draw === undefined ? 'draw' : String(draw).slice(0, 7) + '…'}</tspan>
+          {before}<tspan fill={orange}>{drawText}</tspan>{after}
         </text>
         <text x="318" y="49" textAnchor="end" fill={orange} fontWeight="600">
-          {draw === undefined ? '→ round' : '→ ' + calculate(draw)}
+          {draw === undefined ? '→ round' : '→ ' + calculate(current)}
         </text>
       </g>
       <path d="M18 61H342" stroke="#d4cdbc" />
@@ -575,12 +779,15 @@ function Replay({ example, progress }: { example: Example; progress: number }) {
         const travel = clamp((clock - i - 0.13) / 0.49)
         const reveal = clamp((clock - i - 0.46) / 0.25)
         const checked = clamp((clock - i - 0.7) / 0.18)
-        const calculated = calculate(draws[i])
-        const shown = value.toFixed(decimals)
-        const matches = shown === calculated
+        const calculated = calculate(i)
+        const shown = format(value)
+        const exact = shown === calculated
+        const close = rule?.tolerance !== undefined &&
+          Math.abs(value - rule.apply(draws[i], i)) <= rule.tolerance + 1e-12
+        const matches = exact || close
         return (
           <g key={i} fontFamily={mono}>
-            <text x="18" y={y} fill={muted}>{column}{firstRow + i}</text>
+            <text x="18" y={y} fill={muted}>{cells ? cells[i] : column + (firstRow + i)}</text>
             <text x="110" y={y} textAnchor="middle">{shown}</text>
             {travel > 0 && travel < 1 && (
               <path d={`M311 45H327Q337 45 337 55V${y - 14}q0 10-10 10H289`}
@@ -591,18 +798,21 @@ function Replay({ example, progress }: { example: Example; progress: number }) {
             <g fill={matches ? teal : orange} fontWeight="600">
               <text x={232 + 16 * (1 - reveal)} y={y} textAnchor="middle" opacity={reveal}>{calculated}</text>
               <text x="171" y={y + 1} fontSize="18" textAnchor="middle" opacity={checked}>
-                {matches ? '=' : '≠'}
+                {exact ? '=' : close ? '≈' : '≠'}
               </text>
             </g>
           </g>
         )
       })}
       <Coverage blocks={example.blocks} progress={progress} />
-      {progress <= 0.57 && <text x="18" y="207" fontWeight="600">Four consecutive readings</text>}
+      {progress <= 0.57 && (rule?.headline
+        ? <text x="18" y="207" fontSize={fitted(rule.headline, 14)} fontWeight="600">{rule.headline}</text>
+        : <text x="18" y="207" fontWeight="600">Four consecutive readings</text>)}
       {progress >= 0.89 && <text x="18" y="207" fontWeight="700" fill={teal}>{result}</text>}
-      <text x="18" y="227" fontSize="13" fill={muted}>
-        {progress >= 0.57 ? scope : 'Scale each draw and round to the precision shown'}
-      </text>
+      {(() => {
+        const text = progress >= 0.57 ? scope : rule ? rule.note : 'Scale each draw and round to the precision shown'
+        return <text x="18" y="227" fontSize={rule ? fitted(text, 13) : 13} fill={muted}>{text}</text>
+      })()}
     </g>
   )
 }

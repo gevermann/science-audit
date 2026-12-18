@@ -12,8 +12,16 @@ export const offsetsCatalog: Record<number, string> = {
   4745: 'PMC12402260',
   4746: 'PMC12218581',
   4750: 'PMC13077005',
+  4773: 'PMC12475247',
+  4791: 'PMC10576099',
+  4792: 'PMC9170717',
+  4803: 'PMC9170717',
   4980: 'PMC9652403',
+  4998: 'PMC11724979',
+  5001: 'PMC11790884',
+  5009: 'PMC10954637',
   5017: 'PMID34140678',
+  5155: 'PMC11392818',
   8813: 'PMID29593330',
   9290: 'PMID36813966',
   9349: 'PMID33664496',
@@ -259,6 +267,74 @@ const examples: Record<number, OffsetExample | ChannelControls> = {
       [-69.5395, -6.5395, -6.5395],
     ],
   },
+  // #4773 PMC12475247, 41467_2025_63318_MOESM5_ESM.xlsx, “Figure 1b”.
+  // 30 s C3:C200 vs 240 s G3:G200 (100.44–290.39 cm⁻¹): 195 of 198 rows differ
+  // by integers (185 identical, 10 shifted by −2, −1 or +2). Rows 127, 135, 139,
+  // 181 shown. Near 525 cm⁻¹, E429:E469, F430:F470 and G429:G469 share 41 exact values.
+  4773: {
+    title: 'Raman signal · a.u.', source: 'Fig. 1b · 100–290 cm⁻¹',
+    colA: '30 s', colB: '240 s', shiftUnit: 'a.u.',
+    rows: [
+      ['−4.54641', '−4.54641', '0', '.54641'],
+      ['−14.45816', '−16.45816', '−2', '.45816'],
+      ['−17.54662', '−15.54662', '+2', '.54662'],
+      ['−16.54415', '−17.54415', '−1', '.54415'],
+    ],
+    matched: 195, total: 198,
+    result: 'points share all 5 decimals',
+    scope: '185 exact · 41-pt match near 525 cm⁻¹ (120–240 s).',
+  },
+  // #4791 PMC10576099, 41467_2023_42341_MOESM7_ESM.zip (432141_2_supp_8119989_s1443x.xlsx).
+  // “Figure 7A” Cyto. C12:C19, C32:C41, C52:C61 vs “Figure 7D,E” D8:D15, D50:D59,
+  // D64:D73: 28 paired rows in three stretches (8, 10, 10) differ by exact integers
+  // (plus 2 more in PS, C20:C21 vs D6:D7). OS rows 52–54 and 61 vs 64–66 and 73 shown.
+  4791: {
+    title: 'YAP cytoplasm · a.u.', source: 'Figs. 7A, 7D · OS',
+    colA: '7A · OS', colB: '7D · siYWHAE', shiftUnit: 'a.u.',
+    rows: [
+      ['751.142702', '611.142702', '−140', '.142702'],
+      ['600.677', '600.677', '0', '.677'],
+      ['530.211295', '550.211295', '+20', '.211295'],
+      ['716.951384', '516.951384', '−200', '.951384'],
+    ],
+    matched: 28, total: 28,
+    result: 'paired rows share decimals',
+    scope: '3 stretches (8, 10, 10) · Nuclear & total linked.',
+  },
+  // #4792 PMC9170717, 41467_2022_30868_MOESM3_ESM.xlsx, “Figure 2e” vs “Figure 3h”.
+  // High-fat diet controls B4:AD10 (even cols, 15 weeks × 7 rats): 98 of 105 pairs
+  // differ by integers within 1e−10 (44 identical), vs 2/105 treated; high-salt 2f/3i
+  // matches 77/91. Week 10 (V4:V7) shown rounded to six decimals.
+  4792: {
+    title: 'HFD pressure · mmHg', source: 'Figs. 2e, 3h · Week 10',
+    colA: 'Sham (2e)', colB: 'Saline (3h)', shiftUnit: 'mmHg',
+    rows: [
+      ['159.111111', '147.111111', '−12', '.111111'],
+      ['136.923077', '116.923077', '−20', '.923077'],
+      ['120.153846', '156.153846', '+36', '.153846'],
+      ['165.166667', '140.166667', '−25', '.166667'],
+    ],
+    matched: 98, total: 105,
+    result: 'control pairs share decimals',
+    scope: '44 exact · Treated 2/105 · High-salt 2f/3i 77/91.',
+  },
+  // #4803 PMC9170717, 41467_2022_30868_MOESM3_ESM.xlsx, “Figure 2c” vs “Figure 3g”.
+  // SHR controls B4:AF9 (even cols, 16 weeks × 6 rats): 61 of 88 non-integer pairs
+  // differ by integers within 1e−8 (17 identical, 44 shifted −33 to +15 mmHg), vs
+  // 0/84 treated. Week 2 (F4, F5, F7, F9) shown rounded to six decimals.
+  4803: {
+    title: 'SHR pressure · mmHg', source: 'Figs. 2c, 3g · Week 2',
+    colA: 'Sham (2c)', colB: 'Saline (3g)', shiftUnit: 'mmHg',
+    rows: [
+      ['162.714286', '155.714286', '−7', '.714286'],
+      ['178.916667', '173.916667', '−5', '.916667'],
+      ['154.461538', '159.461538', '+5', '.461538'],
+      ['161.055556', '160.055556', '−1', '.055556'],
+    ],
+    matched: 61, total: 88,
+    result: 'control pairs share decimals',
+    scope: '17 exact, 44 shifted · 0/84 treated pairs match.',
+  },
   // #4980 PMC9652403, 41467_2022_34462_MOESM4_ESM.xlsx, “Figure 5a” D:F vs
   // “Figure 5b” C:E across ARNGs, NGs, Free and RNGs (72/108 pairs within
   // 1e-9 of integers, including 4 equal readings). RNGs E59:E62 vs D60:D63 shown.
@@ -274,6 +350,57 @@ const examples: Record<number, OffsetExample | ChannelControls> = {
     matched: 72, total: 108,
     result: 'pairs share decimal endings',
     scope: 'RNGs 29/30, NGs 18/30, ARNGs 15/30, Free 10/18.',
+  },
+  // #4998 PMC11724979, 41467_2025_55815_MOESM4_ESM.xlsx, “Fig. 3c” (unlabelled
+  // device tables matching Figs. 3d–g). Fill factor N1:N20 vs O1:O20 differs by
+  // exact integers in 17 of 20 rows (4 ties, 13 shifts −4 to −1). Rows 1, 2, 7, 8
+  // shown. Jsc cols F and G also shift E by +0.02 (15/20) and +0.01 (14/20).
+  4998: {
+    title: 'Fill factor · %', source: 'Fig. 3d–g · Sheet Fig. 3c',
+    colA: 'Column N', colB: 'Column O', shiftUnit: 'percentage points',
+    rows: [
+      ['82.91539', '81.91539', '−1', '.91539'],
+      ['83.28801', '80.28801', '−3', '.28801'],
+      ['82.49626', '78.49626', '−4', '.49626'],
+      ['81.19735', '81.19735', '0', '.19735'],
+    ],
+    matched: 17, total: 20,
+    result: 'devices share decimals',
+    scope: '4 ties · Jsc cols F, G shift +0.02 and +0.01.',
+  },
+  // #5001 PMC11790884, 41467_2025_56498_MOESM7_ESM.xlsx, “Fig.9”.
+  // Non-responder tumor PD-L1 RNA K6:K31 vs stool DHA C46:C71: 19 of 26 pairs share
+  // all stored decimals (12 identical, 7 shifted −5 to +10; K6/C46 misses +8 by 4e−6).
+  // K7, K10, K17, K25 vs C47, C50, C57, C65 shown. 61/61 stains equal 4× RNA within 5e−6.
+  5001: {
+    title: 'PD-L1 RNA vs DHA', source: 'Figs. 9b, 9f · Non-resp',
+    colA: 'Tumor RNA', colB: 'Stool DHA', shiftUnit: 'units',
+    rows: [
+      ['13.51863', '13.51863', '0', '.51863'],
+      ['13.59448', '21.59448', '+8', '.59448'],
+      ['5.613784', '3.613784', '−2', '.613784'],
+      ['6.82759', '16.82759', '+10', '.82759'],
+    ],
+    matched: 19, total: 26,
+    result: 'pairs share decimal endings',
+    scope: '12 exact, 7 shifted · 61/61 stains are 4× RNA.',
+  },
+  // #5009 PMC10954637, 41467_2024_46883_MOESM3_ESM.xlsx, “Fig.6a”.
+  // Specific capacity B3:B64 (PVFH-PVCA) vs D3:D64 (CLE): all 62 early cycles differ
+  // by exact integers (+12 in 35 cycles including 1–29, +10 in 3, +9 in 15, +8 in 7,
+  // +7 in 2); 0 of 338 cycles match after cycle 62. Cycles 1, 25 (peak), 30, 41 shown.
+  5009: {
+    title: 'Capacity · mAh/g', source: 'Fig. 6a · Cycles 1–62',
+    colA: 'Polymer', colB: 'Liquid', shiftUnit: 'mAh/g',
+    rows: [
+      ['163.85179', '175.85179', '+12', '.85179'],
+      ['223.09572', '235.09572', '+12', '.09572'],
+      ['221.99802', '230.99802', '+9', '.99802'],
+      ['220.14129', '228.14129', '+8', '.14129'],
+    ],
+    matched: 62, total: 62,
+    result: 'early cycles share decimals',
+    scope: 'Shifts +7 to +12 in cycles 1–62 · 0/338 after.',
   },
   // #5017 PMID34140678, 41590_2021_939_MOESM9_ESM.xlsx, “f”.
   // D3:D83 equals D84:D164 in order (81 RGS1 values); E84:E164 minus E3:E83
@@ -291,6 +418,24 @@ const examples: Record<number, OffsetExample | ChannelControls> = {
     matched: 81, total: 81,
     result: 'pairs share both decimal digits',
     scope: 'Paired RGS1 repeats in order · Shifts −12 to +6.',
+  },
+  // #5155 PMC11392818, 41556_2024_1473_MOESM11_ESM.xlsx, “Sheet29” and “Sheet37”.
+  // 5-FU survival: sh-cGAS-2 Y22:Y27 (Fig. 4f) vs sh-Src AI4:AI9 (Fig. 4h) differ by
+  // −1, −2, −3, −30, −30, −30 points across all 6 nonzero doses, agreeing across all
+  // 11–13 stored decimals; Y22:Y27 repeats in Sheet37 R13:R18 (ED Fig. 9g). First 4
+  // doses shown rounded to eight decimals.
+  5155: {
+    title: '5-FU survival · %', source: 'Figs. 4f, 4h · Rep. 1',
+    colA: 'sh-cGAS-2', colB: 'sh-Src', shiftUnit: 'percentage points',
+    rows: [
+      ['99.81704838', '98.81704838', '−1', '.81704838'],
+      ['94.21212644', '92.21212644', '−2', '.21212644'],
+      ['90.34098669', '87.34098669', '−3', '.34098669'],
+      ['81.77293129', '51.77293129', '−30', '.77293129'],
+    ],
+    matched: 6, total: 6,
+    result: 'doses share decimal endings',
+    scope: '11+ decimals match · Repeats in Ext. Data Fig. 9g.',
   },
   // #8813 PMID29593330, 41556_2018_65_MOESM6_ESM.xlsx, “Figs3” (Fig. S3l).
   // SLC+Ctrl means E64:E71 vs SLC+D4476 K64:K71 (and SLC+CQ W64:W71) share all

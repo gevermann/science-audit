@@ -5,6 +5,8 @@ import {
 import { frontpageACurveChecks, frontpageARecordings, frontpageAScaled } from './SeriesDataFrontpageA'
 import { frontpageBCurveChecks } from './SeriesDataFrontpageB'
 import { frontpageCCurveChecks, frontpageCScaled } from './SeriesDataFrontpageC'
+import { critW2ACurveChecks, critW2ARecordings, critW2AScaled } from './SeriesDataCritW2A'
+import { critW2BCurveChecks, critW2BRecordings, critW2BSeries } from './SeriesDataCritW2B'
 
 export const seriesCatalog: Record<number, string> = {
   3724: 'PMC11297324',
@@ -58,6 +60,22 @@ export const seriesCatalog: Record<number, string> = {
   9296: 'DOI_10.1038_s41560-022-01176-6',
   7595: 'DOI_10.1038_s41560-023-01403-8',
   4807: 'DOI_10.1038_s41929-021-00606-0',
+  8832: 'DOI_10.1038_s41893-024-01401-y',
+  5573: 'PMC8113560',
+  8829: 'PMC8828817',
+  5030: 'PMC12297561',
+  4928: 'PMC8921237',
+  4978: 'PMC8192783',
+  8389: 'DOI_10.1038_s41929-025-01301-0',
+  4988: 'PMC8219694',
+  7596: 'PMID33177714',
+  5348: 'PMC7509831',
+  4785: 'PMC6996924',
+  7553: 'PMC11364784',
+  4637: 'PMC5746208',
+  4647: 'PMC7550609',
+  4619: 'PMC12431851',
+  8589: 'PMC11319355',
 }
 
 const teal = '#007267'
@@ -713,13 +731,13 @@ export function Series({ id, progress }: { id: number; progress: number }) {
   if (id === 4748) return <Durability progress={progress} />
   if (id === 4641) return <Coherence progress={progress} />
   if (id === 4573) return <Resistance progress={progress} />
-  const check = curveChecks[id] ?? frontpageACurveChecks[id] ?? frontpageBCurveChecks[id] ?? frontpageCCurveChecks[id]
+  const check = curveChecks[id] ?? frontpageACurveChecks[id] ?? frontpageBCurveChecks[id] ?? frontpageCCurveChecks[id] ?? critW2ACurveChecks[id] ?? critW2BCurveChecks[id]
   if (check) return <CurveComparison data={check} progress={progress} />
-  const comparison = scaled[id] ?? frontpageAScaled[id] ?? frontpageCScaled[id]
+  const comparison = scaled[id] ?? frontpageAScaled[id] ?? frontpageCScaled[id] ?? critW2AScaled[id]
   if (comparison) return <Scaled data={comparison} progress={progress} />
-  const paired = recordings[id] ?? frontpageARecordings[id]
+  const paired = recordings[id] ?? frontpageARecordings[id] ?? critW2ARecordings[id] ?? critW2BRecordings[id]
   if (paired) return <Recordings data={paired} progress={progress} />
-  const data = series[id]
+  const data = series[id] ?? critW2BSeries[id]
   if (!data) return null
   const { title, result } = data
   const question = data.shift ? `${data.b} + ${data.shiftLabel} · compare each reading` : 'Align the two recordings'
