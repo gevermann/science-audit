@@ -1,6 +1,17 @@
 import { useRef, useState } from 'react'
 import { ZoomIn, X, Minus, Plus, Expand } from 'lucide-react'
 
+export interface ImageCompareAlign {
+  a_w: number
+  a_h: number
+  b_w: number
+  b_h: number
+  /** 2x3 SVG affine matrix mapping panel B native pixels -> panel A native pixels: [a, b, c, d, tx, ty] */
+  matrix: [number, number, number, number, number, number]
+  /** Human-readable alignment disclosure, e.g. "Aligned for overlay · scale 0.91× · shift (−38, +4 px)" */
+  note?: string
+}
+
 export interface ImageCompareData {
   panel_a_url: string
   panel_a_label: string
@@ -10,6 +21,8 @@ export interface ImageCompareData {
   panel_b_note?: string
   metric?: string
   caption?: string
+  align?: ImageCompareAlign
+  overlay_aligned?: boolean
 }
 
 function ZoomableCrop({
@@ -74,8 +87,13 @@ function ZoomableCrop({
 }
 
 export function ImageComparator({ data }: { data: ImageCompareData }) {
+  const canOverlay = Boolean(data.align) || data.overlay_aligned !== false
   const [mode, setMode] = useState<'side' | 'overlay'>('side')
   const [opacity, setOpacity] = useState(50)
+  const [useAlign, setUseAlign] = useState(true)
+
+  const activeMode = canOverlay ? mode : 'side'
+  const align = data.align
 
   return (
     <div className="ic-box">
@@ -84,26 +102,28 @@ export function ImageComparator({ data }: { data: ImageCompareData }) {
           <button
             type="button"
             role="tab"
-            aria-selected={mode === 'side'}
-            className={mode === 'side' ? 'active' : ''}
+            aria-selected={activeMode === 'side'}
+            className={activeMode === 'side' ? 'active' : ''}
             onClick={() => setMode('side')}
           >
             Side-by-side
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'overlay'}
-            className={mode === 'overlay' ? 'active' : ''}
-            onClick={() => setMode('overlay')}
-          >
-            Fade overlay
-          </button>
+          {canOverlay && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMode === 'overlay'}
+              className={activeMode === 'overlay' ? 'active' : ''}
+              onClick={() => setMode('overlay')}
+            >
+              Fade overlay
+            </button>
+          )}
         </div>
         {data.metric && <div className="ic-metric">{data.metric}</div>}
       </div>
 
-      {mode === 'side' ? (
+      {activeMode === 'side' ? (
         <div className="ic-grid">
           <ZoomableCrop
             src={data.panel_a_url}
@@ -120,16 +140,49 @@ export function ImageComparator({ data }: { data: ImageCompareData }) {
         </div>
       ) : (
         <div className="ic-overlay-stage">
-          <div className="ic-overlay-frame">
-            <img src={data.panel_a_url} alt={data.panel_a_label} />
-            <img
-              src={data.panel_b_url}
-              alt={data.panel_b_label}
-              style={{ opacity: opacity / 100 }}
-            />
-          </div>
+          {align ? (
+            <div
+              className="ic-overlay-frame ic-overlay-frame-svg"
+              style={{ aspectRatio: `${align.a_w} / ${align.a_h}` }}
+            >
+              <svg
+                viewBox={`0 0 ${align.a_w} ${align.a_h}`}
+                className="ic-overlay-svg"
+                role="img"
+                aria-label={`${data.panel_a_label} overlaid with ${data.panel_b_label}`}
+              >
+                <image
+                  href={data.panel_a_url}
+                  x={0}
+                  y={0}
+                  width={align.a_w}
+                  height={align.a_h}
+                  preserveAspectRatio="none"
+                />
+                <image
+                  href={data.panel_b_url}
+                  x={0}
+                  y={0}
+                  width={useAlign ? align.b_w : align.a_w}
+                  height={useAlign ? align.b_h : align.a_h}
+                  preserveAspectRatio={useAlign ? 'none' : 'xMidYMid meet'}
+                  transform={useAlign ? `matrix(${align.matrix.join(' ')})` : undefined}
+                  opacity={opacity / 100}
+                />
+              </svg>
+            </div>
+          ) : (
+            <div className="ic-overlay-frame">
+              <img src={data.panel_a_url} alt={data.panel_a_label} />
+              <img
+                src={data.panel_b_url}
+                alt={data.panel_b_label}
+                style={{ opacity: opacity / 100 }}
+              />
+            </div>
+          )}
           <label className="ic-slider-row">
-            <span>{data.panel_a_label.split('—')[0].trim()}</span>
+            <span>{data.panel_a_label.split(/[—·]/)[0].trim()}</span>
             <input
               type="range"
               min={0}
@@ -137,8 +190,20 @@ export function ImageComparator({ data }: { data: ImageCompareData }) {
               value={opacity}
               onChange={(e) => setOpacity(Number(e.target.value))}
             />
-            <span>{data.panel_b_label.split('—')[0].trim()}</span>
+            <span>{data.panel_b_label.split(/[—·]/)[0].trim()}</span>
           </label>
+          {align && (
+            <div className="ic-align-bar">
+              <span>{useAlign ? (align.note ?? 'Aligned for overlay (original unaltered crops)') : 'Showing original unaligned framing'}</span>
+              <button
+                type="button"
+                className="ic-align-toggle"
+                onClick={() => setUseAlign((v) => !v)}
+              >
+                {useAlign ? 'Show raw framing' : 'Align overlap'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

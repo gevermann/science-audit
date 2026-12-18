@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Compute verified SIFT affine alignment matrices for reader_brief.image_compare.
+
+Enables pixel-locked SVG Fade Overlay in ImageComparator.tsx without ever altering
+the stored primary-source PNG crops. When a pair cannot be geometrically aligned
+with high confidence (or already fails identity ZNCC), marks overlay_aligned=false
+so readers never see an unaligned blur.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import math
+import os
+import sys
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from scripts.audit_db import connect
+
+
+CACHE_DIR = Path("/tmp/image_align_cache")
+
+
+def download_image(url: str) -> np.ndarray | None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(url.encode("utf-8")).hexdigest()[:24] + ".png"
+    path = CACHE_DIR / key
+    if not path.exists():
+        req = urllib.request.Request(url, headers={"User-Agent": "science-audit-align/1.0"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = resp.read()
+        path.write_bytes(data)
+    img = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    return img
+
+
+def compute_overlap_zncc(img_a: np.ndarray, img_b: np.ndarray, M: np.ndarray) -> tuple[float, float]:
+    """Warp img_b into img_a frame via 2x3 matrix M and compute best ZNCC + overlap fraction."""
+    ah, aw = img_a.shape[:2]
+    bh, bw = img_b.shape[:2]
+    warped = cv2.warpAffine(img_b, M, (aw, ah), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
+    mask = cv2.warpAffine(np.full((bh, bw), 255, dtype=np.uint8), M, (aw, ah), flags=cv2.INTER_NEAREST) > 127
+    # Erode 2px to avoid border interpolation artifacts
+    if mask.sum() < 200:
+        return 0.0, 0.0
+    kernel = np.ones((5, 5), np.uint8)
+    mask = cv2.erode(mask.astype(np.uint8), kernel, iterations=1) > 0
+    area = int(mask.sum())
+    overlap_frac = area / float(aw * ah)
+    if area < 200 or overlap_frac < 0.08:
+        return 0.0, overlap_frac
+
+    def zncc_1d(u: np.ndarray, v: np.ndarray) -> float:
+        u = u.astype(np.float64)
+        v = v.astype(np.float64)
+        u -= u.mean()
+        v -= v.mean()
+        denom = math.sqrt(float((u * u).sum() * (v * v).sum()))
+        if denom < 1e-9:
+            return 0.0
+        return float((u * v).sum() / denom)
+
+    best = zncc_1d(cv2.cvtColor(img_a, cv2.COLOR_BGR2GRAY)[mask], cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY)[mask])
+    # Also check individual channels (fluorescence / recolored stains)
+    for c in range(3):
+        z = zncc_1d(img_a[:, :, c][mask], warped[:, :, c][mask])
+        if z > best:
+            best = z
+    # Also check gradient magnitude correlation (invariant to stain/color shift!)
+    ga = cv2.Sobel(cv2.cvtColor(img_a, cv2.COLOR_BGR2GRAY), cv2.CV_32F, 1, 0, ksize=3) ** 2 + \
+         cv2.Sobel(cv2.cvtColor(img_a, cv2.COLOR_BGR2GRAY), cv2.CV_32F, 0, 1, ksize=3) ** 2
+    gb = cv2.Sobel(cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY), cv2.CV_32F, 1, 0, ksize=3) ** 2 + \
+         cv2.Sobel(cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY), cv2.CV_32F, 0, 1, ksize=3) ** 2
+    gz = zncc_1d(np.sqrt(ga[mask]), np.sqrt(gb[mask]))
+    return max(best, gz), overlap_frac
+
+
+def matrix_sanity(M: np.ndarray, aw: int, ah: int, bw: int, bh: int) -> bool:
+    if M is None or M.shape != (2, 3) or not np.all(np.isfinite(M)):
+        return False
+    det = abs(float(M[0, 0] * M[1, 1] - M[0, 1] * M[1, 0]))
+    if det < 0.08 or det > 12.0:
+        return False
+    sx = math.hypot(float(M[0, 0]), float(M[1, 0]))
+    sy = math.hypot(float(M[0, 1]), float(M[1, 1]))
+    if min(sx, sy) < 0.25 or max(sx, sy) > 4.0:
+        return False
+    if max(sx, sy) / max(min(sx, sy), 1e-6) > 1.85:
+        return False
+    return True
+
+
+def estimate_alignment(img_a: np.ndarray, img_b: np.ndarray) -> dict[str, Any]:
+    ah, aw = img_a.shape[:2]
+    bh, bw = img_b.shape[:2]
+
+    # Candidate 0: direct resize identity (B stretched/scaled to A frame)
+    M_id = np.array([[aw / float(bw), 0.0, 0.0], [0.0, ah / float(bh), 0.0]], dtype=np.float64)
+    id_zncc, _ = compute_overlap_zncc(img_a, img_b, M_id)
+
+    sift = cv2.SIFT_create(nfeatures=4000, contrastThreshold=0.02)
+    bf = cv2.BFMatcher()
+
+    def channels_for(img: np.ndarray) -> list[np.ndarray]:
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        # Try gray first, plus CLAHE-enhanced gray for low-contrast / recolored microscopy
+        clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(gray)
+        return [gray, clahe, img[:, :, 0], img[:, :, 1], img[:, :, 2]]
+
+    a_chans = channels_for(img_a)
+    b_chans = channels_for(img_b)
+
+    best_cand: dict[str, Any] | None = None
+
+    # Test original, hflip, vflip of B
+    flips = [
+        ("none", None, np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])),
+        ("hflip", 1, np.array([[-1.0, 0.0, float(bw)], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])),
+        ("vflip", 0, np.array([[1.0, 0.0, 0.0], [0.0, -1.0, float(bh)], [0.0, 0.0, 1.0]])),
+    ]
+
+    # Try gray + CLAHE first; only fall back to individual RGB channels if needed
+    for chan_idx in (0, 1, 2, 3, 4):
+        if best_cand and best_cand["zncc"] >= 0.80 and best_cand["inliers"] >= 25:
+            break
+        kp_a, des_a = sift.detectAndCompute(a_chans[chan_idx], None)
+        if des_a is None or len(kp_a) < 8:
+            continue
+        for flip_name, flip_code, F_mat in flips:
+            b_img_c = b_chans[chan_idx] if flip_code is None else cv2.flip(b_chans[chan_idx], flip_code)
+            kp_b, des_b = sift.detectAndCompute(b_img_c, None)
+            if des_b is None or len(kp_b) < 8:
+                continue
+            raw_matches = bf.knnMatch(des_b, des_a, k=2)
+            good = [m for pair in raw_matches if len(pair) == 2 for m, n in [pair] if m.distance < 0.78 * n.distance]
+            if len(good) < 8:
+                continue
+            pts_b = np.float32([kp_b[m.queryIdx].pt for m in good])
+            pts_a = np.float32([kp_a[m.trainIdx].pt for m in good])
+
+            for fn_name, est_fn in (
+                ("sim", cv2.estimateAffinePartial2D),
+                ("aff", cv2.estimateAffine2D),
+            ):
+                M_flip, inl = est_fn(pts_b, pts_a, method=cv2.RANSAC, ransacReprojThreshold=3.5, maxIters=4000)
+                if M_flip is None or inl is None:
+                    continue
+                n_inl = int(inl.sum())
+                if n_inl < 10:
+                    continue
+                M3 = np.vstack([M_flip, [0.0, 0.0, 1.0]]) @ F_mat
+                M = M3[:2, :]
+                if not matrix_sanity(M, aw, ah, bw, bh):
+                    continue
+                zncc, overlap_frac = compute_overlap_zncc(img_a, img_b, M)
+                score = zncc + min(n_inl, 150) * 0.001 + (0.015 if fn_name == "sim" else 0.0)
+                if best_cand is None or score > best_cand["score"]:
+                    best_cand = {
+                        "M": M,
+                        "zncc": zncc,
+                        "inliers": n_inl,
+                        "overlap_frac": overlap_frac,
+                        "flip": flip_name,
+                        "kind": fn_name,
+                        "score": score,
+                    }
+
+    # Decide if best SIFT transform is rock-solid
+    if best_cand and best_cand["zncc"] >= 0.62 and best_cand["inliers"] >= 12 and best_cand["overlap_frac"] >= 0.12:
+        M = best_cand["M"]
+        # Decompose for human-readable note
+        det = float(M[0, 0] * M[1, 1] - M[0, 1] * M[1, 0])
+        sx = math.hypot(float(M[0, 0]), float(M[1, 0]))
+        sy = math.hypot(float(M[0, 1]), float(M[1, 1]))
+        scale = math.sqrt(sx * sy)
+        # Rotation angle (before any flip)
+        if det < 0:
+            angle = math.degrees(math.atan2(float(M[1, 0]), -float(M[0, 0])))
+        else:
+            angle = math.degrees(math.atan2(float(M[1, 0]), float(M[0, 0])))
+        # Normalize angle to (-180, 180]
+        while angle <= -180:
+            angle += 360
+        while angle > 180:
+            angle -= 360
+        tx, ty = float(M[0, 2]), float(M[1, 2])
+        parts = []
+        if det < 0:
+            parts.append("mirrored")
+        if abs(angle) >= 2.0:
+            parts.append(f"rot {angle:+.0f}°")
+        if abs(scale - 1.0) >= 0.03:
+            parts.append(f"scale {scale:.2f}×")
+        if abs(tx) >= 3.0 or abs(ty) >= 3.0:
+            parts.append(f"shift ({tx:+.0f}, {ty:+.0f} px)")
+        desc = " · ".join(parts) if parts else "exact framing"
+        note = f"Aligned for overlay ({desc}) — original unaltered PNGs"
+        # SVG matrix(a b c d tx ty) = [M[0,0], M[1,0], M[0,1], M[1,1], M[0,2], M[1,2]]
+        svg_matrix = [
+            round(float(M[0, 0]), 5),
+            round(float(M[1, 0]), 5),
+            round(float(M[0, 1]), 5),
+            round(float(M[1, 1]), 5),
+            round(float(M[0, 2]), 2),
+            round(float(M[1, 2]), 2),
+        ]
+        return {
+            "ok": True,
+            "zncc": round(best_cand["zncc"], 4),
+            "id_zncc": round(id_zncc, 4),
+            "inliers": best_cand["inliers"],
+            "overlap_frac": round(best_cand["overlap_frac"], 3),
+            "align": {
+                "a_w": aw,
+                "a_h": ah,
+                "b_w": bw,
+                "b_h": bh,
+                "matrix": svg_matrix,
+                "note": note,
+            },
+        }
+
+    # If SIFT didn't find a strong match, only allow raw overlay if identity ZNCC is genuinely high (>= 0.72)
+    if id_zncc >= 0.72 and abs((aw / float(ah)) - (bw / float(bh))) < 0.08:
+        svg_matrix = [round(aw / float(bw), 5), 0.0, 0.0, round(ah / float(bh), 5), 0.0, 0.0]
+        return {
+            "ok": True,
+            "zncc": round(id_zncc, 4),
+            "id_zncc": round(id_zncc, 4),
+            "inliers": 0,
+            "overlap_frac": 1.0,
+            "align": {
+                "a_w": aw,
+                "a_h": ah,
+                "b_w": bw,
+                "b_h": bh,
+                "matrix": svg_matrix,
+                "note": "Aligned for overlay (same framing) — original unaltered PNGs",
+            },
+        }
+
+    return {
+        "ok": False,
+        "zncc": round(best_cand["zncc"], 4) if best_cand else 0.0,
+        "id_zncc": round(id_zncc, 4),
+        "inliers": best_cand["inliers"] if best_cand else 0,
+        "overlap_frac": round(best_cand["overlap_frac"], 3) if best_cand else 0.0,
+    }
+
+
+def process_row(row: dict[str, Any], save_preview_dir: Path | None = None) -> tuple[int, dict[str, Any]]:
+    fid = row["id"]
+    ic = row["ic"]
+    url_a = ic.get("panel_a_url", "")
+    url_b = ic.get("panel_b_url", "")
+    if not (isinstance(url_a, str) and url_a.startswith("http") and isinstance(url_b, str) and url_b.startswith("http")):
+        return fid, {"ok": False, "skip": "non_http"}
+    try:
+        img_a = download_image(url_a)
+        img_b = download_image(url_b)
+        if img_a is None or img_b is None:
+            return fid, {"ok": False, "skip": "decode_failed"}
+        res = estimate_alignment(img_a, img_b)
+        if save_preview_dir and res.get("ok"):
+            save_preview_dir.mkdir(parents=True, exist_ok=True)
+            m = res["align"]["matrix"]
+            M = np.array([[m[0], m[2], m[4]], [m[1], m[3], m[5]]], dtype=np.float64)
+            ah, aw = img_a.shape[:2]
+            warped = cv2.warpAffine(img_b, M, (aw, ah), flags=cv2.INTER_LINEAR)
+            blend = cv2.addWeighted(img_a, 0.5, warped, 0.5, 0)
+            cv2.imwrite(str(save_preview_dir / f"blend_{fid}.png"), blend)
+        return fid, res
+    except Exception as exc:
+        return fid, {"ok": False, "error": str(exc)}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ids", type=int, nargs="*", help="Optional specific finding IDs")
+    parser.add_argument("--apply", action="store_true", help="Write results to Postgres")
+    parser.add_argument("--preview-dir", type=Path, default=None, help="Save 50/50 blended previews")
+    args = parser.parse_args()
+
+    with connect() as conn, conn.cursor() as cur:
+        if args.ids:
+            cur.execute(
+                """
+                SELECT id, evidence_json->'reader_brief'->'image_compare' AS ic
+                FROM findings
+                WHERE id = ANY(%s)
+                  AND evidence_json->'reader_brief'->'image_compare' IS NOT NULL
+                ORDER BY id
+                """,
+                (args.ids,),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT id, evidence_json->'reader_brief'->'image_compare' AS ic
+                FROM findings
+                WHERE effective_verdict = 'confirmed'
+                  AND evidence_json->'reader_brief'->'image_compare' IS NOT NULL
+                ORDER BY id
+                """
+            )
+        rows = cur.fetchall()
+
+    print(f"Loaded {len(rows)} image_compare findings", flush=True)
+    results: dict[int, dict[str, Any]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+        futs = [pool.submit(process_row, r, args.preview_dir) for r in rows]
+        for fut in concurrent.futures.as_completed(futs):
+            fid, res = fut.result()
+            results[fid] = res
+
+    aligned_cnt = sum(1 for r in results.values() if r.get("ok"))
+    hidden_cnt = sum(1 for r in results.values() if not r.get("ok") and not r.get("skip"))
+    print(f"Aligned OK: {aligned_cnt} / {len(results)} | Unaligned (hide fade tab): {hidden_cnt}")
+
+    if args.ids:
+        for fid in args.ids:
+            print(fid, json.dumps(results.get(fid), indent=2))
+
+    if args.apply:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT pg_advisory_xact_lock(99001)")
+                updated = 0
+                for fid, res in sorted(results.items()):
+                    if res.get("skip"):
+                        continue
+                    if res.get("ok"):
+                        cur.execute(
+                            """
+                            UPDATE findings
+                            SET evidence_json = jsonb_set(
+                                jsonb_set(
+                                    evidence_json,
+                                    '{reader_brief,image_compare,align}',
+                                    %s::jsonb,
+                                    true
+                                ),
+                                '{reader_brief,image_compare,overlay_aligned}',
+                                'true'::jsonb,
+                                true
+                            )
+                            WHERE id = %s
+                            """,
+                            (json.dumps(res["align"]), fid),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            UPDATE findings
+                            SET evidence_json = jsonb_set(
+                                evidence_json #- '{reader_brief,image_compare,align}',
+                                '{reader_brief,image_compare,overlay_aligned}',
+                                'false'::jsonb,
+                                true
+                            )
+                            WHERE id = %s
+                            """,
+                            (fid,),
+                        )
+                    updated += 1
+            conn.commit()
+        print(f"Committed alignment updates for {updated} findings.")
+
+
+if __name__ == "__main__":
+    main()
