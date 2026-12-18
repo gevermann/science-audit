@@ -11,8 +11,10 @@ from pathlib import Path
 
 if __package__:
     from .audit_db import connect
+    from .explainer_spec_builder import KINDS as SPEC_KINDS
 else:
     from audit_db import connect
+    from explainer_spec_builder import KINDS as SPEC_KINDS
 
 FEATURED = Path("web/src/components/featured")
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,7 +65,8 @@ SELECT f.id, p.pmcid, COALESCE(NULLIF(p.journal_canonical, ''), p.journal_raw) A
        f.conclusion_impact AS impact, f.title, f.issue_type,
        f.lay_title, f.summary, f.lay_summary, f.category_raw, f.has_visual_proof,
        f.evidence_json -> 'reader_brief' -> 'image_compare' ->> 'panel_a_url' AS panel_a_url,
-       f.evidence_json -> 'reader_brief' -> 'image_compare' ->> 'panel_b_url' AS panel_b_url
+       f.evidence_json -> 'reader_brief' -> 'image_compare' ->> 'panel_b_url' AS panel_b_url,
+       f.evidence_json -> 'reader_brief' -> 'explainer_spec' ->> 'kind' AS explainer_kind
 FROM findings f JOIN papers p ON f.paper_id = p.pmcid
 WHERE f.effective_verdict = 'confirmed' AND f.cross_model_verified
   AND f.effective_severity IN ('critical', %s) AND p.impact_grade IS NOT NULL
@@ -130,7 +133,8 @@ def priority(row):
 def buckets(rows, registered, template=None):
     grouped = {k: [] for k in BATCH_SIZES if template is None or k == template}
     for row in rows:
-        if row["id"] in registered:
+        # A data-driven spec in the database already explains the finding.
+        if row["id"] in registered or row.get("explainer_kind") in SPEC_KINDS:
             continue
         route = classify(row)
         if route in grouped:

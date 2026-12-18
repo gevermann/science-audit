@@ -149,7 +149,7 @@ export const averagesCatalog: Record<number, string> = {
 
 // Each example is from the finding's original source workbook. The entire
 // panel's result is stated separately from the selected row's comparison.
-type Partition = {
+export type Partition = {
   label: string
   total: number
   segments: { label: string; count: number; color: string }[]
@@ -157,7 +157,7 @@ type Partition = {
   slots?: number[]
 }
 
-type Midpoint = {
+export type Midpoint = {
   title: string
   source: string
   inputs: [string, string]
@@ -2121,7 +2121,7 @@ function PartitionBar({ partition, scan }: { partition: Partition; scan: number 
   )
 }
 
-function MidpointScene({ item, progress }: { item: Midpoint; progress: number }) {
+export function MidpointScene({ item, progress }: { item: Midpoint; progress: number }) {
   const { title, source, cells, inputs, value, groups, partition, result } = item
   const travel = ease(progress, 0.06, 0.23)
   const reveal = ease(progress, 0.27, 0.1)
@@ -2167,7 +2167,7 @@ function MidpointScene({ item, progress }: { item: Midpoint; progress: number })
 }
 
 // A row where some replicate cells equal the mean of the cells that remain.
-type Imputed = {
+export type Imputed = {
   title: string
   source: string
   measured: [cell: string, value: number][]
@@ -2563,7 +2563,7 @@ const imputed: Record<number, Imputed> = {
 }
 
 // A replicate row derived from another by a stated rule, not by averaging.
-type Derived = {
+export type Derived = {
   title: string
   source: string
   rows: [label: string, rule: string, value: string][]
@@ -2772,7 +2772,7 @@ const deriveds: Record<number, Derived> = {
   },
 }
 
-function DerivedScene({ item, progress }: { item: Derived; progress: number }) {
+export function DerivedScene({ item, progress }: { item: Derived; progress: number }) {
   const { title, source, rows, partition, result } = item
   const scan = ease(progress, 0.36, 0.54)
   return (
@@ -2800,9 +2800,9 @@ function DerivedScene({ item, progress }: { item: Derived; progress: number }) {
   )
 }
 
-const grouped = (n: number, digits = 2) => n.toFixed(digits).replace(/\B(?=(\d{3})+(?!\d))(?<!\.\d*)/g, ',')
+export const grouped = (n: number, digits = 2) => n.toFixed(digits).replace(/\B(?=(\d{3})+(?!\d))(?<!\.\d*)/g, ',')
 
-function ImputedScene({ item, progress }: { item: Imputed; progress: number }) {
+export function ImputedScene({ item, progress }: { item: Imputed; progress: number }) {
   const { title, source, measured, copies, groups, partition, result } = item
   const travel = ease(progress, 0.06, 0.23)
   const reveal = ease(progress, 0.27, 0.1)

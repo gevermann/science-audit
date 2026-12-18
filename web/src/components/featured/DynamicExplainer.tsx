@@ -1,0 +1,570 @@
+import { useMemo } from 'react'
+import type { Item } from '../../api'
+import { DerivedScene, ImputedScene, MidpointScene, grouped } from './Averages'
+import type { Derived, Imputed, Midpoint, Partition } from './Averages'
+import { OffsetScene } from './Offsets'
+import { PairedCrops } from './PairedCrops'
+import { StreamScene } from './Streams'
+import type { StreamExample } from './Streams'
+
+// Data-driven Stage-4 explainers. A spec is stored in Postgres at
+// findings.evidence_json -> reader_brief -> explainer_spec and rendered here
+// without any code change. scripts/explainer_spec_builder.py builds and
+// validates the same shapes; keep the two in step.
+
+type Point = [x: number, y: number]
+type PartitionColor = 'teal' | 'tealMid' | 'tealLight'
+
+interface SpecPartition {
+  label: string
+  total: number
+  segments: { label: string; count: number; color: PartitionColor }[]
+  slots?: number[]
+}
+
+export interface OffsetsSpec {
+  kind: 'offsets'
+  title: string
+  source: string
+  colA: string
+  colB: string
+  shiftLabel: string
+  rows: { label?: string; a: string; b: string; shift: string; tail: string }[]
+  result: string
+  detail: string
+  matched?: number
+  total?: number
+}
+
+interface AveragesBase {
+  kind: 'averages'
+  title: string
+  source: string
+  partition: SpecPartition
+  result: string
+}
+export type AveragesSpec = AveragesBase & (
+  | { variant: 'midpoint'; inputs: [string, string]; cells: [string, string, string]; value: string
+      formula?: 'geometric'; note?: string }
+  | { variant: 'imputed'; measured: { cell: string; value: number }[]; copies: string[]
+      digits?: number; detail?: string }
+  | { variant: 'derived'; rows: { label: string; rule: string; value: string }[]; detail?: string }
+)
+
+export interface StreamsSpec {
+  kind: 'streams'
+  generator: string
+  source: string
+  column: string
+  cells?: [string, string, string, string]
+  firstRow: number
+  offset: number
+  scale: number
+  decimals: number
+  draws: [number, number, number, number]
+  published: [number, number, number, number]
+  blocks: [matched: number, examined: number][]
+  result: string
+  scope: string
+}
+
+export interface PairedCropsSpec {
+  kind: 'paired_crops'
+  labelA: string
+  labelB: string
+  alignedFade?: boolean
+}
+
+export interface RecordingsData {
+  title: string
+  result: string
+  marks?: 'lines' | 'dots'
+  plots: { labels: [string, string]; points: Point[] }[]
+}
+export interface ScaledData {
+  title: string; a: string; b: string; scaledLabel: string
+  operation: string; result: string; tolerance: string
+  plots: { label: string; zeroY: number; scale: number; lines: [Point[], Point[]] }[]
+}
+export interface OverlayData {
+  title: string; a: string; b: string; left: string; right: string; result: string
+  shift?: number; shiftLabel?: string; span?: number; points: Point[]
+}
+export interface CurveCheckData {
+  title: string
+  labels: [string, string]
+  operation: string
+  example: string
+  result: string
+  detail: string
+  plots: {
+    caption: string
+    lines: [Point[], Point[]]
+    shiftX?: number; scaleX?: number; scaleY?: number; rise?: number
+    release?: Point[]
+  }[]
+}
+export type SeriesSpec = { kind: 'series' } & (
+  | { variant: 'recordings'; data: RecordingsData }
+  | { variant: 'scaled'; data: ScaledData }
+  | { variant: 'overlay'; data: OverlayData }
+  | { variant: 'curve_check'; data: CurveCheckData }
+)
+
+export type DynamicExplainerSpec = OffsetsSpec | AveragesSpec | StreamsSpec | PairedCropsSpec | SeriesSpec
+
+// ---------------------------------------------------------------------------
+// Runtime validation. Anything malformed becomes null; nothing here throws.
+// ---------------------------------------------------------------------------
+
+const MAX_TEXT = 400
+const MAX_POINTS = 400
+const TOLERANCE = 0.01
+const colors = ['teal', 'tealMid', 'tealLight']
+
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const str = (v: unknown, empty = false): v is string =>
+  typeof v === 'string' && v.length <= MAX_TEXT && (empty || v.trim() !== '')
+const int = (v: unknown, low: number, high: number): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= low && v <= high
+const list = (v: unknown, low: number, high: number): v is unknown[] =>
+  Array.isArray(v) && v.length >= low && v.length <= high
+const strings = (v: unknown, n: number): v is string[] => list(v, n, n) && v.every(s => str(s))
+
+function points(v: unknown, xs: [number, number], ys: [number, number], minimum = 2): v is Point[] {
+  if (!list(v, minimum, MAX_POINTS)) return false
+  let previous = -Infinity
+  for (const p of v) {
+    if (!Array.isArray(p) || p.length !== 2 || !finite(p[0]) || !finite(p[1])) return false
+    if (p[0] < xs[0] - TOLERANCE || p[0] > xs[1] + TOLERANCE || p[1] < ys[0] - TOLERANCE || p[1] > ys[1] + TOLERANCE) return false
+    if (p[0] < previous - 1e-6) return false
+    previous = p[0]
+  }
+  return true
+}
+
+function partitionOk(v: unknown): v is SpecPartition {
+  if (!isObj(v) || !str(v.label) || !int(v.total, 1, 240) || !list(v.segments, 1, 3)) return false
+  const segments = v.segments
+  if (!segments.every(s => isObj(s) && str(s.label) && int(s.count, 0, 240) && colors.includes(s.color as string))) return false
+  if (v.slots !== undefined) {
+    const slots = v.slots
+    return list(slots, v.total, v.total) && slots.every(s => int(s, -1, segments.length - 1))
+  }
+  return true
+}
+
+function parseOffsets(s: Obj): OffsetsSpec | null {
+  if (!['title', 'source', 'colA', 'colB', 'shiftLabel', 'result', 'detail'].every(k => str(s[k]))) return null
+  if (!list(s.rows, 1, 4)) return null
+  for (const r of s.rows) {
+    if (!isObj(r) || !str(r.a) || !str(r.b) || !str(r.shift) || !str(r.tail, true)) return null
+    if (r.tail && !(String(r.a).endsWith(r.tail as string) && String(r.b).endsWith(r.tail as string))) return null
+  }
+  if (s.matched !== undefined || s.total !== undefined) {
+    if (!int(s.total, 1, 1e9) || !int(s.matched, 0, 1e9) || s.matched > s.total) return null
+  }
+  return s as unknown as OffsetsSpec
+}
+
+function parseAverages(s: Obj): AveragesSpec | null {
+  if (!str(s.title) || !str(s.source) || !str(s.result) || !partitionOk(s.partition)) return null
+  if (s.variant === 'midpoint') {
+    if (!strings(s.inputs, 2) || !strings(s.cells, 3) || !str(s.value)) return null
+    if (s.note !== undefined && !str(s.note)) return null
+    if (s.formula !== undefined && s.formula !== 'geometric') return null
+  } else if (s.variant === 'imputed') {
+    if (!list(s.measured, 2, 8) || !s.measured.every(m => isObj(m) && str(m.cell) && finite(m.value))) return null
+    const values = (s.measured as { value: number }[]).map(m => m.value)
+    if (Math.max(...values) <= Math.min(...values)) return null
+    if (!list(s.copies, 1, 6) || !s.copies.every(c => str(c))) return null
+    if (s.digits !== undefined && !int(s.digits, 0, 8)) return null
+    if (s.detail !== undefined && !str(s.detail)) return null
+  } else if (s.variant === 'derived') {
+    if (!list(s.rows, 2, 3) || !s.rows.every(r => isObj(r) && str(r.label) && str(r.rule) && str(r.value))) return null
+    if (s.detail !== undefined && !str(s.detail)) return null
+  } else return null
+  return s as unknown as AveragesSpec
+}
+
+const four = (v: unknown): v is [number, number, number, number] => list(v, 4, 4) && v.every(finite)
+
+function parseStreams(s: Obj): StreamsSpec | null {
+  if (!str(s.generator) || !str(s.source) || !str(s.column, true) || !str(s.result) || !str(s.scope)) return null
+  if (!int(s.firstRow, 0, 1e7) || !finite(s.offset) || !finite(s.scale) || s.scale === 0 || !int(s.decimals, 0, 12)) return null
+  if (!four(s.draws) || !four(s.published)) return null
+  if (s.cells !== undefined && !strings(s.cells, 4)) return null
+  if (!list(s.blocks, 1, 40)) return null
+  let total = 0
+  for (const b of s.blocks) {
+    if (!Array.isArray(b) || b.length !== 2 || !int(b[0], 0, 1e9) || !int(b[1], 1, 1e9) || b[0] > b[1]) return null
+    total += b[1]
+  }
+  return total <= 200000 ? s as unknown as StreamsSpec : null
+}
+
+function parsePairedCrops(s: Obj): PairedCropsSpec | null {
+  if (!str(s.labelA) || !str(s.labelB)) return null
+  if (s.alignedFade !== undefined && typeof s.alignedFade !== 'boolean') return null
+  return s as unknown as PairedCropsSpec
+}
+
+function parseSeries(s: Obj): SeriesSpec | null {
+  const d = s.data
+  if (!isObj(d)) return null
+  if (s.variant === 'recordings') {
+    if (!str(d.title) || !str(d.result) || (d.marks !== undefined && d.marks !== 'lines' && d.marks !== 'dots')) return null
+    if (!list(d.plots, 1, 4)) return null
+    for (const p of d.plots) {
+      if (!isObj(p) || !strings(p.labels, 2) || !points(p.points, [0, 130], [0, 1])) return null
+    }
+  } else if (s.variant === 'scaled') {
+    if (!['title', 'a', 'b', 'scaledLabel', 'operation', 'result', 'tolerance'].every(k => str(d[k]))) return null
+    if (!list(d.plots, 1, 2)) return null
+    for (const p of d.plots) {
+      if (!isObj(p) || !str(p.label) || !finite(p.zeroY) || Math.abs(p.zeroY) > 1e5) return null
+      if (!finite(p.scale) || p.scale < 0.01 || p.scale > 100) return null
+      if (!list(p.lines, 2, 2) || !p.lines.every(l => points(l, [0, 148], [3, 84]))) return null
+    }
+  } else if (s.variant === 'overlay') {
+    if (!['title', 'a', 'b', 'left', 'right', 'result'].every(k => str(d[k]))) return null
+    if (!points(d.points, [20, 340], [0, 100])) return null
+    if (d.shift !== undefined && (!finite(d.shift) || d.shift < 0)) return null
+    if (d.shift && (!str(d.shiftLabel) || !finite(d.span) || d.span <= 0)) return null
+  } else if (s.variant === 'curve_check') {
+    if (!['title', 'operation', 'example', 'result', 'detail'].every(k => str(d[k])) || !strings(d.labels, 2)) return null
+    if (!list(d.plots, 1, 2)) return null
+    const width = d.plots.length === 1 ? 320 : 148
+    for (const p of d.plots) {
+      if (!isObj(p) || !str(p.caption) || !list(p.lines, 2, 2)) return null
+      if (!p.lines.every(l => points(l, [0, width], [4, 78]))) return null
+      if (p.release !== undefined && !points(p.release, [0, width], [4, 78])) return null
+      for (const k of ['shiftX', 'scaleX', 'scaleY', 'rise']) {
+        if (p[k] !== undefined && (!finite(p[k]) || Math.abs(p[k] as number) > 1000)) return null
+      }
+      if ((p.scaleX !== undefined && (p.scaleX as number) <= 0) || (p.scaleY !== undefined && (p.scaleY as number) <= 0)) return null
+    }
+  } else return null
+  return s as unknown as SeriesSpec
+}
+
+// Returns the spec when it is safe to render, otherwise null.
+export function parseExplainerSpec(raw: unknown): DynamicExplainerSpec | null {
+  try {
+    if (!isObj(raw)) return null
+    switch (raw.kind) {
+      case 'offsets': return parseOffsets(raw)
+      case 'averages': return parseAverages(raw)
+      case 'streams': return parseStreams(raw)
+      case 'paired_crops': return parsePairedCrops(raw)
+      case 'series': return parseSeries(raw)
+      default: return null
+    }
+  } catch {
+    return null
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+const teal = '#007267'
+const orange = '#e74a23'
+const muted = '#716878'
+const partitionColors: Record<PartitionColor, string> = { teal, tealMid: '#229686', tealLight: '#64bfb0' }
+
+function ease(p: number, start: number, end: number) {
+  const t = Math.max(0, Math.min(1, (p - start) / (end - start)))
+  return t * t * (3 - 2 * t)
+}
+
+const polyline = (pts: Point[]) => pts.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ')
+
+function toPartition(p: SpecPartition): Partition {
+  return {
+    label: p.label, total: p.total, slots: p.slots,
+    segments: p.segments.map(s => ({ label: s.label, count: s.count, color: partitionColors[s.color] })),
+  }
+}
+
+function partitionText(p: SpecPartition) {
+  return `${p.label}: ${p.segments.map(s => `${s.label} ${s.count}`).join(', ')} of ${p.total}`
+}
+
+function AveragesCard({ spec, progress }: { spec: AveragesSpec; progress: number }) {
+  const partition = toPartition(spec.partition)
+  const { title, source, result } = spec
+  let label: string
+  let scene: React.ReactNode
+  if (spec.variant === 'midpoint') {
+    const item: Midpoint = {
+      title, source, inputs: spec.inputs, cells: spec.cells, value: spec.value, note: spec.note,
+      formula: spec.formula, groups: [], partition, result,
+    }
+    label = [title, source,
+      `${spec.inputs.join(' and ')} ${spec.formula === 'geometric' ? 'have geometric mean' : 'average to'} ${spec.value}, matching ${spec.cells[2]}`,
+      spec.note, partitionText(spec.partition), result].filter(Boolean).join('. ') + '.'
+    scene = <MidpointScene item={item} progress={progress} />
+  } else if (spec.variant === 'imputed') {
+    const item: Imputed = {
+      title, source, measured: spec.measured.map(m => [m.cell, m.value]), copies: spec.copies, groups: [],
+      partition, digits: spec.digits, detail: spec.detail, result,
+    }
+    const mean = spec.measured.reduce((sum, m) => sum + m.value, 0) / spec.measured.length
+    label = [title, source,
+      `${spec.copies.join(' and ')} ${spec.copies.length > 1 ? 'equal' : 'equals'} the mean of ${spec.measured.map(m => m.cell).join(', ')}, ${grouped(mean, spec.digits)}`,
+      partitionText(spec.partition), spec.detail, result].filter(Boolean).join('. ') + '.'
+    scene = <ImputedScene item={item} progress={progress} />
+  } else {
+    const item: Derived = {
+      title, source, rows: spec.rows.map(r => [r.label, r.rule, r.value]), partition, detail: spec.detail, result,
+    }
+    label = [title, source, ...spec.rows.map(r => `${r.label} ${r.rule} ${r.value}`),
+      partitionText(spec.partition), spec.detail, result].filter(Boolean).join('. ') + '.'
+    scene = <DerivedScene item={item} progress={progress} />
+  }
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img" aria-label={label}
+      fill="#21172a" fontFamily="DM Sans, sans-serif" fontSize="14">
+      {scene}
+    </svg>
+  )
+}
+
+function Recordings({ data, progress }: { data: RecordingsData; progress: number }) {
+  const { plots, title, result } = data
+  const rowHeight = 164 / plots.length
+  const common = plots.every(p => p.labels[0] === plots[0].labels[0] && p.labels[1] === plots[0].labels[1])
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label={`${title}. ${plots.map(p => p.labels.join(' and ')).join('. ')}. ${result}.`}
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="18" y="24" fontWeight="650">{title}</text>
+      {plots.map(({ labels, points: pts }, i) => {
+        const y = 34 + i * rowHeight
+        const offset = 0.32 * i / plots.length
+        const align = ease(progress, 0.1 + offset, 0.36 + offset) - ease(progress, 0.7, 0.91)
+        const matched = progress >= 0.36 + offset
+        const labelHeight = i === 0 || !common ? 18 : 0
+        return (
+          <g key={i} transform={`translate(0 ${y})`}>
+            <path d="M18 0H342" stroke="#dfd8cd" />
+            {labels.map((label, j) => {
+              const color = j ? orange : teal
+              const h = rowHeight - labelHeight - 10
+              const x = j ? 209 - 94 * align : 21 + 94 * align
+              return (
+                <g key={j}>
+                  {labelHeight > 0 && <text x={j ? 274 : 86} y="14" textAnchor="middle" fill={color}
+                    fontWeight="600" fontSize="13">{label}</text>}
+                  <g transform={`translate(${x} ${labelHeight + 4})`}>
+                    {data.marks === 'dots' ? (
+                      <path d={pts.map(([cx, cy]) => `M${cx.toFixed(2)} ${(cy * h).toFixed(2)}h0.01`).join('')}
+                        stroke={color} strokeWidth={j ? 2.5 : 2.5 + 2 * align} strokeLinecap="round" />
+                    ) : (
+                      <polyline points={pts.map(([cx, cy]) => `${cx.toFixed(2)},${(cy * h).toFixed(2)}`).join(' ')}
+                        stroke={color} strokeWidth={j ? 1.7 : 1.7 + 2.6 * align} fill="none" strokeLinejoin="round"
+                        strokeLinecap="round" />
+                    )}
+                  </g>
+                </g>
+              )
+            })}
+            <text x="180" y={(rowHeight + labelHeight) / 2 + 5} fontWeight="700" fontSize="20"
+              opacity={1 - ease(align, 0, 0.2)} textAnchor="middle" fill={matched ? teal : muted}>{matched ? '=' : '?'}</text>
+          </g>
+        )
+      })}
+      <path d="M18 199H342" stroke="#d4cdbc" />
+      <text x="18" y="224" fill={teal} fontWeight="600">{progress < 0.65 ? 'Compare each pair of readings' : result}</text>
+    </svg>
+  )
+}
+
+function Scaled({ data, progress }: { data: ScaledData; progress: number }) {
+  const align = ease(progress, 0.2, 0.64)
+  const scan = ease(progress, 0.64, 0.85)
+  const { title, a, b, operation, result, tolerance, plots } = data
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label={`${title}. ${a} and ${b}. ${operation}. ${plots.map(p => p.label).join(', ')}. ${result}. ${tolerance}.`}
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="20" y="24" fontSize="15" fontWeight="650">{title}</text>
+      <path d="M20 45h18" stroke={teal} strokeWidth="3" />
+      <text x="45" y="50" fontWeight="600">{a}</text>
+      <path d="M158 45h18" stroke={orange} strokeWidth="3" />
+      <text x="183" y="50" fontWeight="600">{align === 1 ? data.scaledLabel : b}</text>
+      {plots.map(({ label, zeroY, scale, lines }, i) => (
+        <g key={i} transform={`translate(${20 + i * 172} 65)`}>
+          <path d="M0 0V86H148" stroke="#d4cdbc" fill="none" />
+          <path d="M0 43H148" stroke="#dfd8cd" strokeDasharray="2 4" />
+          {lines.map((pts, j) => {
+            // The second line is multiplied by the factor about the source value zero.
+            const factor = j ? 1 + align * (scale - 1) : 1
+            return (
+              <polyline key={j} points={polyline(pts)} fill="none" stroke={j ? orange : teal}
+                transform={`translate(0 ${zeroY * (1 - factor)}) scale(1 ${factor})`}
+                strokeWidth={j ? 1.65 : 2.5 + 2 * align} vectorEffect="non-scaling-stroke"
+                strokeLinejoin="round" strokeLinecap="round" />
+            )
+          })}
+          {scan > 0 && scan < 1 && <path d={`M${148 * scan} 0v86`} stroke="#21172a" />}
+          <text x="74" y="106" textAnchor="middle" fontSize="13" fill={muted}>{label}</text>
+        </g>
+      ))}
+      <path d="M20 183H340" stroke="#d4cdbc" />
+      <path d="M20 183H340" stroke={teal} strokeWidth="2" pathLength="1"
+        strokeDasharray="1" strokeDashoffset={1 - ease(progress, 0, 0.85)} />
+      <text x="20" y="205" fontWeight="600" fill={scan === 1 ? teal : muted}>{scan === 1 ? result : operation}</text>
+      <text x="20" y="225" fontSize="13" opacity={scan}>{tolerance}</text>
+    </svg>
+  )
+}
+
+function Overlay({ data, progress: p }: { data: OverlayData; progress: number }) {
+  const { title, result } = data
+  const shift = data.shift ?? 0
+  const span = data.span ?? 1
+  const align = ease(p, 0.22, 0.62)
+  const scan = ease(p, 0.62, 0.88)
+  const height = shift ? 100 * span / (span + shift) : 42
+  const offset = (100 - height) * (1 - align)
+  const points = polyline(data.points)
+  const question = shift ? `${data.b} + ${data.shiftLabel} · compare each reading` : 'Align the two recordings'
+  const done = p >= 0.88
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label={`${title}. ${data.a} and ${data.b}. ${result}.`}
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="20" y="26" fontSize="15" fontWeight="650">{title}</text>
+      <g fontWeight="600">
+        <path d="M20 47H38" stroke={teal} strokeWidth="3" />
+        <text x="45" y="52">{data.a}</text>
+        <path d="M182 47H200" stroke={orange} strokeWidth="3" />
+        <text x="207" y="52">{data.b}{shift && align === 1 ? ' + ' + data.shiftLabel : ''}</text>
+      </g>
+      <g>
+        {[20, 100, 180, 260, 340].map(x => (
+          <path key={x} d={`M${x} 64V168`} stroke="#dfd8cd" strokeDasharray="2 4" />
+        ))}
+        <path d="M20 115H340" stroke="#d4cdbc" opacity={1 - align} />
+        {[teal, orange].map((color, i) => (
+          <polyline key={color} points={points}
+            transform={`translate(0 ${66 + i * offset}) scale(1 ${shift ? height / 100 : 1 - offset / 100})`}
+            fill="none" stroke={color} strokeWidth={2 + (i ? 0 : 2.5 * align)}
+            vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round"
+            opacity={0.6 + 0.4 * ease(p, 0, 0.22)} />
+        ))}
+        {scan > 0 && scan < 1 && <path d={`M${20 + 320 * scan} 62v108`} stroke="#21172a" />}
+      </g>
+      <g fontSize="13" fill={muted}>
+        <text x="20" y="186">{data.left}</text>
+        <text x="340" y="186" textAnchor="end">{data.right}</text>
+      </g>
+      <path d="M20 199H340" stroke="#d4cdbc" />
+      <path d="M20 199H340" stroke={teal} strokeWidth="2" pathLength="1"
+        strokeDasharray="1" strokeDashoffset={1 - ease(p, 0, 0.88)} />
+      <text x="20" y="224" fill={done ? teal : muted} fontWeight="600">{done ? result : question}</text>
+    </svg>
+  )
+}
+
+function CurveComparison({ data, progress }: { data: CurveCheckData; progress: number }) {
+  const { title, labels, plots, operation, example, result, detail } = data
+  const width = plots.length === 1 ? 320 : 148
+  const align = ease(progress, 0.15, 0.48)
+  const scan = ease(progress, 0.48, 0.78)
+  const done = scan === 1
+  return (
+    <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
+      aria-label={`${title}. ${labels.join(' and ')}. ${plots.map(p => p.caption).join('. ')}. ${operation}. ${result}. ${detail}.`}
+      fontFamily="DM Sans, sans-serif" fontSize="14" fill="#21172a">
+      <text x="20" y="22" fontWeight="650" fontSize="15">{title}</text>
+      <path d="M20 41h16" stroke={orange} strokeWidth="3" />
+      <text x="42" y="46" fontWeight="600">{labels[0]}</text>
+      <path d="M158 41h16" stroke={teal} strokeWidth="4" />
+      <text x="180" y="46" fontWeight="600">{labels[1]}</text>
+      {plots.map(({ lines, caption, shiftX = 0, scaleX = 1, scaleY = 1, rise = 0, release }, i) => {
+        const releasePath = release && 'M' + release.map(([x, y]) => `${x},${y}`).join('L')
+        return (
+          <g key={i} transform={`translate(${20 + i * 172} 139)`}>
+            <path d={`M0 -82V0H${width}`} stroke="#d4cdbc" fill="none" />
+            <path d={`M0 -41H${width}`} stroke="#dfd8cd" strokeDasharray="2 4" />
+            <g fill="none" strokeLinejoin="round" strokeLinecap="round" transform="scale(1 -1)">
+              <polyline points={polyline(lines[1])} stroke={teal} strokeWidth={2.6 + 2 * align} />
+              <polyline points={polyline(lines[0])} stroke={orange} strokeWidth="1.9"
+                transform={`translate(${shiftX * align} ${rise * align}) scale(${1 + (scaleX - 1) * align} ${1 + (scaleY - 1) * align})`} />
+              {releasePath && <g opacity={scan}>
+                <path d={releasePath} stroke={teal} strokeWidth="6" />
+                <path d={releasePath} stroke="#fffcf4" strokeWidth="2.7" />
+              </g>}
+            </g>
+            {scan > 0 && scan < 1 && <path d={`M${width * scan} -84v87`} stroke="#21172a" />}
+            <text x={width / 2} y="19" textAnchor="middle" fontSize="13" fill={muted}>{caption}</text>
+          </g>
+        )
+      })}
+      <text x="20" y="180" fontSize="13" fontWeight="600">{operation}</text>
+      <path d="M20 190H340" stroke="#d4cdbc" />
+      <path d="M20 190H340" stroke={teal} strokeWidth="2" pathLength="1"
+        strokeDasharray="1" strokeDashoffset={1 - scan} />
+      {done ? (
+        <>
+          <text x="20" y="209" fontWeight="650" fill={teal}>{result}</text>
+          <text x="20" y="228" fontSize="13">{detail}</text>
+        </>
+      ) : (
+        <text x="20" y="216" fontSize="13" fontFamily="IBM Plex Mono, monospace">{example}</text>
+      )}
+    </svg>
+  )
+}
+
+export function DynamicExplainer({ spec: raw, item, progress, onError }: {
+  spec: unknown
+  item: Pick<Item, 'id' | 'image_compare'>
+  progress: number
+  onError?: () => void
+}) {
+  const spec = useMemo(() => parseExplainerSpec(raw), [raw])
+  if (!spec) return null
+  const p = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0
+  switch (spec.kind) {
+    case 'offsets': {
+      const total = spec.total ?? 1
+      return (
+        <OffsetScene progress={p} frame={{
+          title: spec.title, source: spec.source, colA: spec.colA, colB: spec.colB, shiftUnit: spec.shiftLabel,
+          rows: spec.rows.map(r => [r.a, r.b, r.shift, r.tail]),
+          caption: spec.result, fill: (spec.matched ?? total) / total, scope: spec.detail,
+        }} />
+      )
+    }
+    case 'averages':
+      return <AveragesCard spec={spec} progress={p} />
+    case 'streams': {
+      const example: StreamExample = {
+        generator: spec.generator, source: spec.source, column: spec.column, cells: spec.cells,
+        firstRow: spec.firstRow, offset: spec.offset, scale: spec.scale, decimals: spec.decimals,
+        draws: spec.draws, published: spec.published, blocks: spec.blocks, result: spec.result, scope: spec.scope,
+      }
+      return <StreamScene example={example} progress={p} />
+    }
+    case 'paired_crops': {
+      const pair = item.image_compare
+      if (!pair?.panel_a_url || !pair.panel_b_url) return null
+      return <PairedCrops id={item.id} pair={pair} progress={p} onError={onError ?? (() => {})}
+        labelA={spec.labelA} labelB={spec.labelB} alignedFade={spec.alignedFade} />
+    }
+    case 'series':
+      switch (spec.variant) {
+        case 'recordings': return <Recordings data={spec.data} progress={p} />
+        case 'scaled': return <Scaled data={spec.data} progress={p} />
+        case 'overlay': return <Overlay data={spec.data} progress={p} />
+        case 'curve_check': return <CurveComparison data={spec.data} progress={p} />
+      }
+  }
+}

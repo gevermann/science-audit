@@ -23,6 +23,8 @@ import { Midpoint } from './Midpoint'
 import { Averages, averagesCatalog } from './Averages'
 import { Survival } from './Survival'
 import { PairedCrops, pairedCropsCatalog } from './PairedCrops'
+import { DynamicExplainer, parseExplainerSpec } from './DynamicExplainer'
+import type { DynamicExplainerSpec } from './DynamicExplainer'
 
 // Pin curated demonstrations to the source finding and paper, never to rank.
 type Scene = (props: { id: number; progress: number }) => React.ReactNode
@@ -60,30 +62,62 @@ register(streamsCatalog, Streams)
 register(pairedCropsCatalog, 'pair')
 register(offsetsCatalog, Offsets)
 
-export function ListScene({ item, fallback }: { item: Item; fallback: React.ReactNode }) {
-  const [failed, setFailed] = useState(false)
+type Plan =
+  | { source: 'catalog'; scene: Scene | 'pair' }
+  | { source: 'spec'; spec: DynamicExplainerSpec }
+  | { source: 'crops' }
+
+// Hand-built scenes win. Only findings without one fall through to database specs,
+// then to the crops themselves. Returns null when the plain fallback should show.
+export function planScene(item: Item): Plan | null {
+  if (item.effective_verdict !== 'confirmed' || item.is_retracted || item.has_expression_of_concern ||
+      (item.has_correction && item.correction_status !== 'separate_issue')) return null
+  const pair = item.image_compare
+  const hasCrops = Boolean(pair?.panel_a_url && pair.panel_b_url)
   const entry = catalog[item.id]
-  if (failed || !entry || entry[0] !== item.paper_id || item.effective_verdict !== 'confirmed' ||
-      item.is_retracted || item.has_expression_of_concern ||
-      (item.has_correction && item.correction_status !== 'separate_issue')) return fallback
-  if (entry[1] === 'pair' && (!item.image_compare?.panel_a_url || !item.image_compare.panel_b_url)) return fallback
-  return <Player item={item} Scene={entry[1]} onError={() => setFailed(true)} />
+  if (entry) {
+    return entry[0] === item.paper_id && (entry[1] !== 'pair' || hasCrops) ? { source: 'catalog', scene: entry[1] } : null
+  }
+  const spec = parseExplainerSpec(item.explainer_spec)
+  if (spec) return spec.kind !== 'paired_crops' || hasCrops ? { source: 'spec', spec } : null
+  // Newly cropped image findings animate without a spec: the crops carry their own labels.
+  return hasCrops && pair!.panel_a_label && pair!.panel_b_label ? { source: 'crops' } : null
 }
 
-function Player({ item, Scene, onError }: {
-  item: Item
-  Scene: Scene | 'pair'
-  onError: () => void
-}) {
+export function ListScene({ item, fallback }: { item: Item; fallback: React.ReactNode }) {
+  const [failed, setFailed] = useState(false)
+  const plan = failed ? null : planScene(item)
+  if (!plan) return fallback
+  const onError = () => setFailed(true)
+  const pair = item.image_compare!
+  return (
+    <Player item={item}>
+      {progress => {
+        if (plan.source === 'spec') return <DynamicExplainer spec={plan.spec} item={item} progress={progress} onError={onError} />
+        if (plan.source === 'crops') {
+          return <PairedCrops id={item.id} pair={pair} progress={progress} onError={onError}
+            labelA={shortLabel(pair.panel_a_label)} labelB={shortLabel(pair.panel_b_label)} />
+        }
+        const Scene = plan.scene
+        return Scene === 'pair'
+          ? <PairedCrops id={item.id} pair={pair} progress={progress} onError={onError} />
+          : <Scene id={item.id} progress={progress} />
+      }}
+    </Player>
+  )
+}
+
+// Panel titles are centred over 160 units at 14px.
+const shortLabel = (label: string) => label.length > 18 ? label.slice(0, 17).trimEnd() + '…' : label
+
+function Player({ item, children }: { item: Item; children: (progress: number) => React.ReactNode }) {
   const { grid, progress, replay } = usePlayback(1)
   return (
     <div className="record-media" ref={grid}>
       <ForesightLink className="scene" to={'/finding/' + item.id}
         onPointerEnter={e => { if (e.pointerType === 'mouse') replay(0) }}
         onFocus={() => replay(0)}>
-        {Scene === 'pair'
-          ? <PairedCrops id={item.id} pair={item.image_compare!} progress={progress[0]} onError={onError} />
-          : <Scene id={item.id} progress={progress[0]} />}
+        {children(progress[0])}
       </ForesightLink>
     </div>
   )

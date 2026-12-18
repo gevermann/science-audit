@@ -22,6 +22,9 @@ import sys
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from explainer_spec_builder import validate_explainer_spec  # noqa: E402
+
 
 def load_database_url() -> str:
     if os.environ.get("DATABASE_URL"):
@@ -206,7 +209,33 @@ def check_invariants(db_url: str, check_proof_sample: int = 0) -> tuple[list[dic
     if rows:
         fail("finding_missing_primary_paper", len(rows), rows)
 
-    # 10. Check sample of public proof PNGs return HTTP 200
+    # 10. Data-driven Stage-4 explainers must pass the same schema and geometry
+    #     checks the web renderer relies on, and paired crops need both crops.
+    rows = query_json(
+        db_url,
+        """
+        SELECT f.id, f.evidence_json #> '{reader_brief,explainer_spec}' AS spec,
+               f.evidence_json #>> '{reader_brief,image_compare,panel_a_url}' AS panel_a_url,
+               f.evidence_json #>> '{reader_brief,image_compare,panel_b_url}' AS panel_b_url
+        FROM findings f
+        WHERE f.evidence_json #> '{reader_brief,explainer_spec}' IS NOT NULL
+          AND f.evidence_json #>> '{reader_brief,explainer_spec}' <> 'null'
+        ORDER BY f.id
+        """,
+    )
+    invalid = []
+    for row in rows:
+        problems = validate_explainer_spec(row["spec"])
+        spec = row["spec"]
+        if (isinstance(spec, dict) and spec.get("kind") == "paired_crops"
+                and not (row["panel_a_url"] and row["panel_b_url"])):
+            problems.append("paired_crops requires reader_brief.image_compare panel_a_url and panel_b_url")
+        if problems:
+            invalid.append({"id": row["id"], "errors": problems[:3]})
+    if invalid:
+        fail("invalid_explainer_spec", len(invalid), invalid)
+
+    # 11. Check sample of public proof PNGs return HTTP 200
     if check_proof_sample > 0:
         sample_rows = query_json(
             db_url,

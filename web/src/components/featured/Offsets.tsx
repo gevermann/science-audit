@@ -3641,13 +3641,23 @@ function Channels({ controls, progress }: ChannelControls & { progress: number }
   )
 }
 
-export function Offsets({ id, progress }: { id: number; progress: number }) {
-  const example = examples[id]
-  if (!example) return null
-  if ('controls' in example) return <Channels controls={example.controls} progress={progress} />
-  const { title, source, colA, colB, rows, matched, total, result, scope } = example
+export type OffsetFrame = {
+  title: string
+  source: string
+  colA: string
+  colB: string
+  shiftUnit?: string
+  rows: [a: string, b: string, delta: string, sharedTail: string][]
+  // Full result line, e.g. "9 of 9 pairs differ by exactly 1 cycle".
+  caption: string
+  // Fraction of the tally bar to fill, 0 to 1.
+  fill: number
+  scope: string
+}
+
+export function OffsetScene({ frame, progress }: { frame: OffsetFrame; progress: number }) {
+  const { title, source, colA, colB, rows, caption, fill, scope } = frame
   const tally = ease(progress, 0.62, 0.22)
-  const caption = `${matched} of ${total} ${result}`
   const longTail = rows.some(([, , , tail]) => tail.length > 10)
   const monoSize = longTail
     ? 10.5
@@ -3657,7 +3667,7 @@ export function Offsets({ id, progress }: { id: number; progress: number }) {
   const cw = monoSize * 0.6 // IBM Plex Mono
   return (
     <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
-      aria-label={`${title}, ${source}. ${colA} to ${colB}: ${rows.map(r => r[2]).join(', ')} ${example.shiftUnit ?? 'points'}. ${caption}. ${scope}`}
+      aria-label={`${title}, ${source}. ${colA} to ${colB}: ${rows.map(r => r[2]).join(', ')} ${frame.shiftUnit ?? 'points'}. ${caption}. ${scope}`}
       fontFamily="DM Sans, sans-serif" fill="#21172a" fontSize="14">
       <text x="20" y="25" fontWeight="700" fontSize="15">{title}</text>
       <text x="340" y="25" fill={muted} textAnchor="end">{source}</text>
@@ -3696,11 +3706,19 @@ export function Offsets({ id, progress }: { id: number; progress: number }) {
         })}
       </g>
       <rect x="20" y="173" width="320" height="7" rx="2" fill="#e3dfd6" />
-      <rect x="20" y="173" width={320 * tally * matched / total} height="7" rx="2" fill={teal} />
+      <rect x="20" y="173" width={320 * tally * fill} height="7" rx="2" fill={teal} />
       <g opacity={ease(progress, 0.74, 0.13)}>
         <text x="20" y="202" fontWeight="700" fontSize="15" fill={teal}>{caption}</text>
         <text x="20" y="223" fill={muted} fontSize="13">{scope}</text>
       </g>
     </svg>
   )
+}
+
+export function Offsets({ id, progress }: { id: number; progress: number }) {
+  const example = examples[id]
+  if (!example) return null
+  if ('controls' in example) return <Channels controls={example.controls} progress={progress} />
+  const { matched, total, result, ...rest } = example
+  return <OffsetScene progress={progress} frame={{ ...rest, caption: `${matched} of ${total} ${result}`, fill: matched / total }} />
 }

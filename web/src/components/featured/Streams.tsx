@@ -67,10 +67,10 @@ const muted = '#716772'
 const mono = '"IBM Plex Mono", monospace'
 const clamp = (t: number) => Math.max(0, Math.min(1, t))
 
-type Samples = readonly [number, number, number, number]
+export type Samples = readonly [number, number, number, number]
 
 // Each draw is scaled as offset + scale × draw, then rounded.
-type Affine = { offset: number; scale: number; decimals: number }
+export type Affine = { offset: number; scale: number; decimals: number }
 
 // A nonlinear, row-wise or fitted rule, written exactly as audited.
 type Custom = {
@@ -84,7 +84,7 @@ type Custom = {
   note: string
 }
 
-type Example = {
+export type Example = {
   generator: string
   source: string
   column: string
@@ -1109,7 +1109,7 @@ function Coverage({ blocks, progress }: { blocks: Example['blocks']; progress: n
 // Fit a note to the 324-unit card width.
 const fitted = (text: string, size: number) => Math.min(size, 316 / (0.56 * text.length))
 
-function Replay({ example, progress }: { example: Example; progress: number }) {
+export function Replay({ example, progress }: { example: Example; progress: number }) {
   const { generator, source, column, cells, firstRow, draws, published, result, scope } = example
   const clock = (progress - 0.04) / 0.135
   const current = Math.floor(clock)
@@ -1186,9 +1186,10 @@ function Replay({ example, progress }: { example: Example; progress: number }) {
   )
 }
 
-export function Streams({ id, progress }: { id: number; progress: number }) {
-  const example = examples[id]
-  if (!example) return null
+export type StreamExample = Example & Affine
+
+// Reusable card for any affine stream example, including ones loaded from the database.
+export function StreamScene({ example, progress }: { example: Example; progress: number }) {
   return (
     <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
       aria-label={`${example.generator}. ${example.result}. ${example.scope}.`}
@@ -1196,4 +1197,10 @@ export function Streams({ id, progress }: { id: number; progress: number }) {
       <Replay example={example} progress={progress} />
     </svg>
   )
+}
+
+export function Streams({ id, progress }: { id: number; progress: number }) {
+  const example = examples[id]
+  if (!example) return null
+  return <StreamScene example={example} progress={progress} />
 }

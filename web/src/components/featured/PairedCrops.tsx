@@ -801,13 +801,19 @@ function ease(p: number, a: number, b: number) {
   return t * t * (3 - 2 * t)
 }
 
-export function PairedCrops({ id, progress, pair, onError }: {
+// Catalogued findings use the labels above. Findings loaded from the database
+// pass labelA, labelB and alignedFade instead, so no catalog entry is needed.
+export function PairedCrops({ id, progress, pair, onError, labelA, labelB, alignedFade }: {
   id: number
   progress: number
   pair: ImageCompareData
   onError: () => void
+  labelA?: string
+  labelB?: string
+  alignedFade?: boolean
 }) {
-  const [a, b, aligned] = pairs[id]
+  const catalogued = pairs[id]
+  const [a, b, aligned] = catalogued ?? [labelA ?? pair.panel_a_label, labelB ?? pair.panel_b_label, alignedFade ?? false]
   const join = ease(progress, 0.1, 0.3) - ease(progress, 0.75, 0.94)
   const reveal = ease(progress, 0.38, 0.66)
   const emphasis = join * (1 - 2 * reveal)
@@ -815,7 +821,7 @@ export function PairedCrops({ id, progress, pair, onError }: {
 
   return (
     <svg viewBox="0 0 360 240" width="100%" display="block" role="img"
-      aria-label={pair.panel_a_label + ' and ' + pair.panel_b_label}
+      aria-label={(labelA ?? pair.panel_a_label) + ' and ' + (labelB ?? pair.panel_b_label)}
       fontFamily="DM Sans, sans-serif" fill="#21172a" fontSize="14" fontWeight="600">
       {[a, b].map((label, i) => {
         const overlay = aligned ? join : 0

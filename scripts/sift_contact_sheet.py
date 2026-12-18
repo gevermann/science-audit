@@ -1,0 +1,1237 @@
+#!/usr/bin/env python3
+"""High-Throughput batch_v3/sift_overlap Contact-Sheet Vision Triage Pipeline.
+
+Queries untouched `batch_v3/sift_overlap` scanner hits from Postgres, applies
+deterministic metadata and geometric pre-filters before downloading anything,
+fetches only the target figure assets from s3://pmc-oa-opendata (with PMC/Springer
+fallbacks and local disk caching), verifies pixel quality + SIFT-aligned ZNCC,
+and packs surviving pairs into high-resolution 3x4 PNG contact sheets with a
+companion manifest.json ready for cheap single-pass vision triage.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import math
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote, urlparse
+
+import cv2
+import numpy as np
+import requests
+from defusedxml import ElementTree as ET
+from PIL import Image, ImageDraw, ImageFont
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from scripts.audit_db import connect
+
+S3_BASE = "https://pmc-oa-opendata.s3.amazonaws.com/"
+OA_FCGI = "https://www.ncbi.nlm.nih.gov/pmc/utils/oa/oa.fcgi"
+SPRINGER_MEDIA = "https://media.springernature.com/full/springer-static/image/art%3A"
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
+ARTIFACT_NAME_RX = re.compile(
+    r"(?:^|[_\-.])(?:table|tbl|toc|graphical[_\-]?abstract|logo|banner|cover|equation|eq\d+|scheme|sch\d+)(?:$|[_\-.0-9])",
+    re.IGNORECASE,
+)
+
+# Contact sheet visual layout constants
+CELL_W = 820
+CELL_H = 440
+HEADER_H = 50
+PANEL_PAD = 6
+DIVIDER_W = 4
+SHEET_PAD = 12
+CELL_GAP = 10
+
+
+def normalize_asset_name(name: str) -> str:
+    """Strip leading numeric archive index prefix (e.g. '5-nihms316493f3.jpg' -> 'nihms316493f3.jpg')."""
+    return re.sub(r"^\d+-", "", Path(str(name)).name)
+
+
+def short_fig_label(name: str, max_len: int = 22) -> str:
+    """Compact human-readable figure identifier for contact-sheet headers."""
+    stem = Path(normalize_asset_name(name)).stem
+    # Try to extract concise fig tag if present (e.g. Fig3, f0003, gr1, g002)
+    m = re.search(r"(?:^|[_\-.])(s?fig(?:ure)?[_\-]?\d+[a-z]?|f0*\d+[a-z]?|gr\d+|g0*\d+)(?:$|[_\-.])", stem, re.IGNORECASE)
+    if m:
+        label = m.group(1)
+        if len(label) <= max_len:
+            return label
+    if len(stem) <= max_len:
+        return stem
+    return stem[: max_len - 1] + "…"
+
+
+def parse_box(raw: Any) -> tuple[int, int, int, int] | None:
+    """Parse [x, y, w, h] into an integer 4-tuple, or None if invalid."""
+    if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+        return None
+    try:
+        x, y, w, h = (int(round(float(v))) for v in raw)
+    except (TypeError, ValueError):
+        return None
+    if w <= 0 or h <= 0 or x < 0 or y < 0:
+        return None
+    return (x, y, w, h)
+
+
+def box_iou_and_overlap(
+    box_a: tuple[int, int, int, int], box_b: tuple[int, int, int, int]
+) -> tuple[float, float]:
+    """Return (IoU, intersection / min_area) for two (x, y, w, h) boxes."""
+    ax, ay, aw, ah = box_a
+    bx, by, bw, bh = box_b
+    ix1 = max(ax, bx)
+    iy1 = max(ay, by)
+    ix2 = min(ax + aw, bx + bw)
+    iy2 = min(ay + ah, by + bh)
+    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+    area_a = aw * ah
+    area_b = bw * bh
+    union = area_a + area_b - inter
+    iou = inter / float(union) if union > 0 else 0.0
+    min_area = min(area_a, area_b)
+    overlap_min = inter / float(min_area) if min_area > 0 else 0.0
+    return iou, overlap_min
+
+
+def homography_metrics(
+    matrix: Any,
+    box_a: tuple[int, int, int, int],
+    box_b: tuple[int, int, int, int],
+) -> dict[str, float] | None:
+    """Validate 3x3 homography mapping panel B -> panel A and return geometric metrics."""
+    try:
+        H = np.asarray(matrix, dtype=np.float64)
+    except (TypeError, ValueError):
+        return None
+    if H.shape != (3, 3) or not np.all(np.isfinite(H)):
+        return None
+    if abs(H[2, 2]) < 1e-9:
+        return None
+    H = H / H[2, 2]
+
+    # Reject severe projective distortion (common in collinear axis/text false matches)
+    if abs(H[2, 0]) > 0.005 or abs(H[2, 1]) > 0.005:
+        return None
+
+    lin = H[:2, :2]
+    det = float(lin[0, 0] * lin[1, 1] - lin[0, 1] * lin[1, 0])
+    if abs(det) < 0.08 or abs(det) > 12.0:
+        return None
+
+    sx = math.hypot(float(lin[0, 0]), float(lin[1, 0]))
+    sy = math.hypot(float(lin[0, 1]), float(lin[1, 1]))
+    if min(sx, sy) < 0.25 or max(sx, sy) > 4.0:
+        return None
+    aniso = max(sx, sy) / max(min(sx, sy), 1e-9)
+    if aniso > 1.85:
+        return None
+
+    aw, ah = float(box_a[2]), float(box_a[3])
+    bw, bh = float(box_b[2]), float(box_b[3])
+    corners_a = np.float32([[0, 0], [aw, 0], [aw, ah], [0, ah]])
+    corners_b = np.float32([[[0, 0], [bw, 0], [bw, bh], [0, bh]]])
+    projected = cv2.perspectiveTransform(corners_b, H)[0]
+    if not np.all(np.isfinite(projected)) or not cv2.isContourConvex(projected):
+        return None
+    overlap_area = max(0.0, float(cv2.intersectConvexConvex(corners_a, projected)[0]))
+    min_area = min(aw * ah, bw * bh)
+    overlap_frac = overlap_area / min_area if min_area > 0 else 0.0
+
+    shift = float(max(abs(H[0, 2]), abs(H[1, 2])))
+    rotation = abs(math.degrees(math.atan2(float(lin[1, 0]), float(lin[0, 0]))))
+    if rotation > 180.0:
+        rotation = 360.0 - rotation
+
+    return {
+        "det": det,
+        "scale_x": sx,
+        "scale_y": sy,
+        "aniso": aniso,
+        "overlap_area": overlap_area,
+        "overlap_frac": overlap_frac,
+        "shift": shift,
+        "rotation": rotation,
+    }
+
+
+def prefilter_pair(
+    pair: dict[str, Any],
+    *,
+    min_inliers: int = 25,
+    min_score: float = 0.70,
+    hit_score: float = 0.95,
+    min_box_side: int = 48,
+    min_box_area: int = 4800,
+) -> tuple[bool, str, dict[str, Any]]:
+    """Deterministic metadata & geometry pre-filter before downloading any image.
+
+    Returns (passed, reason, enriched_metrics).
+    """
+    if hit_score < min_score:
+        return False, "low_hit_score", {}
+
+    a = pair.get("a")
+    b = pair.get("b")
+    if (
+        not isinstance(a, (list, tuple))
+        or len(a) != 2
+        or not isinstance(b, (list, tuple))
+        or len(b) != 2
+    ):
+        return False, "malformed_ab", {}
+
+    file_a, raw_box_a = str(a[0]), a[1]
+    file_b, raw_box_b = str(b[0]), b[1]
+    box_a = parse_box(raw_box_a)
+    box_b = parse_box(raw_box_b)
+    if box_a is None or box_b is None:
+        return False, "malformed_box", {}
+
+    try:
+        inliers = int(pair.get("inliers", 0))
+        stored_zncc = float(pair.get("zncc", 0.0))
+        stored_null = float(pair.get("null", 0.0))
+    except (TypeError, ValueError):
+        return False, "malformed_metrics", {}
+
+    if inliers < min_inliers:
+        return False, "low_inliers", {}
+
+    if stored_zncc < 0.65:
+        return False, "low_stored_zncc", {}
+    if stored_null > 0.35 or (stored_zncc - stored_null) < 0.35:
+        return False, "high_null_periodic", {}
+
+    # Reject tiny boxes or extreme thin-strip boxes (axes, scale bars, text lines, legends)
+    for _, _, w, h in (box_a, box_b):
+        if min(w, h) < min_box_side or (w * h) < min_box_area:
+            return False, "tiny_box", {}
+        aspect = max(w / float(h), h / float(w))
+        if aspect > 5.0:
+            return False, "extreme_aspect_ratio", {}
+
+    asset_a = normalize_asset_name(file_a)
+    asset_b = normalize_asset_name(file_b)
+    same_figure = asset_a == asset_b
+
+    # Reject obvious non-experimental figure filenames (tables, TOC icons, logos, schemes)
+    if ARTIFACT_NAME_RX.search(asset_a) and ARTIFACT_NAME_RX.search(asset_b):
+        return False, "artifact_filename", {}
+
+    # Same-figure self-overlap / identical-box / same-panel check
+    if same_figure:
+        iou, overlap_min = box_iou_and_overlap(box_a, box_b)
+        if iou > 0.15 or overlap_min > 0.25:
+            return False, "self_overlap", {}
+        if (
+            abs(box_a[0] - box_b[0]) < 10
+            and abs(box_a[1] - box_b[1]) < 10
+            and abs(box_a[2] - box_b[2]) < 10
+            and abs(box_a[3] - box_b[3]) < 10
+        ):
+            return False, "identical_box", {}
+
+    geom = homography_metrics(pair.get("matrix"), box_a, box_b)
+    if geom is None:
+        return False, "bad_homography", {}
+    if geom["overlap_area"] < 1600.0 or geom["overlap_frac"] < 0.10:
+        return False, "low_homography_overlap", {}
+
+    channels = pair.get("channels") or ["lightness", "lightness"]
+    mirror = bool(pair.get("mirror", False))
+
+    # Reject obvious same-figure fluorescence channel-merge registration slots
+    if (
+        same_figure
+        and isinstance(channels, (list, tuple))
+        and len(channels) == 2
+        and channels[0] != channels[1]
+        and not mirror
+        and geom["rotation"] < 3.0
+        and geom["shift"] <= 5.0
+        and abs(box_a[2] - box_b[2]) <= 4
+        and abs(box_a[3] - box_b[3]) <= 4
+        and (abs(box_a[0] - box_b[0]) <= 12 or abs(box_a[1] - box_b[1]) <= 12)
+    ):
+        return False, "channel_merge_grid", {}
+
+    # Compute priority score favoring cross-figure, mirror/rotation, high inliers, large area
+    margin = max(0.0, stored_zncc - stored_null)
+    min_area = float(min(box_a[2] * box_a[3], box_b[2] * box_b[3]))
+    priority = margin * math.log1p(inliers) * math.log1p(geom["overlap_area"])
+    if not same_figure:
+        priority *= 1.45
+    if mirror:
+        priority *= 1.25
+    if geom["rotation"] >= 10.0:
+        priority *= 1.15
+    if min_area >= 25000.0:
+        priority *= 1.10
+
+    return True, "ok", {
+        "file_a": file_a,
+        "file_b": file_b,
+        "asset_a": asset_a,
+        "asset_b": asset_b,
+        "box_a": box_a,
+        "box_b": box_b,
+        "same_figure": same_figure,
+        "inliers": inliers,
+        "stored_zncc": stored_zncc,
+        "stored_null": stored_null,
+        "mirror": mirror,
+        "channels": list(channels) if isinstance(channels, (list, tuple)) else ["lightness", "lightness"],
+        "matrix": pair.get("matrix"),
+        "priority": round(priority, 4),
+        **geom,
+    }
+
+
+def select_best_pair(
+    evidence_json: dict[str, Any],
+    *,
+    min_inliers: int = 25,
+    min_score: float = 0.70,
+    hit_score: float = 0.95,
+) -> tuple[dict[str, Any] | None, str]:
+    """Evaluate top-level hit + any `other_examples`, returning the highest-priority passing pair."""
+    if not isinstance(evidence_json, dict):
+        return None, "missing_evidence"
+
+    candidates = [evidence_json]
+    others = evidence_json.get("other_examples")
+    if isinstance(others, list):
+        candidates.extend(o for o in others if isinstance(o, dict))
+
+    best: dict[str, Any] | None = None
+    first_reason = "no_candidates"
+    for idx, cand in enumerate(candidates):
+        ok, reason, info = prefilter_pair(
+            cand,
+            min_inliers=min_inliers,
+            min_score=min_score,
+            hit_score=hit_score,
+        )
+        if not ok:
+            if idx == 0:
+                first_reason = reason
+            continue
+        if best is None or info["priority"] > best["priority"]:
+            best = info
+
+    if best is None:
+        return None, first_reason
+    return best, "ok"
+
+
+def query_candidates(
+    conn: Any,
+    *,
+    journal: str = "prestigious",
+    min_inliers: int = 25,
+    min_score: float = 0.70,
+    max_fetch: int = 300,
+) -> list[dict[str, Any]]:
+    """Query untouched batch_v3/sift_overlap hits from Postgres (max 1 hit per paper)."""
+    journal_clause = ""
+    if journal == "prestigious":
+        journal_clause = (
+            "AND LOWER(COALESCE(p.journal_canonical, g.journal, '')) NOT LIKE '%%plos one%%'"
+        )
+    elif journal == "plos_one":
+        journal_clause = (
+            "AND LOWER(COALESCE(p.journal_canonical, g.journal, '')) LIKE '%%plos one%%'"
+        )
+    elif journal != "all":
+        raise ValueError(f"Unsupported --journal value: {journal!r}")
+
+    sql = f"""
+        WITH per_paper AS (
+            SELECT DISTINCT ON (sh.paper_id)
+                sh.id AS hit_id,
+                sh.paper_id,
+                sh.score,
+                sh.evidence_json,
+                sh.source_metadata,
+                COALESCE(p.doi, g.doi) AS doi,
+                COALESCE(p.journal_canonical, g.journal, '') AS journal,
+                COALESCE(p.year, g.year) AS year,
+                COALESCE(p.citations, g.citations, 0) AS citations,
+                g.s3_key,
+                g.ftp_path
+            FROM scanner_hits sh
+            JOIN grade_s_candidates g ON g.pmcid = sh.paper_id
+            LEFT JOIN papers p ON p.pmcid = sh.paper_id
+            WHERE sh.scanner_name = 'batch_v3/sift_overlap'
+              AND sh.status = 'new'
+              AND sh.score >= %s
+              AND (
+                  COALESCE((sh.evidence_json->>'inliers')::int, 0) >= %s
+                  OR sh.evidence_json ? 'other_examples'
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM findings f
+                  WHERE f.paper_id = sh.paper_id
+                    AND f.effective_verdict = 'confirmed'
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM scanner_hits sh2
+                  WHERE sh2.paper_id = sh.paper_id
+                    AND sh2.status = 'promoted'
+              )
+              {journal_clause}
+            ORDER BY
+                sh.paper_id,
+                sh.score DESC,
+                COALESCE((sh.evidence_json->>'inliers')::int, 0) DESC,
+                sh.id ASC
+        )
+        SELECT *
+        FROM per_paper
+        ORDER BY
+            citations DESC NULLS LAST,
+            (evidence_json#>>'{{a,0}}' <> evidence_json#>>'{{b,0}}') DESC,
+            COALESCE((evidence_json->>'inliers')::int, 0) DESC,
+            hit_id ASC
+        LIMIT %s
+    """
+    with conn.cursor() as cur:
+        cur.execute(sql, (min_score, min_inliers, max_fetch))
+        return list(cur.fetchall())
+
+
+def make_http_session() -> requests.Session:
+    session = requests.Session()
+    session.headers.update({"User-Agent": "ScienceAuditSiftContactSheet/1.0"})
+    adapter = HTTPAdapter(
+        max_retries=Retry(
+            total=2,
+            backoff_factor=0.5,
+            status_forcelist=[429, 500, 502, 503, 504],
+        ),
+        pool_connections=16,
+        pool_maxsize=16,
+    )
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
+
+
+def _download_url_to_file(session: requests.Session, url: str, dest: Path, max_bytes: int = 80 << 20) -> bool:
+    tmp = dest.with_suffix(dest.suffix + f".tmp.{id(dest)}")
+    try:
+        with session.get(url, stream=True, timeout=(6, 25)) as resp:
+            if resp.status_code != 200:
+                return False
+            cl = resp.headers.get("Content-Length")
+            if cl and cl.isdigit() and int(cl) > max_bytes:
+                return False
+            written = 0
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with tmp.open("wb") as out:
+                for chunk in resp.iter_content(chunk_size=1 << 16):
+                    if not chunk:
+                        continue
+                    written += len(chunk)
+                    if written > max_bytes:
+                        tmp.unlink(missing_ok=True)
+                        return False
+                    out.write(chunk)
+        if written == 0:
+            tmp.unlink(missing_ok=True)
+            return False
+        tmp.replace(dest)
+        return True
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        return False
+
+
+def _render_pdf_first_page(pdf_path: Path, out_png: Path) -> Path | None:
+    """Render first page of a PDF figure to PNG if pdftoppm is available."""
+    pdftoppm = shutil.which("pdftoppm")
+    if not pdftoppm:
+        return None
+    prefix = out_png.with_suffix("")
+    try:
+        subprocess.run(
+            [pdftoppm, "-png", "-r", "150", "-f", "1", "-l", "1", "-singlefile", str(pdf_path), str(prefix)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
+        rendered = prefix.with_suffix(".png")
+        return rendered if rendered.is_file() else None
+    except Exception:
+        return None
+
+
+def fetch_paper_assets(
+    paper_id: str,
+    needed_assets: set[str],
+    *,
+    s3_key: str | None = None,
+    doi: str | None = None,
+    ftp_path: str | None = None,
+    cache_dir: Path = Path("/tmp/sift_sheets/cache"),
+    session: requests.Session | None = None,
+) -> dict[str, Path]:
+    """Fetch only the needed figure assets for `paper_id`, using local disk cache.
+
+    Priority order:
+      1. Local cache (<cache_dir>/<paper_id>/<asset>)
+      2. Direct S3 GET using s3_key prefix (<S3_BASE>/<prefix>/<asset>)
+      3. S3 ListObjectsV2 under <paper_id>. -> download only matching files
+      4. Springer Nature media fallback (for 10.1038/ 10.1007/ 10.1186/ DOIs)
+      5. PMC OA FTP .tar.gz fallback -> extract only matching files
+    """
+    sess = session or make_http_session()
+    paper_cache = cache_dir / paper_id
+    paper_cache.mkdir(parents=True, exist_ok=True)
+
+    found: dict[str, Path] = {}
+    missing: set[str] = set()
+    for asset in needed_assets:
+        cached = paper_cache / asset
+        if cached.is_file() and cached.stat().st_size > 0:
+            found[asset] = cached
+        else:
+            missing.add(asset)
+
+    if not missing:
+        return found
+
+    # Strategy 1: Direct S3 GET from s3_key prefix
+    if s3_key and "/" in s3_key and not s3_key.endswith((".tar.gz", ".tgz")):
+        prefix = s3_key.split("/", 1)[0]
+        for asset in list(missing):
+            url = S3_BASE + quote(f"{prefix}/{asset}")
+            dest = paper_cache / asset
+            if _download_url_to_file(sess, url, dest):
+                found[asset] = dest
+                missing.discard(asset)
+
+    if not missing:
+        return found
+
+    # Strategy 2: S3 ListObjectsV2 for <paper_id>. (handles missing s3_key or different version/subdir)
+    try:
+        params: dict[str, Any] = {"list-type": 2, "prefix": f"{paper_id}."}
+        versions: dict[int, list[str]] = {}
+        while True:
+            resp = sess.get(S3_BASE, params=params, timeout=15)
+            if resp.status_code != 200:
+                break
+            root = ET.fromstring(resp.content)
+            for item in root.findall("{*}Contents"):
+                k = item.findtext("{*}Key") or ""
+                m = re.match(re.escape(paper_id) + r"\.(\d+)/", k)
+                if m:
+                    versions.setdefault(int(m.group(1)), []).append(k)
+            token = root.findtext("{*}NextContinuationToken")
+            if not token:
+                break
+            params["continuation-token"] = token
+        if versions:
+            latest_keys = versions[max(versions)]
+            by_name = {Path(k).name: k for k in latest_keys}
+            by_lower = {Path(k).name.lower(): k for k in latest_keys}
+            for asset in list(missing):
+                key = by_name.get(asset) or by_lower.get(asset.lower())
+                if key:
+                    dest = paper_cache / asset
+                    if _download_url_to_file(sess, S3_BASE + quote(key), dest):
+                        found[asset] = dest
+                        missing.discard(asset)
+    except Exception:
+        pass
+
+    if not missing:
+        return found
+
+    # Strategy 3: Springer Nature direct media fallback
+    if doi and any(doi.startswith(pfx) for pfx in ("10.1038/", "10.1007/", "10.1186/")):
+        doi_enc = quote(doi, safe="")
+        for asset in list(missing):
+            # Springer serves both .png and .jpg under springer-static
+            candidates = [asset]
+            if asset.lower().endswith(".jpg"):
+                candidates.append(asset[:-4] + ".png")
+            for cand_name in candidates:
+                url = f"{SPRINGER_MEDIA}{doi_enc}/{quote(cand_name)}"
+                dest = paper_cache / asset
+                if _download_url_to_file(sess, url, dest):
+                    found[asset] = dest
+                    missing.discard(asset)
+                    break
+
+    if not missing:
+        return found
+
+    # Strategy 4: PMC OA FTP tar.gz fallback (extract only needed files)
+    try:
+        path = urlparse(ftp_path or "").path.lstrip("/")
+        if not path:
+            resp = sess.get(OA_FCGI, params={"id": paper_id}, timeout=15)
+            if resp.status_code == 200:
+                link = ET.fromstring(resp.content).find(".//link[@format='tgz']")
+                if link is not None:
+                    path = urlparse(link.attrib["href"]).path.lstrip("/")
+        if path:
+            tgz_url = (
+                "https://ftp.ncbi.nlm.nih.gov/"
+                + ("" if path.startswith("pub/") else "pub/pmc/")
+                + quote(path)
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                tgz_path = Path(tmp) / "article.tgz"
+                if _download_url_to_file(sess, tgz_url, tgz_path, max_bytes=120 << 20):
+                    missing_lower = {m.lower(): m for m in missing}
+                    with tarfile.open(tgz_path, "r:gz") as tf:
+                        for member in tf:
+                            if not member.isfile():
+                                continue
+                            bname = Path(member.name).name
+                            target_asset = missing_lower.get(bname.lower())
+                            if not target_asset:
+                                continue
+                            src = tf.extractfile(member)
+                            if src is None:
+                                continue
+                            dest = paper_cache / target_asset
+                            dest.write_bytes(src.read())
+                            found[target_asset] = dest
+                            missing.discard(target_asset)
+                            if not missing:
+                                break
+    except Exception:
+        pass
+
+    return found
+
+
+def load_image_bgr(path: Path) -> np.ndarray | None:
+    """Load an image (or first page of a PDF) into OpenCV BGR format."""
+    if path.suffix.lower() == ".pdf":
+        rendered = _render_pdf_first_page(path, path.with_suffix(".page1.png"))
+        if rendered is None:
+            return None
+        path = rendered
+    img = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    if img is not None:
+        return img
+    # Fallback via Pillow (handles CMYK JPEGs, unusual TIFFs, WebP)
+    try:
+        with Image.open(path) as pil_im:
+            rgb = pil_im.convert("RGB")
+            return cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR)
+    except Exception:
+        return None
+
+
+def extract_crop(image: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray | None:
+    """Safely extract (x, y, w, h) crop from BGR image, allowing minor 2px boundary clamp."""
+    ih, iw = image.shape[:2]
+    x, y, w, h = box
+    if x >= iw or y >= ih or x + w <= 0 or y + h <= 0:
+        return None
+    # Reject wildly out-of-bounds coordinates (indicates mismatched figure resolution)
+    if x + w > iw + max(6, int(0.05 * iw)) or y + h > ih + max(6, int(0.05 * ih)):
+        return None
+    x1 = max(0, x)
+    y1 = max(0, y)
+    x2 = min(iw, x + w)
+    y2 = min(ih, y + h)
+    if (x2 - x1) < 24 or (y2 - y1) < 24:
+        return None
+    return image[y1:y2, x1:x2].copy()
+
+
+def check_crop_quality(crop: np.ndarray) -> tuple[bool, str]:
+    """Reject degenerate flat/blank crops and obvious text/table/bar-chart/axis line-art."""
+    if crop is None or crop.size == 0:
+        return False, "empty_crop"
+    h, w = crop.shape[:2]
+    if min(h, w) < 24:
+        return False, "tiny_crop"
+
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    std = float(gray.std())
+    p2, p98 = np.percentile(gray, [2, 98])
+    if std < 8.0 or (p98 - p2) < 20.0:
+        return False, "flat_crop"
+
+    near_white = float((gray > 245).mean())
+    near_black = float((gray < 10).mean())
+    if near_white > 0.96 or near_black > 0.96:
+        return False, "blank_crop"
+
+    # Text / table / line-chart / axis artifact detector:
+    # Pure white background + bimodal sharp ink with very few midtones (unlike gels/H&E/microscopy)
+    bright_bg = float((gray > 235).mean())
+    midtones = float(((gray >= 70) & (gray <= 220)).mean())
+    if bright_bg > 0.78 and midtones < 0.06:
+        # Check for text-like glyph connected components or long thin axis lines
+        ink = (gray < 170).astype(np.uint8)
+        n_labels, _, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+        if n_labels > 1:
+            comp = stats[1:]
+            # Text glyphs: small, regular height
+            glyphs = comp[(comp[:, 4] >= 4) & (comp[:, 3] >= 3) & (comp[:, 2] <= 2.2 * comp[:, 3])]
+            if len(glyphs) >= 8:
+                med_h = float(np.median(glyphs[:, 3]))
+                regular = glyphs[np.abs(glyphs[:, 3] - med_h) <= 0.45 * med_h]
+                if len(regular) >= 8 and regular[:, 4].sum() >= 0.30 * max(1, int(ink.sum())):
+                    return False, "text_panel"
+            # Axis / table rules: long thin horizontal or vertical strokes
+            thin_h = comp[(comp[:, 2] >= 0.45 * w) & (comp[:, 3] <= max(4, int(0.03 * h)))]
+            thin_v = comp[(comp[:, 3] >= 0.45 * h) & (comp[:, 2] <= max(4, int(0.03 * w)))]
+            if (len(thin_h) + len(thin_v)) >= 2:
+                return False, "chart_or_table_lines"
+        # Even without detected glyphs, >88% pure white with <3% midtones is sparse line-art
+        if bright_bg > 0.88 and midtones < 0.03:
+            return False, "sparse_line_art"
+
+    return True, "ok"
+
+
+def _zncc_1d(u: np.ndarray, v: np.ndarray) -> float:
+    u = u.astype(np.float64)
+    v = v.astype(np.float64)
+    u -= u.mean()
+    v -= v.mean()
+    denom = math.sqrt(float((u * u).sum() * (v * v).sum()))
+    if denom < 1e-9:
+        return 0.0
+    return float((u * v).sum() / denom)
+
+
+def compute_overlap_zncc_homography(
+    crop_a: np.ndarray, crop_b: np.ndarray, H: np.ndarray
+) -> tuple[float, float]:
+    """Warp crop_b into crop_a via 3x3 homography H and compute best ZNCC + overlap fraction."""
+    ah, aw = crop_a.shape[:2]
+    bh, bw = crop_b.shape[:2]
+    warped = cv2.warpPerspective(
+        crop_b, H, (aw, ah), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0)
+    )
+    mask = (
+        cv2.warpPerspective(
+            np.full((bh, bw), 255, dtype=np.uint8), H, (aw, ah), flags=cv2.INTER_NEAREST
+        )
+        > 127
+    )
+    if int(mask.sum()) < 400:
+        return 0.0, 0.0
+    kernel = np.ones((5, 5), np.uint8)
+    mask = cv2.erode(mask.astype(np.uint8), kernel, iterations=1) > 0
+    area = int(mask.sum())
+    overlap_frac = area / float(aw * ah)
+    if area < 400 or overlap_frac < 0.08:
+        return 0.0, overlap_frac
+
+    ga_gray = cv2.cvtColor(crop_a, cv2.COLOR_BGR2GRAY)
+    gb_gray = cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY)
+    best = _zncc_1d(ga_gray[mask], gb_gray[mask])
+
+    # Individual color channels (handles fluorescence / pseudocolor shifts)
+    for c in range(3):
+        z = _zncc_1d(crop_a[:, :, c][mask], warped[:, :, c][mask])
+        if z > best:
+            best = z
+
+    # Gradient magnitude ZNCC (invariant to stain/brightness/contrast inversion)
+    grad_a = np.hypot(
+        cv2.Sobel(ga_gray, cv2.CV_32F, 1, 0, ksize=3),
+        cv2.Sobel(ga_gray, cv2.CV_32F, 0, 1, ksize=3),
+    )
+    grad_b = np.hypot(
+        cv2.Sobel(gb_gray, cv2.CV_32F, 1, 0, ksize=3),
+        cv2.Sobel(gb_gray, cv2.CV_32F, 0, 1, ksize=3),
+    )
+    gz = _zncc_1d(grad_a[mask], grad_b[mask])
+    return max(best, gz), overlap_frac
+
+
+def compute_aligned_zncc(
+    crop_a: np.ndarray,
+    crop_b: np.ndarray,
+    matrix: Any,
+    *,
+    fallback_sift: bool = True,
+) -> tuple[float, float]:
+    """Compute aligned ZNCC using stored homography, with optional fast SIFT fallback."""
+    best_zncc = 0.0
+    best_overlap = 0.0
+
+    try:
+        H = np.asarray(matrix, dtype=np.float64)
+        if H.shape == (3, 3) and np.all(np.isfinite(H)):
+            best_zncc, best_overlap = compute_overlap_zncc_homography(crop_a, crop_b, H)
+    except Exception:
+        pass
+
+    if best_zncc >= 0.55 or not fallback_sift:
+        return best_zncc, best_overlap
+
+    # Fast SIFT re-alignment fallback (handles minor crop-box shifts or mirror flips)
+    try:
+        sift = cv2.SIFT_create(nfeatures=1500, contrastThreshold=0.025)
+        bf = cv2.BFMatcher()
+        ga = cv2.cvtColor(crop_a, cv2.COLOR_BGR2GRAY)
+        gb = cv2.cvtColor(crop_b, cv2.COLOR_BGR2GRAY)
+        kp_a, des_a = sift.detectAndCompute(ga, None)
+        if des_a is None or len(kp_a) < 8:
+            return best_zncc, best_overlap
+        bh, bw = gb.shape[:2]
+        flips = [
+            (None, np.eye(3, dtype=np.float64)),
+            (1, np.array([[-1.0, 0.0, float(bw)], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])),
+            (0, np.array([[1.0, 0.0, 0.0], [0.0, -1.0, float(bh)], [0.0, 0.0, 1.0]])),
+        ]
+        for flip_code, F_mat in flips:
+            gb_f = gb if flip_code is None else cv2.flip(gb, flip_code)
+            kp_b, des_b = sift.detectAndCompute(gb_f, None)
+            if des_b is None or len(kp_b) < 8:
+                continue
+            matches = bf.knnMatch(des_b, des_a, k=2)
+            good = [m for pair in matches if len(pair) == 2 for m, n in [pair] if m.distance < 0.78 * n.distance]
+            if len(good) < 8:
+                continue
+            pts_b = np.float32([kp_b[m.queryIdx].pt for m in good])
+            pts_a = np.float32([kp_a[m.trainIdx].pt for m in good])
+            M_aff, inl = cv2.estimateAffinePartial2D(pts_b, pts_a, method=cv2.RANSAC, ransacReprojThreshold=3.5)
+            if M_aff is None or inl is None or int(inl.sum()) < 8:
+                continue
+            H_cand = np.vstack([M_aff, [0.0, 0.0, 1.0]]) @ F_mat
+            z, ov = compute_overlap_zncc_homography(crop_a, crop_b, H_cand)
+            if z > best_zncc:
+                best_zncc, best_overlap = z, ov
+    except Exception:
+        pass
+
+    return best_zncc, best_overlap
+
+
+def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    candidates = (
+        [
+            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+        ]
+        if bold
+        else [
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+        ]
+    )
+    for fp in candidates:
+        if Path(fp).is_file():
+            try:
+                return ImageFont.truetype(fp, size=size)
+            except Exception:
+                pass
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def _fit_panel_rgb(bgr: np.ndarray, slot_w: int, slot_h: int) -> Image.Image:
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    im = Image.fromarray(rgb)
+    iw, ih = im.size
+    if iw <= 0 or ih <= 0:
+        return Image.new("RGB", (slot_w, slot_h), (241, 245, 249))
+    scale = min(slot_w / float(iw), slot_h / float(ih))
+    # Cap upscaling at 2.5x so tiny panels don't look overly blurry
+    scale = min(scale, 2.5)
+    nw = max(1, int(round(iw * scale)))
+    nh = max(1, int(round(ih * scale)))
+    return im.resize((nw, nh), Image.Resampling.LANCZOS)
+
+
+def format_cell_header(entry: dict[str, Any]) -> tuple[str, str]:
+    """Build concise 2-line header text matching the required spec."""
+    hit_id = entry["hit_id"]
+    paper_id = entry["paper_id"]
+    journal = (entry.get("journal") or "Unknown").strip()
+    if len(journal) > 22:
+        journal = journal[:21] + "…"
+    year = entry.get("year") or "?"
+    cites = entry.get("citations") or 0
+    inl = entry["sift_inliers"]
+    zncc = entry["aligned_zncc"]
+    fig_a = short_fig_label(entry["fig_a"], max_len=18)
+    fig_b = short_fig_label(entry["fig_b"], max_len=18)
+
+    line1 = f"Hit #{hit_id} | {paper_id} ({journal} {year}, {cites}c)"
+    mirror_tag = " [MIRROR]" if entry.get("mirror") else ""
+    line2 = f"inl={inl} zncc={zncc:.2f} | {fig_a} vs {fig_b}{mirror_tag}"
+    return line1, line2
+
+
+def compose_contact_sheet(
+    entries: list[dict[str, Any]],
+    out_path: Path,
+    *,
+    cols: int = 3,
+    sheet_index: int = 1,
+) -> Path:
+    """Pack candidate pairs into a crisp high-resolution PNG contact sheet."""
+    if not entries:
+        raise ValueError("Cannot compose an empty contact sheet")
+
+    n = len(entries)
+    rows = math.ceil(n / float(cols))
+    sheet_w = SHEET_PAD * 2 + cols * CELL_W + (cols - 1) * CELL_GAP
+    sheet_h = SHEET_PAD * 2 + rows * CELL_H + (rows - 1) * CELL_GAP
+
+    canvas = Image.new("RGB", (sheet_w, sheet_h), (15, 23, 42))
+    draw = ImageDraw.Draw(canvas)
+    font_bold = _load_font(15, bold=True)
+    font_sub = _load_font(14, bold=False)
+    font_badge = _load_font(12, bold=True)
+
+    body_h = CELL_H - HEADER_H
+    slot_w = (CELL_W - DIVIDER_W - PANEL_PAD * 4) // 2
+    slot_h = body_h - PANEL_PAD * 2
+
+    for idx, entry in enumerate(entries):
+        r = idx // cols
+        c = idx % cols
+        cx = SHEET_PAD + c * (CELL_W + CELL_GAP)
+        cy = SHEET_PAD + r * (CELL_H + CELL_GAP)
+
+        # Cell background + border
+        draw.rectangle([cx, cy, cx + CELL_W - 1, cy + CELL_H - 1], fill=(241, 245, 249), outline=(71, 85, 105), width=2)
+        # Header strip
+        draw.rectangle([cx, cy, cx + CELL_W - 1, cy + HEADER_H - 1], fill=(30, 41, 59))
+
+        line1, line2 = format_cell_header(entry)
+        draw.text((cx + 10, cy + 6), line1, fill=(248, 250, 252), font=font_bold)
+        draw.text((cx + 10, cy + 27), line2, fill=(148, 163, 184), font=font_sub)
+
+        # Divider between Panel A and Panel B
+        div_x = cx + (CELL_W - DIVIDER_W) // 2
+        draw.rectangle([div_x, cy + HEADER_H, div_x + DIVIDER_W - 1, cy + CELL_H - 1], fill=(51, 65, 85))
+
+        for side_idx, (crop_key, badge) in enumerate((("crop_a_path", "A"), ("crop_b_path", "B"))):
+            crop_bgr = cv2.imread(str(entry[crop_key]), cv2.IMREAD_COLOR)
+            slot_x0 = cx + PANEL_PAD if side_idx == 0 else div_x + DIVIDER_W + PANEL_PAD
+            slot_y0 = cy + HEADER_H + PANEL_PAD
+
+            if crop_bgr is not None:
+                tile = _fit_panel_rgb(crop_bgr, slot_w, slot_h)
+                px = slot_x0 + (slot_w - tile.width) // 2
+                py = slot_y0 + (slot_h - tile.height) // 2
+                canvas.paste(tile, (px, py))
+
+            # Compact corner badge
+            bx, by = slot_x0 + 2, slot_y0 + 2
+            draw.rectangle([bx, by, bx + 18, by + 18], fill=(15, 23, 42))
+            draw.text((bx + 5, by + 2), badge, fill=(248, 250, 252), font=font_badge)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_path, format="PNG", optimize=True)
+    return out_path
+
+
+def process_candidate(
+    item: dict[str, Any],
+    *,
+    crops_dir: Path,
+    cache_dir: Path,
+    min_zncc: float,
+) -> tuple[dict[str, Any] | None, str]:
+    """Download figure(s), crop matched regions, run pixel & ZNCC checks, save crops."""
+    pair = item["pair"]
+    paper_id = item["paper_id"]
+    hit_id = item["hit_id"]
+    needed = {pair["asset_a"], pair["asset_b"]}
+
+    session = make_http_session()
+    assets = fetch_paper_assets(
+        paper_id,
+        needed,
+        s3_key=item.get("s3_key"),
+        doi=item.get("doi"),
+        ftp_path=item.get("ftp_path"),
+        cache_dir=cache_dir,
+        session=session,
+    )
+    if pair["asset_a"] not in assets or pair["asset_b"] not in assets:
+        return None, "download_missing"
+
+    img_a = load_image_bgr(assets[pair["asset_a"]])
+    img_b = img_a if pair["asset_a"] == pair["asset_b"] else load_image_bgr(assets[pair["asset_b"]])
+    if img_a is None or img_b is None:
+        return None, "decode_failed"
+
+    crop_a = extract_crop(img_a, pair["box_a"])
+    crop_b = extract_crop(img_b, pair["box_b"])
+    if crop_a is None or crop_b is None:
+        return None, "crop_out_of_bounds"
+
+    ok_a, reason_a = check_crop_quality(crop_a)
+    ok_b, reason_b = check_crop_quality(crop_b)
+    if not ok_a and reason_a in ("empty_crop", "tiny_crop", "flat_crop", "blank_crop"):
+        return None, f"crop_a_{reason_a}"
+    if not ok_b and reason_b in ("empty_crop", "tiny_crop", "flat_crop", "blank_crop"):
+        return None, f"crop_b_{reason_b}"
+    # Reject text/chart/table line-art if BOTH panels look like text/charts
+    if not ok_a and not ok_b:
+        return None, f"both_{reason_a}"
+
+    aligned_zncc, overlap_frac = compute_aligned_zncc(crop_a, crop_b, pair["matrix"])
+    if aligned_zncc < min_zncc:
+        return None, "low_aligned_zncc"
+
+    crops_dir.mkdir(parents=True, exist_ok=True)
+    crop_a_path = crops_dir / f"hit_{hit_id}_a.png"
+    crop_b_path = crops_dir / f"hit_{hit_id}_b.png"
+    cv2.imwrite(str(crop_a_path), crop_a)
+    cv2.imwrite(str(crop_b_path), crop_b)
+
+    return {
+        "hit_id": hit_id,
+        "paper_id": paper_id,
+        "doi": item.get("doi"),
+        "journal": item.get("journal") or "",
+        "year": item.get("year"),
+        "citations": int(item.get("citations") or 0),
+        "score": float(item.get("score") or 0.0),
+        "fig_a": pair["asset_a"],
+        "fig_b": pair["asset_b"],
+        "box_a": list(pair["box_a"]),
+        "box_b": list(pair["box_b"]),
+        "same_figure": pair["same_figure"],
+        "mirror": pair["mirror"],
+        "channels": pair["channels"],
+        "sift_inliers": pair["inliers"],
+        "stored_zncc": round(pair["stored_zncc"], 4),
+        "stored_null_zncc": round(pair["stored_null"], 4),
+        "aligned_zncc": round(aligned_zncc, 4),
+        "overlap_frac": round(overlap_frac, 4),
+        "priority_score": pair["priority"],
+        "crop_a_path": str(crop_a_path),
+        "crop_b_path": str(crop_b_path),
+    }, "ok"
+
+
+def build_manifest(
+    *,
+    params: dict[str, Any],
+    stats: dict[str, Any],
+    sheets: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Construct the companion manifest.json structure."""
+    all_cells = [cell for s in sheets for cell in s["cells"]]
+    return {
+        "schema_version": 1,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "params": params,
+        "stats": stats,
+        "sheets": sheets,
+        "cells": all_cells,
+    }
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--journal",
+        choices=("prestigious", "plos_one", "all"),
+        default="prestigious",
+        help="Journal slice to query (default: prestigious)",
+    )
+    parser.add_argument("--min-inliers", type=int, default=25, help="Minimum SIFT inliers (default: 25)")
+    parser.add_argument("--min-score", type=float, default=0.70, help="Minimum scanner_hits.score (default: 0.70)")
+    parser.add_argument("--min-zncc", type=float, default=0.45, help="Minimum post-alignment ZNCC (default: 0.45)")
+    parser.add_argument("--limit", type=int, default=60, help="Target max surviving pairs (default: 60)")
+    parser.add_argument("--max-fetch", type=int, default=None, help="Override max DB rows inspected")
+    parser.add_argument("--out-dir", type=Path, default=Path("/tmp/sift_sheets"), help="Output directory")
+    parser.add_argument("--cache-dir", type=Path, default=Path("/tmp/sift_sheets/cache"), help="Asset cache directory")
+    parser.add_argument("--pairs-per-sheet", type=int, default=12, help="Pairs per PNG sheet (default: 12)")
+    parser.add_argument("--cols", type=int, default=3, help="Columns per contact sheet (default: 3)")
+    parser.add_argument("--workers", type=int, default=8, help="Concurrent download/alignment workers (default: 8)")
+    parser.add_argument("--dry-run", action="store_true", help="Only query DB and run deterministic pre-filter")
+    return parser.parse_args(argv)
+
+
+def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
+    t0 = time.monotonic()
+    max_fetch = args.max_fetch or max(args.limit * 6, 120)
+
+    with connect() as conn:
+        conn.read_only = True
+        rows = query_candidates(
+            conn,
+            journal=args.journal,
+            min_inliers=args.min_inliers,
+            min_score=args.min_score,
+            max_fetch=max_fetch,
+        )
+
+    prefilter_rejected: Counter[str] = Counter()
+    prefiltered: list[dict[str, Any]] = []
+    for row in rows:
+        best_pair, reason = select_best_pair(
+            row["evidence_json"],
+            min_inliers=args.min_inliers,
+            min_score=args.min_score,
+            hit_score=float(row.get("score") or 0.0),
+        )
+        if best_pair is None:
+            prefilter_rejected[reason] += 1
+            continue
+        prefiltered.append({**row, "pair": best_pair})
+
+    stats: dict[str, Any] = {
+        "db_queried": len(rows),
+        "prefilter_passed": len(prefiltered),
+        "prefilter_rejected": sum(prefilter_rejected.values()),
+        "prefilter_rejected_reasons": dict(prefilter_rejected),
+    }
+
+    if args.dry_run:
+        stats["elapsed_seconds"] = round(time.monotonic() - t0, 2)
+        print(json.dumps(stats, indent=2))
+        return stats
+
+    out_dir: Path = args.out_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    crops_dir = out_dir / "crops"
+
+    post_rejected: Counter[str] = Counter()
+    surviving: list[dict[str, Any]] = []
+    attempted = 0
+
+    # Process in bounded waves to avoid downloading far more than --limit
+    wave_size = max(args.workers * 2, 16)
+    cursor = 0
+    while len(surviving) < args.limit and cursor < len(prefiltered):
+        need = args.limit - len(surviving)
+        batch_len = min(max(need + args.workers, wave_size), len(prefiltered) - cursor)
+        batch = prefiltered[cursor : cursor + batch_len]
+        cursor += batch_len
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
+            futs = [
+                pool.submit(
+                    process_candidate,
+                    item,
+                    crops_dir=crops_dir,
+                    cache_dir=args.cache_dir,
+                    min_zncc=args.min_zncc,
+                )
+                for item in batch
+            ]
+            # Preserve citation/priority ordering within each wave
+            for fut in futs:
+                attempted += 1
+                entry, reason = fut.result()
+                if entry is None:
+                    post_rejected[reason] += 1
+                else:
+                    surviving.append(entry)
+                    if len(surviving) >= args.limit:
+                        break
+
+    surviving = surviving[: args.limit]
+
+    sheets_meta: list[dict[str, Any]] = []
+    for s_idx in range(0, len(surviving), args.pairs_per_sheet):
+        chunk = surviving[s_idx : s_idx + args.pairs_per_sheet]
+        sheet_num = (s_idx // args.pairs_per_sheet) + 1
+        sheet_path = out_dir / f"sheet_{sheet_num:03d}.png"
+        compose_contact_sheet(chunk, sheet_path, cols=args.cols, sheet_index=sheet_num)
+        cells = []
+        for c_idx, entry in enumerate(chunk):
+            cells.append(
+                {
+                    "sheet_index": sheet_num,
+                    "sheet_path": str(sheet_path),
+                    "cell_index": c_idx,
+                    "row": c_idx // args.cols,
+                    "col": c_idx % args.cols,
+                    **entry,
+                }
+            )
+        sheets_meta.append(
+            {
+                "sheet_index": sheet_num,
+                "sheet_path": str(sheet_path),
+                "num_pairs": len(chunk),
+                "cells": cells,
+            }
+        )
+
+    elapsed = round(time.monotonic() - t0, 2)
+    stats.update(
+        {
+            "candidates_attempted": attempted,
+            "postfilter_rejected": sum(post_rejected.values()),
+            "postfilter_rejected_reasons": dict(post_rejected),
+            "surviving_pairs": len(surviving),
+            "sheets_written": len(sheets_meta),
+            "elapsed_seconds": elapsed,
+        }
+    )
+
+    params = {
+        "journal": args.journal,
+        "min_inliers": args.min_inliers,
+        "min_score": args.min_score,
+        "min_zncc": args.min_zncc,
+        "limit": args.limit,
+        "pairs_per_sheet": args.pairs_per_sheet,
+        "cols": args.cols,
+        "out_dir": str(out_dir),
+        "cache_dir": str(args.cache_dir),
+    }
+    manifest = build_manifest(params=params, stats=stats, sheets=sheets_meta)
+    manifest_path = out_dir / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2))
+
+    print(
+        f"[sift_contact_sheet] queried={stats['db_queried']} "
+        f"prefilter_ok={stats['prefilter_passed']} "
+        f"attempted={stats['candidates_attempted']} "
+        f"survived={stats['surviving_pairs']} "
+        f"sheets={stats['sheets_written']} "
+        f"elapsed={elapsed}s -> {manifest_path}",
+        flush=True,
+    )
+    return manifest
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    run_pipeline(args)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

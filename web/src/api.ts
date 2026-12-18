@@ -59,6 +59,8 @@ export interface Item extends Publication {
   has_expression_of_concern: boolean
   correction_status?: string
   image_compare?: import('./components/ImageComparator').ImageCompareData
+  // Stage-4 animated explainer stored with the finding; validated at render time.
+  explainer_spec?: import('./components/featured/DynamicExplainer').DynamicExplainerSpec | null
   visual_proofs: Proof[]
 }
 interface Finding extends Item {

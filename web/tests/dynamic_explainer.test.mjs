@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import test from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { runnerImport } from 'vite'
+
+const { module: { DynamicExplainer, parseExplainerSpec } } =
+  await runnerImport('./src/components/featured/DynamicExplainer.tsx')
+
+// Python builder output, so both implementations agree on the schema.
+const built = JSON.parse(execFileSync('python3', ['../scripts/explainer_spec_builder.py', '--samples'], {
+  encoding: 'utf8', maxBuffer: 1 << 24,
+}))
+
+const item = {
+  id: 987654,
+  image_compare: { panel_a_label: 'A', panel_b_label: 'B', panel_a_url: '/a.png', panel_b_url: '/b.png' },
+}
+const render = (spec, progress, it = item) =>
+  renderToStaticMarkup(createElement(DynamicExplainer, { spec, item: it, progress }))
+
+// Hand-written, as a database row would arrive, independent of the Python builder.
+const handwritten = {
+  offsets: {
+    kind: 'offsets', title: 'CLV3 area · µm²', source: 'Suppl. Fig. 6h–i', colA: 'Wild type', colB: 'CLV3::NOA1',
+    shiftLabel: 'µm²', rows: [
+      { label: 'r1', a: '437.664', b: '437.664', shift: '0', tail: '.664' },
+      { label: 'r2', a: '508.792', b: '458.792', shift: '−50', tail: '.792' },
+    ], result: '8 of 8 rows share decimal endings', detail: 'Every difference is a multiple of 10 µm²',
+  },
+  midpoint: {
+    kind: 'averages', variant: 'midpoint', title: 'Acetone FE', source: 'Fig. 19', inputs: ['5.83137', '9.78377'],
+    cells: ['AA11', 'AB11', 'AC11'], value: '7.80757', result: '8 of 8 linked',
+    partition: { label: 'All 8 potentials', total: 8, segments: [
+      { label: 'Offset', count: 6, color: 'teal' }, { label: 'Midpoint', count: 1, color: 'tealMid' },
+      { label: 'Mid − 1.0', count: 1, color: 'tealLight' }], slots: [0, 2, 0, 0, 0, 1, 0, 0] },
+  },
+}
+
+const variants = {
+  offsets: built.offsets,
+  'averages midpoint': built.averages_midpoint,
+  'averages imputed': built.averages_imputed,
+  'averages derived': built.averages_derived,
+  streams: built.streams,
+  paired_crops: built.paired_crops,
+  'series recordings': built.series_recordings,
+  'series scaled': built.series_scaled,
+  'series overlay': built.series_overlay,
+  'series curve_check': built.series_curve_check,
+  'handwritten offsets': handwritten.offsets,
+  'handwritten midpoint': handwritten.midpoint,
+}
+
+for (const [name, spec] of Object.entries(variants)) {
+  test(`${name} validates and renders accessible, finite, animated frames`, () => {
+    assert.ok(parseExplainerSpec(spec), 'spec parses')
+    const frames = [0, 0.5, 1].map(progress => {
+      const svg = render(spec, progress)
+      assert.match(svg, /<svg[^>]+role="img"/)
+      assert.match(svg, /aria-label="[^"]{12,}"/)
+      assert.doesNotMatch(svg, /NaN|Infinity|undefined|\[object/)
+      return svg
+    })
+    assert.notEqual(frames[0], frames[1])
+    if (spec.kind === 'paired_crops') {
+      assert.match(frames[2], /<image/)
+      assert.match(frames[2], /3c · Ctr/)
+    } else {
+      assert.notEqual(frames[1], frames[2])
+    }
+  })
+}
+
+test('the partition bar keeps tiles number-free and uses the teal ramp', () => {
+  const svg = render(built.averages_midpoint, 1)
+  assert.match(svg, /#007267/)
+  assert.match(svg, /fill="#229686"/)
+  const rects = svg.match(/<rect[^>]*height="22"[^>]*>/g)
+  assert.equal(rects.length, 8)
+  assert.doesNotMatch(svg, /<rect[^>]*height="22"[^>]*>[^<]*[0-9]/)
+})
+
+test('series curve checks and scaled plots stay inside their plots when animated', () => {
+  for (const spec of [built.series_curve_check, built.series_scaled]) {
+    for (const progress of [0, 0.25, 0.5, 0.75, 1]) {
+      const svg = render(spec, progress)
+      assert.doesNotMatch(svg, /NaN|Infinity/)
+    }
+  }
+  assert.match(render(built.series_curve_check, 1), /All 60 points match/)
+  assert.match(render(built.series_overlay, 1), /m-Br-TRZ \+ 10 °C/)
+})
+
+test('paired crops render only with both crop URLs and pass labels through', () => {
+  const svg = render(built.paired_crops, 0.5)
+  assert.equal(svg.match(/<text /g).length, 2)
+  assert.match(svg, /href="\/a\.png"/)
+  assert.equal(render(built.paired_crops, 0.5, { id: 1 }), '')
+  assert.equal(render(built.paired_crops, 0.5, { id: 1, image_compare: { panel_a_url: '/a.png' } }), '')
+})
+
+test('every malformed spec returns null instead of throwing', () => {
+  const clone = value => JSON.parse(JSON.stringify(value))
+  const bad = [
+    undefined, null, 0, 'offsets', [], {}, { kind: 'unknown' }, { kind: 'series' },
+    { kind: 'series', variant: 'nope', data: {} }, { kind: 'averages', variant: 'midpoint' },
+    { kind: 'paired_crops', labelA: '', labelB: 'B' },
+    { kind: 'paired_crops', labelA: 'A', labelB: 'B', alignedFade: 'yes' },
+  ]
+  const mutate = (name, edit) => {
+    const spec = clone(variants[name])
+    edit(spec)
+    bad.push(spec)
+  }
+  mutate('offsets', s => { s.rows = [] })
+  mutate('offsets', s => { s.rows[0].tail = 'zzz' })
+  mutate('offsets', s => { s.matched = 10; s.total = 9 })
+  mutate('offsets', s => { s.title = '   ' })
+  mutate('averages midpoint', s => { s.partition.segments[0].color = '#ff0000' })
+  mutate('averages midpoint', s => { s.partition.slots = [0, 1] })
+  mutate('averages midpoint', s => { s.inputs = ['1'] })
+  mutate('averages imputed', s => { s.measured.forEach(m => { m.value = 5 }) })
+  mutate('averages imputed', s => { s.measured[0].value = NaN })
+  mutate('averages derived', s => { s.rows = s.rows.slice(0, 1) })
+  mutate('streams', s => { s.draws = [1, 2, 3] })
+  mutate('streams', s => { s.draws[0] = Infinity })
+  mutate('streams', s => { s.blocks = [[5, 3]] })
+  mutate('streams', s => { s.decimals = 2.5 })
+  mutate('streams', s => { s.scale = 0 })
+  mutate('series recordings', s => { s.data.plots[0].points[1][1] = 2 })
+  mutate('series recordings', s => { s.data.plots[0].points[1][0] = NaN })
+  mutate('series recordings', s => { s.data.plots = [] })
+  mutate('series scaled', s => { s.data.plots[0].lines[1][0][1] = 500 })
+  mutate('series scaled', s => { s.data.plots[0].scale = 0 })
+  mutate('series overlay', s => { s.data.points = [[20, 0]] })
+  mutate('series overlay', s => { delete s.data.shiftLabel })
+  mutate('series curve_check', s => { s.data.plots[0].lines = [s.data.plots[0].lines[0]] })
+  mutate('series curve_check', s => { s.data.plots[0].rise = 1e6 })
+  mutate('series curve_check', s => { s.data.labels = ['one'] })
+  for (const [i, spec] of bad.entries()) {
+    assert.equal(parseExplainerSpec(spec), null, 'bad spec #' + i)
+    assert.equal(render(spec, 0.5), '', 'bad spec #' + i + ' renders nothing')
+  }
+  for (const progress of [NaN, -1, 2, Infinity]) {
+    assert.doesNotMatch(render(built.offsets, progress), /NaN|Infinity/)
+  }
+})
+
+test('ListScene keeps the static catalog first and falls through to database specs', async () => {
+  const { module: { planScene, catalog } } = await runnerImport('./src/components/featured/ListScene.tsx')
+  const base = {
+    id: 987654, paper_id: 'PMC1', effective_verdict: 'confirmed', is_retracted: false,
+    has_expression_of_concern: false, has_correction: false, image_compare: item.image_compare,
+  }
+  assert.equal(planScene({ ...base, explainer_spec: built.offsets }).source, 'spec')
+  assert.equal(planScene({ ...base, explainer_spec: built.paired_crops }).source, 'spec')
+  // Findings with labelled crops animate even without a spec.
+  assert.equal(planScene({ ...base }).source, 'crops')
+  assert.equal(planScene({ ...base, image_compare: { ...item.image_compare, panel_a_label: '' } }), null)
+  // Unusable specs, unconfirmed findings, retractions and corrections keep the static fallback.
+  assert.equal(planScene({ ...base, image_compare: undefined, explainer_spec: { kind: 'offsets' } }), null)
+  assert.equal(planScene({ ...base, image_compare: undefined, explainer_spec: built.paired_crops }), null)
+  for (const patch of [{ effective_verdict: 'under_review' }, { is_retracted: true },
+    { has_expression_of_concern: true }, { has_correction: true, correction_status: 'same_issue' }]) {
+    assert.equal(planScene({ ...base, ...patch, explainer_spec: built.offsets }), null)
+  }
+  assert.equal(planScene({ ...base, has_correction: true, correction_status: 'separate_issue',
+    explainer_spec: built.offsets }).source, 'spec')
+  // A catalogued finding ignores any database spec, and a paper mismatch still falls back.
+  const [id, [paper, scene]] = Object.entries(catalog).find(([, [, Scene]]) => Scene !== 'pair')
+  const known = { ...base, id: Number(id), paper_id: paper, explainer_spec: built.offsets }
+  assert.deepEqual(planScene(known), { source: 'catalog', scene })
+  assert.equal(planScene({ ...known, paper_id: 'PMC0' }), null)
+  const [pid, [ppaper]] = Object.entries(catalog).find(([, [, Scene]]) => Scene === 'pair')
+  assert.equal(planScene({ ...base, id: Number(pid), paper_id: ppaper }).scene, 'pair')
+  assert.equal(planScene({ ...base, id: Number(pid), paper_id: ppaper, image_compare: undefined }), null)
+})
