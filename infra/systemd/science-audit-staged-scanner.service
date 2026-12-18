@@ -1,0 +1,23 @@
+[Unit]
+Description=Science Audit Offline Staged Publisher Scanner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/marcus/projects/science-audit
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=/home/marcus/projects/science-audit:/home/marcus/projects/science-audit/python
+Environment=PATH=/home/marcus/.local/share/science-audit-scanner/venv/bin:/home/marcus/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=GENCODE=/home/marcus/projects/science-audit/corpus_local/reference/gencode.v47.transcripts.fa.gz
+Environment=GCP_PROJECT=mbuffett-personal
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+Environment=BATCH_RUST_THREADS=1
+ExecStart=/home/marcus/.local/share/science-audit-scanner/venv/bin/python /home/marcus/projects/science-audit/scripts/scan_staged_publisher.py --workers 4 --watch --prune-local-root /home/marcus/.cache/staged_publisher
+Restart=always
+RestartSec=15
+Nice=10
+
+[Install]
+WantedBy=default.target

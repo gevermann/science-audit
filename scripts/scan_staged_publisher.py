@@ -2,6 +2,7 @@
 import argparse
 import multiprocessing
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -26,7 +27,25 @@ def check(paper):
         return worker.scan(root)
 
 
-def run(db, pool, workers, watch):
+def _prune_local_bundle(paper, prune_root: Path | None):
+    if prune_root is None:
+        return
+    signals = paper.get("impact_signals") or {}
+    if not signals.get("staged_gcs_prefix"):
+        return
+    local_dir = signals.get("staged_local_dir")
+    if not local_dir:
+        return
+    try:
+        target = Path(local_dir).resolve()
+        root = prune_root.resolve()
+        if target.is_dir() and root in target.parents:
+            shutil.rmtree(target, ignore_errors=True)
+    except OSError:
+        return
+
+
+def run(db, pool, workers, watch, prune_local_root=None):
     job = str(uuid.uuid4())
     while True:
         batch = worker.claim(db, job, workers, "staged_offline")
@@ -43,6 +62,8 @@ def run(db, pool, workers, watch):
                 detail = f" {exc}" if isinstance(exc, FetchError) else ""
                 hits, error = [], f"staged check: {type(exc).__name__}{detail}"
             state, ids = worker.finish(db, paper, hits, error)
+            if error is None:
+                _prune_local_bundle(paper, prune_local_root)
             print(paper["pmcid"], state, ids, error or "", flush=True)
 
 
@@ -50,6 +71,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--watch", action="store_true")
+    parser.add_argument(
+        "--prune-local-root",
+        type=Path,
+        help="After a clean/flagged scan, remove local staged dirs under this root if also archived in GCS",
+    )
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be >= 1")
@@ -59,7 +85,7 @@ def main():
         os.environ["GCP_PROJECT"] = get_env("GCP_PROJECT")
     with ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context("spawn")) as pool, connect() as db:
         db.autocommit = True
-        run(db, pool, args.workers, args.watch)
+        run(db, pool, args.workers, args.watch, prune_local_root=args.prune_local_root)
 
 
 if __name__ == "__main__":

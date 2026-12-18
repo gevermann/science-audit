@@ -107,9 +107,13 @@ def _record_staged(db, pmcid, signals):
 def run(db, args, pacer, *, stop_event=None):
     corpus = CORPORA[args.corpus]
     concurrency = max(1, int(getattr(args, "concurrency", 1) or 1))
+    continuous = bool(getattr(args, "continuous", False))
+    cooldown_sec = max(1.0, float(getattr(args, "cooldown_sec", 300.0) or 300.0))
+    idle_sleep = max(1.0, float(getattr(args, "idle_sleep", 300.0) or 300.0))
+    lock_id = int(getattr(args, "lock_id", 99002) or 99002)
     doi_prefixes = parse_doi_prefixes(getattr(args, "doi_prefix", None))
     doi_clause, doi_params = doi_prefix_sql(doi_prefixes)
-    if not db.execute("SELECT pg_try_advisory_lock(99002) AS locked").fetchone()["locked"]:
+    if not db.execute("SELECT pg_try_advisory_lock(%s) AS locked", (lock_id,)).fetchone()["locked"]:
         raise SystemExit("publisher downloader already running")
     if args.reset_429:
         reset_where = f"{corpus} AND scan_status='failed' AND error_message LIKE %s"
@@ -127,82 +131,119 @@ def run(db, args, pacer, *, stop_event=None):
     previous_handlers = _install_signal_handlers(stop_event)
     deferred = []
     staged = files = empty = 0
+    consecutive_rl = 0
     try:
-        if concurrency == 1:
-            while not stop_event.is_set() and (args.limit is None or staged + len(deferred) < args.limit):
-                rows = _fetch_candidates(db, corpus, doi_clause, doi_params, deferred, 1)
-                if not rows:
-                    break
-                paper = rows[0]
-                if doi_prefixes and not matches_doi_prefixes(paper, doi_prefixes):
-                    deferred.append(paper["pmcid"])
-                    continue
-                try:
-                    signals = stage(paper, pacer, args.local_dir, args.gcs_bucket)
-                except RateLimited as exc:
-                    print(paper["pmcid"], "pending", str(exc), flush=True)
-                    deferred.append(paper["pmcid"])
-                    break
-                except FetchError as exc:
-                    deferred.append(paper["pmcid"])
-                    print(paper["pmcid"], "pending", str(exc), flush=True)
-                    continue
-                count = _record_staged(db, paper["pmcid"], signals)
-                staged += 1
-                files += count
-                empty += count == 0
-                if staged % 10 == 0:
-                    report(pacer, staged, files, empty, deferred)
-        else:
-            in_flight = {}
+        while not stop_event.is_set():
+            pass_start_staged = staged
             rate_limited = False
             exhausted = False
-            with ThreadPoolExecutor(max_workers=concurrency) as pool:
-                try:
-                    while True:
-                        if not stop_event.is_set() and not rate_limited and not exhausted:
-                            slots = concurrency - len(in_flight)
-                            if args.limit is not None:
-                                remaining = args.limit - (staged + len(deferred) + len(in_flight))
-                                slots = min(slots, remaining)
-                            if slots > 0:
-                                excluded = deferred + [p["pmcid"] for p in in_flight.values()]
-                                rows = _fetch_candidates(db, corpus, doi_clause, doi_params, excluded, slots)
-                                if len(rows) < slots:
-                                    exhausted = True
-                                for paper in rows:
-                                    if doi_prefixes and not matches_doi_prefixes(paper, doi_prefixes):
-                                        deferred.append(paper["pmcid"])
-                                        continue
-                                    fut = pool.submit(stage, paper, pacer, args.local_dir, args.gcs_bucket)
-                                    in_flight[fut] = paper
-                        if not in_flight:
-                            break
-                        done, _ = wait_futures(in_flight, timeout=0.5, return_when=FIRST_COMPLETED)
-                        for fut in done:
-                            paper = in_flight.pop(fut)
-                            try:
-                                signals = fut.result()
-                            except RateLimited as exc:
-                                print(paper["pmcid"], "pending", str(exc), flush=True)
-                                deferred.append(paper["pmcid"])
-                                rate_limited = True
-                                continue
-                            except FetchError as exc:
-                                deferred.append(paper["pmcid"])
-                                print(paper["pmcid"], "pending", str(exc), flush=True)
-                                continue
-                            count = _record_staged(db, paper["pmcid"], signals)
-                            staged += 1
-                            files += count
-                            empty += count == 0
-                            if staged % 10 == 0:
-                                report(pacer, staged, files, empty, deferred)
-                except BaseException:
-                    for fut in in_flight:
-                        fut.cancel()
-                    raise
-        report(pacer, staged, files, empty, deferred)
+            if concurrency == 1:
+                while not stop_event.is_set() and (args.limit is None or staged + len(deferred) < args.limit):
+                    rows = _fetch_candidates(db, corpus, doi_clause, doi_params, deferred, 1)
+                    if not rows:
+                        exhausted = True
+                        break
+                    paper = rows[0]
+                    if doi_prefixes and not matches_doi_prefixes(paper, doi_prefixes):
+                        deferred.append(paper["pmcid"])
+                        continue
+                    try:
+                        signals = stage(paper, pacer, args.local_dir, args.gcs_bucket)
+                    except RateLimited as exc:
+                        print(paper["pmcid"], "pending", str(exc), flush=True)
+                        deferred.append(paper["pmcid"])
+                        rate_limited = True
+                        break
+                    except FetchError as exc:
+                        deferred.append(paper["pmcid"])
+                        print(paper["pmcid"], "pending", str(exc), flush=True)
+                        continue
+                    count = _record_staged(db, paper["pmcid"], signals)
+                    staged += 1
+                    files += count
+                    empty += count == 0
+                    if staged % 10 == 0:
+                        report(pacer, staged, files, empty, deferred)
+            else:
+                in_flight = {}
+                with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                    try:
+                        while True:
+                            if not stop_event.is_set() and not rate_limited and not exhausted:
+                                slots = concurrency - len(in_flight)
+                                if args.limit is not None:
+                                    remaining = args.limit - (staged + len(deferred) + len(in_flight))
+                                    slots = min(slots, remaining)
+                                if slots > 0:
+                                    excluded = deferred + [p["pmcid"] for p in in_flight.values()]
+                                    rows = _fetch_candidates(db, corpus, doi_clause, doi_params, excluded, slots)
+                                    if len(rows) < slots:
+                                        exhausted = True
+                                    for paper in rows:
+                                        if doi_prefixes and not matches_doi_prefixes(paper, doi_prefixes):
+                                            deferred.append(paper["pmcid"])
+                                            continue
+                                        fut = pool.submit(stage, paper, pacer, args.local_dir, args.gcs_bucket)
+                                        in_flight[fut] = paper
+                            if not in_flight:
+                                break
+                            done, _ = wait_futures(in_flight, timeout=0.5, return_when=FIRST_COMPLETED)
+                            for fut in done:
+                                paper = in_flight.pop(fut)
+                                try:
+                                    signals = fut.result()
+                                except RateLimited as exc:
+                                    print(paper["pmcid"], "pending", str(exc), flush=True)
+                                    deferred.append(paper["pmcid"])
+                                    rate_limited = True
+                                    continue
+                                except FetchError as exc:
+                                    deferred.append(paper["pmcid"])
+                                    print(paper["pmcid"], "pending", str(exc), flush=True)
+                                    continue
+                                count = _record_staged(db, paper["pmcid"], signals)
+                                staged += 1
+                                files += count
+                                empty += count == 0
+                                if staged % 10 == 0:
+                                    report(pacer, staged, files, empty, deferred)
+                    except BaseException:
+                        for fut in in_flight:
+                            fut.cancel()
+                        raise
+            report(pacer, staged, files, empty, deferred)
+            if not continuous:
+                break
+            if args.limit is not None and staged + len(deferred) >= args.limit:
+                break
+            if stop_event.is_set():
+                break
+            if rate_limited:
+                consecutive_rl = 1 if staged > pass_start_staged else consecutive_rl + 1
+                sleep_sec = min(1800.0, cooldown_sec * (2 ** min(consecutive_rl - 1, 3)))
+                print(json.dumps({
+                    "status": "rate_limited_cooldown",
+                    "sleep_sec": round(sleep_sec, 1),
+                    "consecutive_rl": consecutive_rl,
+                    "staged": staged,
+                    "files": files,
+                    "deferred": len(deferred),
+                }), flush=True)
+                stop_event.wait(sleep_sec)
+                # Retry deferred items after cooldown; keep memory bounded on long runs.
+                if len(deferred) > 200:
+                    deferred = deferred[-200:]
+            else:
+                consecutive_rl = 0
+                print(json.dumps({
+                    "status": "idle",
+                    "sleep_sec": round(idle_sleep, 1),
+                    "staged": staged,
+                    "files": files,
+                    "deferred": len(deferred),
+                }), flush=True)
+                deferred.clear()
+                stop_event.wait(idle_sleep)
     finally:
         _restore_signal_handlers(previous_handlers)
 
@@ -227,6 +268,14 @@ def parse_args(argv=None):
     parser.add_argument("--gcs-bucket", default=get_env("GCS_CORPUS_BUCKET"))
     parser.add_argument("--no-gcs", action="store_true")
     parser.add_argument("--reset-429", action="store_true")
+    parser.add_argument("--continuous", action="store_true",
+                        help="Keep running across rate-limit cooldowns and idle periods (for systemd service)")
+    parser.add_argument("--cooldown-sec", type=float, default=300.0,
+                        help="Base cooldown in seconds after a host exhausts 429 retries in --continuous mode")
+    parser.add_argument("--idle-sleep", type=float, default=300.0,
+                        help="Sleep duration in seconds when queue is empty in --continuous mode")
+    parser.add_argument("--lock-id", type=int, default=99002,
+                        help="PostgreSQL advisory lock ID (use distinct IDs for independent publisher services)")
     args = parser.parse_args(argv)
     if args.concurrency < 1:
         parser.error("--concurrency must be >= 1")

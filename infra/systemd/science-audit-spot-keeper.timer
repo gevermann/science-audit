@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep GCE Spot OA Scanners running every 15 minutes until queue drains
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+Persistent=true
+Unit=science-audit-spot-keeper.service
+
+[Install]
+WantedBy=timers.target
