@@ -132,6 +132,14 @@ export const averagesCatalog: Record<number, string> = {
   8545: 'PMC12103590',
   8598: 'PMC11611912',
   8623: 'PMC12623739',
+  8553: 'PMC11731721',
+  8799: 'PMC12126218',
+  8629: 'PMC13243480',
+  8792: 'PMC12749156',
+  8596: 'PMC12932652',
+  9366: 'PMC13119863',
+  8811: 'PMC13534692',
+  8658: 'PMC13155290',
 }
 
 // Each example is from the finding's original source workbook. The entire
@@ -1820,6 +1828,126 @@ const midpoints: Record<number, Midpoint> = {
     groups: [['NC 2 ÷ 1', 1235, 1236], ['NC 3 ÷ 2', 1234, 1236], ['TNF 2 ÷ 1', 1236, 1236], ['TNF 3 ÷ 2', 1236, 1236]],
     result: 'Fixed ratios in 1,234+ of 1,236 proteins',
   },
+  // PMC11731721, pbio.3002932.s011.xlsx (S3 pmc-oa-opendata), sheets Fig 9C and S2C Fig (0 formulas in both).
+  // Fig 9C (JC3 C3:G9, JC4 J3:N9): replicate 3 (E, L) = mean of the first two (and = Ave F, M) in 14 of 14 rows,
+  // within 5.0e-5; Std is the SD of all three (-29.3% against the two real values). S2C Fig E3:J10: replicate 4
+  // (H) = mean of E:G (= Ave I) in 6 of 6 rows, within 6.7e-5. Example Fig 9C row 4 (JC3, 25 pmole): C4 0.9387,
+  // D4 1.1993, E4 1.069; Std G4 0.1303 against 0.1843 from C4:D4.
+  8553: {
+    title: 'JC3 · LC-MS curve', source: 'Fig 9C · 25 pmole',
+    inputs: ['0.9387', '1.1993'], cells: ['C4', 'D4', 'E4'], value: '1.069',
+    note: 'Std 0.1303 vs 0.1843 without E4',
+    groups: [],
+    partition: {
+      label: 'All 20 rows in Fig 9C and S2C',
+      total: 20,
+      segments: [
+        { label: 'Fig 9C · mean of 2', count: 14, color: teal },
+        { label: 'S2C · mean of 3', count: 6, color: tealMid },
+      ],
+    },
+    result: '20 of 20 rows hold an inserted mean',
+  },
+  // PMC12126218, jci-135-190841-s145.xlsx (S3 pmc-oa-opendata), sheet Fig1B (0 formulas), 16 metabolites in
+  // rows 2-17: D = (B + C) / 2 within 6.5e-8 and G = (E + F) / 2 within 5.0e-8 in 16 of 16 rows each.
+  // Example row 7 (glutathione disulfide): B7 1.360344, C7 0.362614, D7 0.861479.
+  8799: {
+    title: 'Glutathione disulfide', source: 'Fig 1B · row 7',
+    inputs: ['1.360344', '0.362614'], cells: ['B7', 'C7', 'D7'], value: '0.861479',
+    note: 'Replicate 3 = mean of 1 and 2',
+    groups: [],
+    partition: {
+      label: 'All 32 third replicates',
+      total: 32,
+      segments: [
+        { label: 'WT · col D', count: 16, color: teal },
+        { label: 'WT + α4-1BB · col G', count: 16, color: tealMid },
+      ],
+    },
+    result: '32 of 32 third replicates are means',
+  },
+  // PMC13243480, 41467_2026_71709_MOESM11_ESM.xlsx (S3 pmc-oa-opendata), sheet Figure 5, Fig 5e rows 24-30
+  // (0 formulas there): the middle replicate = mean of the first and third in 21 of 21 triplets (7 genes x
+  // D4 hypoxia E:G, D7 control H:J, D7 hypoxia K:M), within 5.0e-5. D4 control B:D is 1, 1, 1. Example row 26
+  // (Ctsl, D7 control): H26 2.0275, I26 2.0377, J26 2.0479.
+  8629: {
+    title: 'Ctsl · D7 control', source: 'Fig. 5e · row 26',
+    inputs: ['2.0275', '2.0479'], cells: ['H26', 'J26', 'I26'], value: '2.0377',
+    note: 'Replicate 2 = mean of 1 and 3',
+    groups: [],
+    partition: {
+      label: 'All 21 gene-condition triplets',
+      total: 21,
+      segments: [
+        { label: 'D4 hypoxia', count: 7, color: teal },
+        { label: 'D7 control', count: 7, color: tealMid },
+        { label: 'D7 hypoxia', count: 7, color: tealLight },
+      ],
+    },
+    result: '21 of 21 triplets have a midpoint',
+  },
+  // PMC12749156, 41467_2025_66315_MOESM4_ESM.xlsx (S3 pmc-oa-opendata), sheet SI Fig.3c (0 formulas), untreated
+  // sputum C6:E18: E = (C + D) / 2 within 5.0e-6 in 13 of 13 frequencies (0.01 to 1 Hz). Example row 8
+  // (0.02154 Hz): C8 0.42567, D8 3.67929, E8 2.05248.
+  8792: {
+    title: 'Untreated sputum', source: 'SI Fig. 3c · row 8',
+    inputs: ['0.42567', '3.67929'], cells: ['C8', 'D8', 'E8'], value: '2.05248',
+    note: 'Replicate 3 = mean of 1 and 2',
+    groups: [],
+    partition: {
+      label: 'All 13 frequencies · 0.01–1 Hz',
+      total: 13,
+      segments: [{ label: 'Replicate 3 = mean of 1, 2', count: 13, color: teal }],
+    },
+    result: '13 of 13 frequencies match to 5 decimals',
+  },
+  // PMC12932652, 41467_2026_68788_MOESM6_ESM.xlsx (S3 pmc-oa-opendata), sheet Figure S7, panel d rows 24-68 (0
+  // formulas on the sheet). 45 cytokines, 4 all-zero in WT: D = (B + C) / 2 within 5.0e-8 in 37 of the 41 non-zero
+  // (not IL-1α, IL-12p40, IL-13, MIP-2); Δcna E:G in 2 of 45 and Δcna:pcna H:J in 4 of 45. Example row 25
+  // (G-CSF): B25 2.98803695, C25 2.54017926, D25 2.76410811.
+  8596: {
+    title: 'G-CSF · WT mice', source: 'Fig. S7d · row 25',
+    inputs: ['2.98803695', '2.54017926'], cells: ['B25', 'C25', 'D25'], value: '2.76410811',
+    note: 'WT 3 = mean of WT 1 and 2',
+    groups: [],
+    partition: {
+      label: 'All 41 non-zero WT cytokines',
+      total: 41,
+      segments: [{ label: 'WT 3 = mean of WT 1, 2', count: 37, color: teal }],
+    },
+    result: '37 of 41 cytokines have a midpoint',
+  },
+  // PMC13119863, pone.0344492.s001.xlsx (S3 pmc-oa-opendata), sheet Ion concentration (0 formulas), 99 rows. The
+  // nine 0 h rows (T1-1-1 ... T3-3-1) have rep 1 = (rep 2 + rep 3) / 2 within 5.0e-5 for Cl- B:D, SO4 G:I and Na+
+  // L:N (27 of 27); 0 of 270 triplets in the other 90 rows. Example row 2 (Na+, T1-1-1): L2 1.5081, M2 1.2414,
+  // N2 1.7748. Separately, all 99 Na+ SDs (P) equal STDEV(M:O), within 2e-14, not STDEV(L:N).
+  9366: {
+    title: 'Na+ · T1-1-1 · 0 h', source: 'Fig. 6 data · row 2',
+    inputs: ['1.2414', '1.7748'], cells: ['M2', 'N2', 'L2'], value: '1.5081',
+    note: 'Replicate 1 = mean of 2 and 3',
+    groups: [],
+    partition: {
+      label: 'All 27 baseline (0 h) triplets',
+      total: 27,
+      segments: [
+        { label: 'Chloride', count: 9, color: teal },
+        { label: 'Sulfate', count: 9, color: tealMid },
+        { label: 'Sodium', count: 9, color: tealLight },
+      ],
+    },
+    result: '27 of 27 baselines · 0 of 270 later',
+  },
+  // PMC13155290, sciadv.aea0196_data_s1_and_s2.zip > aea0196_data_s1.xlsx (S3 pmc-oa-opendata), sheet Figure S2,
+  // rows 3-243 (241 time points): BC = (BA + BB) / 2 and BG = (BE + BF) / 2 exactly (hardcoded, 0 differences) in
+  // 241 of 241 rows each, with 131 and 110 values ending in .5; BD and BH are live =AVERAGE of all three.
+  // Example row 3 (Eps15): BA3 9453, BB3 24420, BC3 16936.5.
+  8658: {
+    title: 'Eps15 · pyrene-actin', source: 'Fig. S2A · row 3',
+    inputs: ['9453', '24420'], cells: ['BA3', 'BB3', 'BC3'], value: '16936.5',
+    note: 'Replicate 3 = mean of 1 and 2',
+    groups: [['Eps15', 241, 241], ['VASP + LatA', 241, 241]],
+    result: '241 of 241 points match in both series',
+  },
 }
 
 function ease(p: number, start: number, duration: number) {
@@ -2509,6 +2637,30 @@ const deriveds: Record<number, Derived> = {
       ],
     },
     result: '33 of 46 ranges include a mean',
+  },
+  // PMC13534692, 41467_2026_76158_MOESM4_ESM.xlsx (S3 pmc-oa-opendata), sheet human_metabolomic_data (0 formulas),
+  // YF_1 to YF_30 in AK:BN, rows 2-56 (55 metabolites). 38 rows have one constant step across all 30 women (28 of 28
+  // equal consecutive differences, within 1e-12) and 14 more are exact lines between #N/A gaps; the other 3 rows
+  // are all #N/A (2) or sparse and not linear (Pyridoxine). 64 values in 9 metabolites are negative; JK_1 to JK_30
+  // and YF rows 57-422 have 0 line rows and 0 negatives. Example row 29 (Cotinine): AK29 -21.2692714942528,
+  // AL29 -25.1022163218391, AM29 -28.9351611494253, step -3.8329448276 to the end (YF_30 -132.4247).
+  8811: {
+    title: 'Cotinine · YF_1–3', source: 'Row 29 · nmol/L',
+    rows: [
+      ['AK29 · YF_1', 'first value', '−21.2693'],
+      ['AL29 · YF_2', 'previous − 3.832945', '−25.1022'],
+      ['AM29 · YF_3', 'previous − 3.832945', '−28.9352'],
+    ],
+    partition: {
+      label: 'All 55 metabolite rows (2–56)',
+      total: 55,
+      segments: [
+        { label: 'Constant step', count: 38, color: teal },
+        { label: 'Lines between gaps', count: 14, color: tealMid },
+      ],
+    },
+    detail: 'Cotinine is negative in all 30 women; 64 negative values in 9 metabolites',
+    result: '52 of 55 rows are lines · 64 below zero',
   },
 }
 
